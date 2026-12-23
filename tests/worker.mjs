@@ -1,13 +1,23 @@
 import {initialize} from './gpu.mjs'
 
+import {primary,viewport} from './primary.mjs'
+
 async function test(){
     const width=3,height=2,device_handle=1
     const gpu=await initialize(new OffscreenCanvas(width,height),{record(){}})
     try {
-        gpu.create({device_handle,width,height,hwnd:1,windowed:1,backbuffer_format:22})
-        gpu.command('DDBlt',{device_handle,flags:16,fill_color:0xff0000,destination_rect:[0,0,width,height]})
-        gpu.command('Present',{device_handle,width,height,hwnd:1})
-        await gpu.takePending()
+        const v=viewport(640,360,800,600,true)
+        if(v.left!==80||v.point(79,0)||v.point(320,180).join()!=='400,300')throw Error('viewport')
+        const module=await WebAssembly.compile(await (await fetch('/surface.wasm')).arrayBuffer())
+        const w=(await WebAssembly.instantiate(module,{wasi_snapshot_preview1:{proc_exit(){throw Error('exit')}},
+            env:{emscripten_notify_memory_growth(){}}})).exports
+        w._initialize?.()
+        const addr=w.fixture()
+        if(!addr)throw Error('guest surface creation failed')
+        const desc=new Uint32Array(w.memory.buffer,addr,27)
+        const pixels=new Uint16Array(w.memory.buffer,desc[9],8)
+        const present=primary(gpu,width,height)
+        await present(new Uint8Array(pixels.buffer,pixels.byteOffset,pixels.byteLength),desc[4])
         const {executor:e}=gpu, {device:d}=e
         const texture=e.ensureBackBufferTexture(width,height,e.devices.get(device_handle))
         const buffer=d.createBuffer({size:256*height,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ})
@@ -20,7 +30,10 @@ async function test(){
             const p=256*y+x*4
             const rgb=Array.from(bytes.slice(p,p+3))
             if(texture.format.startsWith('bgra'))rgb.reverse()
-            if(rgb.join()!=='255,0,0')throw Error('pixel '+rgb+' '+texture.format)
+            const a=pixels[y*4+x]
+            const r=a>>11,g=(a>>5)&63,b=a&31
+            const ref=[r<<3|r>>2,g<<2|g>>4,b<<3|b>>2]
+            if(rgb.join()!==ref.join())throw Error('pixel '+rgb+' expected '+ref)
         }
         buffer.unmap()
         buffer.destroy()

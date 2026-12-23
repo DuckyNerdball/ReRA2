@@ -10,6 +10,7 @@ paths = {'/gpu.mjs':'web/gpu.mjs'}
 for f in (bf/'web/gpu').glob('*.js'):
     paths['/gpu/'+f.name] = 'web/gpu/'+f.name
 modules = {p:subprocess.check_output(['git','-C',bf,'show',rev+':'+f]) for p,f in paths.items()}
+modules['/primary.mjs']=(ROOT/'web/primary.mjs').read_bytes()
 modules['/worker.mjs'] = (ROOT/'tests/worker.mjs').read_bytes()
 modules['/'] = b"""<script>
 const done=x=>fetch('/result',{method:'POST',body:JSON.stringify(x)})
@@ -34,6 +35,14 @@ class Handler(http.BaseHTTPRequestHandler):
         self.end_headers()
 
 with http.HTTPServer(('127.0.0.1',0), Handler) as server,tempfile.TemporaryDirectory() as tmp:
+    if (ROOT/'tests/surface.cpp').is_file():
+        core=ROOT.parent/'RecompCore'
+        header=subprocess.check_output(['git','-C',core,'show',lock['RecompCore']+':runtime/guest_ddraw.hpp'])
+        (Path(tmp)/'guest_ddraw.hpp').write_bytes(header)
+        wasm=Path(tmp)/'surface.wasm'
+        subprocess.run(['em++','-O2','-std=c++20','-I',tmp,str(ROOT/'tests/surface.cpp'),
+                        '--no-entry','-sSTANDALONE_WASM','-sEXPORTED_FUNCTIONS=_fixture','-o',wasm],check=True)
+        modules['/surface.wasm']=wasm.read_bytes()
     server.timeout=1
     server.result=None
     proc=subprocess.Popen(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
