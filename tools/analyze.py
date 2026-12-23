@@ -32,9 +32,12 @@ def analyze(game, blob):
         profile = dict(game=game, executable=name, sha256=digest, pe_version=version(blob),
                        base=hex(h.ImageBase), entry_rva=hex(h.AddressOfEntryPoint),
                        entry_va=hex(h.ImageBase+h.AddressOfEntryPoint), release="unverified",
-                       gaps=["Confirm patch level and UI language in A4",
+                       gaps=["Verify patch provenance and language beyond menu version",
                              "Resolve reachable indirect targets and translation coverage",
                              "Trace COM methods, dynamic imports, audio/video and input"])
+        reference = json.loads((ROOT/"reports/A4-versions.json").read_text()).get(game,{})
+        if reference.get("sha256")==digest:
+            profile["menu_version"]=reference["menu_version"]
         save(f"profiles/{game}.json", profile)
         save(f"private/{game}-indirect.json", indirect)
         return dict(sections=sections, imports=imports, resource_counts=resources,

@@ -5,10 +5,11 @@
   "executable": "gamemd.exe",
   "game": "yuri",
   "gaps": [
-    "Confirm patch level and UI language in A4",
+    "Verify patch provenance and language beyond menu version",
     "Resolve reachable indirect targets and translation coverage",
     "Trace COM methods, dynamic imports, audio/video and input"
   ],
+  "menu_version": "1.001",
   "pe_version": "1.0.1.1",
   "release": "unverified",
   "sha256": "7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6"

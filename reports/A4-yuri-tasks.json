@@ -1,0 +1,19 @@
+{
+  "candidates": [
+    "all01md",
+    "all02md",
+    "all03md",
+    "all04md",
+    "all05md",
+    "all06md",
+    "all07md",
+    "sov01md",
+    "sov02md",
+    "sov03md",
+    "sov04md",
+    "sov05md",
+    "sov06md",
+    "sov07md"
+  ],
+  "source": "gamemd.exe labels"
+}
