@@ -37,8 +37,9 @@ class Handler(http.BaseHTTPRequestHandler):
 with http.HTTPServer(('127.0.0.1',0), Handler) as server,tempfile.TemporaryDirectory() as tmp:
     if (ROOT/'tests/surface.cpp').is_file():
         core=ROOT.parent/'RecompCore'
-        header=subprocess.check_output(['git','-C',core,'show',lock['RecompCore']+':runtime/guest_ddraw.hpp'])
-        (Path(tmp)/'guest_ddraw.hpp').write_bytes(header)
+        for name in ['guest_ddraw.hpp','ddraw_blit.hpp']:
+            header=subprocess.check_output(['git','-C',core,'show',lock['RecompCore']+':runtime/'+name])
+            (Path(tmp)/name).write_bytes(header)
         wasm=Path(tmp)/'surface.wasm'
         subprocess.run(['em++','-O2','-std=c++20','-I',tmp,str(ROOT/'tests/surface.cpp'),
                         '--no-entry','-sSTANDALONE_WASM','-sEXPORTED_FUNCTIONS=_fixture','-o',wasm],check=True)
