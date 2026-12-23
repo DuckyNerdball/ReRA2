@@ -1,0 +1,21 @@
+static uint8_t memory[0x1000000];
+uint8_t *g_mem = memory;
+const int recomp_resumable_stacks = 1;
+static uint32_t unresolved;
+uint32_t recomp_frame_watch = 0;
+uint32_t g_dirty_count, g_watch_len, g_watch_base;
+RecompDirty g_dirty[RECOMP_DIRTY_SLOTS];
+void recomp_watch_hit(uint32_t, uint32_t, uint64_t) { __builtin_trap(); }
+void recomp_jump(X86*, uint32_t) {}
+void recomp_shim_call(X86*, uint32_t) { __builtin_trap(); }
+void recomp_call(X86 *cpu, uint32_t target) { unresolved = target; }
+void recomp_callback_return(X86*) {}
+extern "C" uint32_t boot() {
+    X86 cpu{};
+    cpu.r[R_ESP] = 0xf00000;
+    cpu.fs_base = 0x10000;
+    unresolved = 0;
+    wr32(@SLOT@, @SLOT@);
+    fn_@ENTRY@(&cpu);
+    return cpu.r[R_ESP] == 0xf00000 - 124 && rd32(cpu.r[R_ESP]) == @NEXT@ ? unresolved : 0;
+}
