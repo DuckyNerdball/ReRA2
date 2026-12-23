@@ -1,0 +1,15 @@
+{
+  "base": "0x400000",
+  "entry_rva": "0x3cd80f",
+  "entry_va": "0x7cd80f",
+  "executable": "gamemd.exe",
+  "game": "yuri",
+  "gaps": [
+    "Confirm patch level and UI language in A4",
+    "Resolve reachable indirect targets and translation coverage",
+    "Trace COM methods, dynamic imports, audio/video and input"
+  ],
+  "pe_version": "1.0.1.1",
+  "release": "unverified",
+  "sha256": "7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6"
+}

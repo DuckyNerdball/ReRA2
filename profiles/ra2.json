@@ -1,0 +1,15 @@
+{
+  "base": "0x400000",
+  "entry_rva": "0x385aa0",
+  "entry_va": "0x785aa0",
+  "executable": "game.exe",
+  "game": "ra2",
+  "gaps": [
+    "Confirm patch level and UI language in A4",
+    "Resolve reachable indirect targets and translation coverage",
+    "Trace COM methods, dynamic imports, audio/video and input"
+  ],
+  "pe_version": "1.0.0.1",
+  "release": "unverified",
+  "sha256": "fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e"
+}
