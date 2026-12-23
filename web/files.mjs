@@ -1,0 +1,104 @@
+// Win32 paths relative to a mounted installation. Host paths never come from the guest.
+export function key(path, root = 'C:/Game', pattern = false) {
+  path = path.replaceAll('\\','/').toLowerCase()
+  root = root.replaceAll('\\','/').toLowerCase()
+  if (path.startsWith(root + '/')) path = path.slice(root.length + 1)
+  if (!path || path.startsWith('/')) throw Error('outside mount')
+  const parts = []
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!parts.pop()) throw Error('outside mount')
+      continue
+    }
+    if (/[:<>"|\x00-\x1f]|[. ]$/.test(part) || (!pattern && /[*?]/.test(part)))
+      throw Error('invalid path')
+    parts.push(part)
+  }
+  if (!parts.length) throw Error('empty path')
+  return parts.join('/')
+}
+
+export class Files {
+  constructor(game, entries, store, root) {
+    if (!['ra2','yuri','mo'].includes(game)) throw Error('unknown profile')
+    this.prefix = game + '/'
+    this.store = store
+    this.root = root
+    this.base = new Map()
+    for (const [path, file] of entries) {
+      const k = key(path, root)
+      if (this.base.has(k)) throw Error('duplicate ' + k)
+      this.base.set(k, file)
+    }
+  }
+
+  async find(pattern) {
+    const glob = key(pattern, this.root, true)
+    const slash = glob.lastIndexOf('/') + 1
+    const dir = glob.slice(0, slash)
+    const mask = glob.slice(slash) === '*.*' ? '*' : glob.slice(slash)
+    const re = new RegExp('^' + mask.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replaceAll('*','.*').replaceAll('?','.') + '$')
+    const names = new Set(this.base.keys())
+    for (const k of await this.store.keys())
+      if (k.startsWith(this.prefix)) names.add(k.slice(this.prefix.length))
+    return [...names].filter(k => k.slice(0,k.lastIndexOf('/')+1) === dir &&
+      re.test(k.slice(slash))).sort()
+  }
+
+  async open(path, mode = 'r') {
+    const k = key(path, this.root)
+    const id = this.prefix + k
+    if (!['r','r+','w'].includes(mode)) throw Error('invalid mode')
+    if (mode !== 'r' && !/\.(ini|sav)$/.test(k)) throw Error('read only')
+    if (mode === 'w') await this.store.put(id, new Blob())
+    const store = this.store
+    const current = async () => (await store.get(id)) ?? this.base.get(k)
+    if (!await current()) throw Error('file missing')
+    let pos = 0
+    function check(n) {
+      if (!Number.isSafeInteger(n) || n < 0) throw RangeError('offset')
+    }
+    return {
+      seek(n) { check(n); pos = n },
+      async read(n) {
+        check(n)
+        const bytes = new Uint8Array(await (await current()).slice(pos, pos+n).arrayBuffer())
+        pos += bytes.length
+        return bytes
+      },
+      async write(bytes) {
+        if (mode === 'r') throw Error('read only')
+        if (!(bytes instanceof Uint8Array)) throw TypeError('bytes')
+        if (!bytes.length) return
+        const file = await current()
+        const end = pos + bytes.length
+        if (end > 64*1024*1024) throw RangeError('user file limit')
+        await store.put(id, new Blob([file.slice(0,pos), new Uint8Array(Math.max(0,pos-file.size)),
+          bytes, file.slice(end)]))
+        pos = end
+      }
+    }
+  }
+}
+
+export async function preferences(store, value) {
+  if (value !== undefined) await store.put('settings.json', new Blob([JSON.stringify(value)]))
+  return JSON.parse(await (await store.get('settings.json'))?.text() ?? '{}')
+}
+
+export async function browserStore(dir = navigator.storage.getDirectory()) {
+  const root = await (await dir).getDirectoryHandle('rera2', {create:true})
+  return {
+    async keys() { return (await Array.fromAsync(root.keys())).map(decodeURIComponent) },
+    async get(k) {
+      try { return await (await root.getFileHandle(encodeURIComponent(k))).getFile() }
+      catch (e) { if (e.name !== 'NotFoundError') throw e }
+    },
+    async put(k, file) {
+      const handle = await root.getFileHandle(encodeURIComponent(k), {create:true})
+      await file.stream().pipeTo(await handle.createWritable())
+    }
+  }
+}

@@ -1,8 +1,19 @@
+import {Files,browserStore,preferences} from './files.mjs'
 import {initialize} from './gpu.mjs'
 
 import {primary,viewport} from './primary.mjs'
 
 async function test(){
+    const store = await browserStore()
+    await preferences(store, {music:0})
+    const files = new Files('yuri', [], store)
+    await (await files.open('save/test.sav','w')).write(Uint8Array.of(42))
+    const reopened = await browserStore()
+    const fs = new Files('yuri', [], reopened)
+    if ((await preferences(reopened)).music !== 0 ||
+        (await fs.find('SAVE/*.SAV')).length !== 1 ||
+        (await (await fs.open('save/test.sav')).read(1))[0] !== 42)
+        throw Error('OPFS persistence')
     const width=3,height=2,device_handle=1
     const gpu=await initialize(new OffscreenCanvas(width,height),{record(){}})
     try {

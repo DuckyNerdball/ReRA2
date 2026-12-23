@@ -11,6 +11,7 @@ for f in (bf/'web/gpu').glob('*.js'):
     paths['/gpu/'+f.name] = 'web/gpu/'+f.name
 modules = {p:subprocess.check_output(['git','-C',bf,'show',rev+':'+f]) for p,f in paths.items()}
 modules['/primary.mjs']=(ROOT/'web/primary.mjs').read_bytes()
+modules['/files.mjs'] = (ROOT/'web/files.mjs').read_bytes()
 modules['/worker.mjs'] = (ROOT/'tests/worker.mjs').read_bytes()
 modules['/'] = b"""<script>
 const done=x=>fetch('/result',{method:'POST',body:JSON.stringify(x)})
