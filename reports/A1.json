@@ -1,0 +1,89 @@
+{
+  "ra2": {
+    "changed": [],
+    "cluster_bytes": 32768,
+    "files": 253,
+    "languages": [
+      "ra2.csf",
+      "language.mix"
+    ],
+    "lba": 63,
+    "missing": [],
+    "pe_versions": {
+      "16bit.exe": null,
+      "binkw32.dll": "3.0.0.0",
+      "blowfish.dll": null,
+      "cn_language.exe": null,
+      "compatibility.exe": null,
+      "drvmgt.dll": null,
+      "en_language.exe": null,
+      "game.exe": "1.0.0.1",
+      "mph.exe": null,
+      "patchw.dll": null,
+      "patchw32.dll": "5.21.0.0",
+      "ra2.exe": null,
+      "ra2_reg.exe": "1.0.0.4",
+      "ra2theme.exe": null,
+      "regsetup.exe": "1.0.0.4",
+      "switch_to_optimized_version.exe": "3.2.1.9263",
+      "switch_to_original_version.exe": "3.2.1.9263",
+      "windowed_version.exe": "0.0.0.0"
+    },
+    "programs": {
+      "game.exe": "fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "ra2.exe": "596ac84633bcc898ea5a7d55ccf5360f1d89cfb9266db1f18ec1fabec51a0d73"
+    },
+    "sectors": 2657025,
+    "sha256": "8d90e2eeb423b76b4a135b7e9f79723c3e0e809f779605f65c303c64025e2b55"
+  },
+  "yuri": {
+    "changed": [],
+    "cluster_bytes": 32768,
+    "files": 364,
+    "languages": [
+      "ra2tmp.csf",
+      "ra2md.csf",
+      "language.mix",
+      "langmd.mix"
+    ],
+    "lba": 63,
+    "missing": [],
+    "pe_versions": {
+      "16bit.exe": null,
+      "32位原引擎.exe": "3.2.1.9263",
+      "64位引擎.exe": "3.2.1.9263",
+      "binkw32.dll": "3.0.0.0",
+      "blowfish.dll": null,
+      "cbnacw32.dll": "0.97.0.1",
+      "cn_language.exe": null,
+      "compatibility.exe": null,
+      "drvmgt.dll": null,
+      "en_language.exe": null,
+      "finalalert2yr.exe": "1.0.0.1",
+      "gamemd.exe": "1.0.1.1",
+      "mfc42.dll": "6.0.8665.0",
+      "mphmd.exe": null,
+      "msvbvm60.dll": "6.0.84.95",
+      "msvcp60.dll": "6.0.8168.0",
+      "msvcrt.dll": "6.0.8797.0",
+      "patchw32.dll": "5.20.0.0",
+      "pserver.exe": null,
+      "ra2md.exe": null,
+      "reg.exe": "1.0.0.0",
+      "smuninstall.exe": null,
+      "switch_to_optimized_version.exe": "3.2.1.9263",
+      "switch_to_original.exe": "3.2.1.9263",
+      "tw_language.exe": null,
+      "uharc.exe": null,
+      "windowed_version.exe": "0.0.0.0",
+      "wxd.exe": null,
+      "yuri.exe": null
+    },
+    "programs": {
+      "gamemd.exe": "7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "ra2md.exe": "4c5678a72d28a857e20386e75cc2839469ccaaaa82d4ce7180bb07ada07f1352"
+    },
+    "sectors": 2657025,
+    "sha256": "c52643ab9c2816c801d1f4ed2164f65023b98a7cf846492ad5a934026cb7aa38"
+  }
+}

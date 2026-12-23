@@ -1,0 +1,9 @@
+/build/
+/private/
+__pycache__/
+*.img
+*.exe
+*.dll
+*.mix
+*.wasm
+.DS_Store
