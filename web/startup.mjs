@@ -1,0 +1,648 @@
+import {resource} from './dialog.mjs'
+import {bink} from './bink.mjs'
+import {sound} from './sound.mjs'
+import {directDraw} from './ddraw.mjs'
+import {desktop} from './windows.mjs'
+import {scheduler} from './threads.mjs'
+import {Registry,guid} from './registry.mjs'
+import {chars,classify,mapCase,compareANSI} from "./ansi.mjs"
+export function startup(x, {base,entry,imports,launcher,server}, image, files, session) {
+  const now = session.now ?? (()=>performance.now())
+  const cwd = 'C:\\Game'
+  const exe = launcher ? "RA2MD.EXE" : "GAMEMD.EXE"
+  const mem = new Uint8Array(x.memory.buffer,x.initGuest(entry),224<<20)
+  mem.set(image,base)
+  const view = new DataView(mem.buffer,mem.byteOffset,mem.length)
+  const str = p => new TextDecoder().decode(mem.subarray(p,mem.indexOf(0,p)))
+  const put = (p,v) => view.setUint32(p,v,true)
+  const get = p => view.getUint32(p,true)
+  for (const slot of Object.keys(imports)) put(+slot,+slot)
+  const arg = i => get(x.stack()+4*(i+1))
+  const regions = new Map(), released = new Map()
+  let filter = 0
+  const environment = new Map()
+  const registry = session.registry ??= new Registry()
+  const mutexes = new Map()
+  const timers = new Map()
+  const heaps = new Set()
+  const live = new Map()
+  const free = new Map()
+  function release(p) {
+    const {size}=live.get(p)
+    live.delete(p)
+    if (!free.has(size)) free.set(size,[])
+    free.get(size).push(p)
+  }
+  let attached = false
+  let next = 0x1000000
+  // Keep the DLL, DirectDraw surfaces (64..128 MiB) and thread stacks separate.
+  const lowLimit=server?.base??0x4000000, highLimit=mem.length-(32<<20)
+  function alloc(size) {
+    if (next<0x8000000 && size>lowLimit-next) {
+      if (session.trace) console.log('Switching heap region',next,size)
+      if (size>highLimit-0x8000000) return 0
+      next=0x8000000
+    }
+    const addr = next
+    if (size > highLimit-next) return 0
+    next += (Math.max(size,1)+15)&~15
+    return addr
+  }
+  const searches = new Map()
+  const handles = new Map()
+  const mappings = new Map()
+  if (!launcher && session.inherited) {
+    for (const [h,m] of session.inherited) mappings.set(h,{...m,p:0})
+  }
+  const views = new Map()
+  const classes = new Map()
+  const libraries = new Map()
+  const pool = scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str})
+  const movie=launcher?null:bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x})
+  const ds=sound({x,mem,get,put,arg,alloc,imports,now,session})
+  const dd=directDraw({x,mem,get,put,arg,alloc,imports,session,resize:(h,m)=>ui.fullscreen(h,m)})
+  const ui=desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,session})
+  imports[0x20500]='host!threadReturn'
+  imports[0x20504]='host!slice'
+  function callback(entry,slot,args) {
+    imports[slot]='host!'+['classFactory','createInstance','releaseFactory','runnable',
+      'registerClass'][(slot-0x20300)/4]
+    x.enterGuest(entry,args.length+1)
+    put(x.stack(),slot)
+    args.forEach((v,i)=>put(x.stack()+4+4*i,v))
+  }
+  async function invoke(name) {
+    const t=pool.current
+    switch (name) {
+    case 'kernel32.dll!GetVersion': return x.reply(0x88ae0a04,0) // Windows 98 SE
+    case 'kernel32.dll!HeapCreate': {
+      if (arg(2)) throw Error('fixed heap')
+      const heap = alloc(16)
+      if (heap) heaps.add(heap)
+      return x.reply(heap,3)
+    }
+    case 'kernel32.dll!HeapAlloc':
+    case 'kernel32.dll!HeapReAlloc': {
+      const realloc=name.endsWith('ReAlloc'), argc=realloc?4:3
+      const heap=arg(0), flags=arg(1), old=realloc?arg(2):0
+      const cell=live.get(old)
+      if (!heaps.has(heap) || realloc && cell?.heap!==heap) {
+        t.error=87
+        return x.reply(0,argc)
+      }
+      const bytes=arg(argc-1), size=Math.ceil(Math.max(bytes,1)/16)*16
+      let p=old
+      if (!cell || size>cell.size) {
+        if (cell && flags&16) return x.reply(0,argc)
+        p=free.get(size)?.pop()??alloc(size)
+        if (!p) return x.reply(0,argc)
+        if (cell) {
+          mem.copyWithin(p,old,old+cell.bytes)
+          release(old)
+        }
+      }
+      if (flags&8 && bytes>(cell?.bytes??0)) mem.fill(0,p+(cell?.bytes??0),p+bytes)
+      live.set(p,{heap,size:Math.max(size,cell?.size??0),bytes})
+      return x.reply(p,argc)
+    }
+    case 'kernel32.dll!HeapFree': {
+      if (live.get(arg(2))?.heap!==arg(0)) { t.error=87; return x.reply(0,3) }
+      release(arg(2))
+      return x.reply(1,3)
+    }
+    case 'kernel32.dll!HeapDestroy': {
+      if (!heaps.delete(arg(0))) { t.error=87;return x.reply(0,1) }
+      for (const [p,cell] of live) if (cell.heap===arg(0)) release(p)
+      return x.reply(1,1)
+    }
+    case 'kernel32.dll!GetLastError': return x.reply(t.error,0)
+    case 'kernel32.dll!SetLastError': t.error=arg(0); return x.reply(0,1)
+    case 'kernel32.dll!VirtualFree': {
+      const p=arg(0), size=arg(1), type=arg(2)
+      if (type===0x8000 && !size && regions.has(p)) {
+        const length=regions.get(p)
+        regions.delete(p)
+        mem.fill(0,p,p+length)
+        if (!released.has(length)) released.set(length,[])
+        released.get(length).push(p)
+        return x.reply(1,3)
+      }
+      if (type===0x4000) {
+        const start=Math.floor(p/4096)*4096
+        const end=size?Math.ceil((p+size)/4096)*4096:p+(regions.get(p)??0)
+        if (end>start && [...regions].some(([a,n])=>start>=a&&end<=a+n)) {
+          mem.fill(0,start,end)
+          return x.reply(1,3)
+        }
+      }
+      t.error=487
+      return x.reply(0,3)
+    }
+    case 'kernel32.dll!VirtualAlloc': {
+      let p = arg(0)
+      const size = Math.ceil(arg(1)/4096)*4096
+      if (!p && size) {
+        next = Math.ceil(next/65536)*65536
+        p = released.get(size)?.pop() ?? alloc(size)
+        if (p) regions.set(p,size)
+      } else if (![...regions].some(([a,n])=>p>=a && p+size<=a+n)) {
+        t.error = 487
+        return x.reply(0,4)
+      }
+      return x.reply(p,4)
+    }
+    case 'kernel32.dll!GetStartupInfoA':
+      mem.fill(0,arg(0),arg(0)+68)
+      put(arg(0),68)
+      return x.reply(0,1)
+    case 'kernel32.dll!GetStdHandle':
+      return x.reply(0,1)
+    case 'kernel32.dll!GetCommandLineA':
+    case 'kernel32.dll!GetEnvironmentStrings': {
+      const bytes = new TextEncoder().encode(name.endsWith('LineA') ? exe : 'TEMP=C:/TEMP')
+      const p = alloc(bytes.length+2)
+      mem.set(bytes,p)
+      return x.reply(p,0)
+    }
+    case 'kernel32.dll!GetFileType':
+      if (handles.has(arg(0))) return x.reply(1,1)
+      if (arg(0) !== 0) throw Error('unknown handle')
+      t.error = 6
+      return x.reply(0,1)
+    case 'kernel32.dll!GetEnvironmentStringsW':
+      t.error = 120
+      return x.reply(0,0)
+    case 'kernel32.dll!SetHandleCount': return x.reply(arg(0),1)
+    case 'kernel32.dll!FreeEnvironmentStringsA': return x.reply(1,1)
+    case 'kernel32.dll!GetModuleFileNameA': {
+      if (arg(0) && arg(0)!==base && arg(0)!==server?.base) throw Error('unknown module')
+      const bytes = new TextEncoder().encode(cwd+String.fromCharCode(92)+(arg(0)===server?.base?server.name:exe))
+      const n = Math.min(bytes.length,arg(2))
+      mem.set(bytes.subarray(0,n),arg(1))
+      if (n<arg(2)) mem[arg(1)+n]=0
+      return x.reply(n,3)
+    }
+    case 'kernel32.dll!FindResourceA': {
+      const address=resource(view,arg(0)||base,arg(2),arg(1))
+      if (!address) t.error=1814
+      return x.reply(address,3)
+    }
+    case 'kernel32.dll!LoadResource': return x.reply(arg(1),2)
+    case 'kernel32.dll!LockResource': return x.reply(arg(0),1)
+    case 'kernel32.dll!GetModuleHandleA':
+      if (arg(0)) {
+        const dll = new TextDecoder().decode(mem.subarray(arg(0),mem.indexOf(0,arg(0)))).toLowerCase()
+        if (dll === 'kernel32' || dll === 'kernel32.dll') return x.reply(0x20000,1)
+        throw Error('named module '+dll)
+      }
+      return x.reply(base,1)
+    case 'kernel32.dll!GetACP': return x.reply(1252,0)
+    case 'kernel32.dll!GetOEMCP': return x.reply(437,0)
+    case 'kernel32.dll!GetCPInfo':
+      if (![0,1252,437].includes(arg(0))) throw Error('codepage')
+      mem.fill(0,arg(1),arg(1)+20)
+      put(arg(1),1)
+      mem[arg(1)+4] = 63
+      return x.reply(1,2)
+    case 'kernel32.dll!GetStringTypeW': t.error=120; return x.reply(0,4)
+    case 'kernel32.dll!GetUserDefaultLCID': return x.reply(0x409,0)
+    case 'kernel32.dll!GetLocaleInfoW': t.error=120; return x.reply(0,4)
+    case 'kernel32.dll!CompareStringW': t.error=120; return x.reply(0,6)
+    case 'kernel32.dll!CompareStringA':
+      return x.reply(compareANSI(mem,arg(1),arg(2),arg(3)|0,arg(4),arg(5)|0),6)
+    case 'kernel32.dll!MulDiv': {
+      const product=(arg(0)|0)*(arg(1)|0), divisor=arg(2)|0
+      const result=Math.sign(product/divisor)*Math.round(Math.abs(product/divisor))
+      return x.reply(Math.abs(result)<=0x7fffffff?result:-1,3)
+    }
+    case 'kernel32.dll!LCMapStringW': t.error=120; return x.reply(0,6)
+    case 'kernel32.dll!GetStringTypeA':
+      if (arg(1)!==1 || arg(3)>256) throw Error('classification')
+      for (let i=0;i<arg(3);i++)
+        view.setUint16(arg(4)+2*i,classify(mem[arg(2)+i]),true)
+      return x.reply(1,5)
+    case 'kernel32.dll!LCMapStringA': {
+      const n = arg(3)
+      if (![256,512].includes(arg(1)) || n>256) throw Error('map flags')
+      if (arg(5) && arg(5)<n) { t.error=122; return x.reply(0,6) }
+      if (arg(5)) mem.set(mem.slice(arg(2),arg(2)+n).map(b=>mapCase(b,arg(1))),arg(4))
+      return x.reply(n,6)
+    }
+    case 'kernel32.dll!GetProcAddress': {
+      const proc = new TextDecoder().decode(mem.subarray(arg(1),mem.indexOf(0,arg(1))))
+      if (arg(0)===0x20600 && proc==='DllGetVersion') { imports[0x20604]='comctl32.dll!DllGetVersion'; return x.reply(0x20604,2) }
+      if (attached && arg(0)===server.base && Object.hasOwn(server.exports,proc))
+        return x.reply(server.exports[proc],2)
+      if (arg(0)!==0x20000 || !['IsProcessorFeaturePresent','GetDiskFreeSpaceExA'].includes(proc)) throw Error('procedure '+proc)
+      const address = proc==='IsProcessorFeaturePresent'?0x20100:0x20104
+      imports[address]='kernel32.dll!'+proc
+      return x.reply(address,2)
+    }
+    case 'kernel32.dll!IsProcessorFeaturePresent':
+      if (arg(0)>1) throw Error('unsupported CPU feature')
+      return x.reply(0,1)
+    case 'kernel32.dll!SetUnhandledExceptionFilter': {
+      const old = filter
+      filter = arg(0)
+      return x.reply(old,1)
+    }
+    case 'winmm.dll!timeGetTime':
+    case 'kernel32.dll!GetTickCount': return x.reply(Math.floor(now()),0)
+    case 'kernel32.dll!QueryPerformanceCounter':
+    case 'kernel32.dll!QueryPerformanceFrequency':
+      view.setBigUint64(arg(0),name.endsWith('Frequency') ? 1000000n :
+        BigInt(Math.floor(now()*1000)),true)
+      return x.reply(1,1)
+    case 'winmm.dll!timeBeginPeriod':
+    case 'winmm.dll!timeEndPeriod': {
+      const ms = arg(0)
+      const count = (timers.get(ms)??0)+(name.endsWith('BeginPeriod')?1:-1)
+      if (!ms || ms>1000 || count<0) return x.reply(97,1)
+      timers.set(ms,count)
+      return x.reply(0,1)
+    }
+    case 'kernel32.dll!GetVersionExA': {
+      const p = arg(0)
+      if(get(p)!==148) { t.error=87; return x.reply(0,1) }
+      put(p+4,4)
+      put(p+8,10)
+      put(p+12,0x040a08ae)
+      put(p+16,1)
+      mem.fill(0,p+20,p+148)
+      mem.set([32,65],p+20)
+      return x.reply(1,1)
+    }
+    case 'wsock32.dll!WSAStartup':
+      return x.reply(10091,2) // WSASYSNOTREADY in offline diagnostic runs
+    case 'ole32.dll!OleInitialize':
+      if (arg(0)) return x.reply(0x80070057,1)
+      return x.reply(t.oleDepth++ ? 1 : 0,1)
+    case 'ole32.dll!OleUninitialize':
+      if (!t.oleDepth) throw Error('OLE not initialized')
+      --t.oleDepth
+      return x.reply(0,0)
+    case 'kernel32.dll!HeapSize': {
+      const cell = live.get(arg(2))
+      return x.reply(cell?.heap === arg(0) ? cell.size : -1,3)
+    }
+    case 'kernel32.dll!CreateMutexA': {
+      const label = arg(2) ? new TextDecoder().decode(mem.subarray(arg(2),mem.indexOf(0,arg(2)))) : null
+      const existing = label && session.named.get(label)
+      t.error = existing ? 183 : 0
+      const handle = alloc(16)
+      mutexes.set(handle,existing || {label,depth:arg(1)?1:0,owner:arg(1)?t:null})
+      const mutex = mutexes.get(handle)
+      mutex.refs = (mutex.refs??0)+1
+      if (label) session.named.set(label,mutex)
+      return x.reply(handle,3)
+    }
+    case 'kernel32.dll!CloseHandle':
+      if (pool.close(arg(0)) || handles.delete(arg(0)) || mappings.delete(arg(0))) return x.reply(1,1)
+      if (!mutexes.has(arg(0))) throw Error('unknown handle')
+      const obj = mutexes.get(arg(0))
+      if (!--obj.refs) session.named.delete(obj.label)
+      mutexes.delete(arg(0))
+      return x.reply(1,1)
+    case 'kernel32.dll!GetCurrentDirectoryA':
+      if (arg(0)<=cwd.length) return x.reply(cwd.length+1,2)
+      mem.set(new TextEncoder().encode(cwd),arg(1))
+      mem[arg(1)+cwd.length]=0
+      return x.reply(cwd.length,2)
+    case 'comctl32.dll!#17': return x.reply(0,0) // InitCommonControls
+    case 'kernel32.dll!SetCurrentDirectoryA':
+      if (!['c:',cwd.toLowerCase(),cwd.toLowerCase()+String.fromCharCode(92)].includes(str(arg(0)).toLowerCase())) {
+        t.error=3
+        return x.reply(0,1)
+      }
+      return x.reply(1,1)
+    case 'kernel32.dll!SetEnvironmentVariableA':
+      if (arg(1)) environment.set(str(arg(0)).toUpperCase(),str(arg(1)))
+      else environment.delete(str(arg(0)).toUpperCase())
+      return x.reply(1,2)
+    case 'kernel32.dll!CreateFileA': {
+      const write=!!(arg(1)&0x40000000), disposition=arg(4)
+      const path=str(arg(0))
+      if (!write && disposition!==3 || disposition<1 || disposition>5) {
+        t.error=87
+        return x.reply(-1,7)
+      }
+      const handle = alloc(16)
+      if (session.trace) console.log('open',str(arg(0)))
+      try {
+        let file
+        if (!write) file=await files.open(path)
+        else {
+          if (disposition!==2) {
+            try { file=await files.open(path,'r+') }
+            catch(e) {
+              if (e.message!=='file missing' || [3,5].includes(disposition)) throw e
+            }
+          }
+          if (file && disposition===1) {t.error=80;return x.reply(-1,7)}
+          t.error=file && disposition===4?183:0
+          if (!file || disposition===5) file=await files.open(path,'w')
+        }
+        handles.set(handle,file)
+      }
+      catch (e) {
+        if (e.message==='read only') {t.error=5;return x.reply(-1,7)}
+        if (!['file missing','outside mount','invalid path'].includes(e.message)) throw e
+        t.error=e.message==='file missing'?2:3
+        return x.reply(-1,7)
+      }
+      return x.reply(handle,7)
+    }
+    case 'kernel32.dll!FlushFileBuffers': return x.reply(Number(handles.has(arg(0))),1)
+    case 'kernel32.dll!WriteFile': {
+      const file=handles.get(arg(0))
+      if (arg(3)) put(arg(3),0)
+      if (!file || arg(4)) { t.error=file?87:6;return x.reply(0,5) }
+      try { await file.write(mem.slice(arg(1),arg(1)+arg(2))) }
+      catch (e) {
+        if (e.message!=='read only') throw e
+        t.error=5
+        return x.reply(0,5)
+      }
+      if (arg(3)) put(arg(3),arg(2))
+      return x.reply(1,5)
+    }
+    case 'kernel32.dll!ReadFile': {
+      if (arg(4)) throw Error('overlapped read')
+      const data = await handles.get(arg(0)).read(arg(2))
+      mem.set(data,arg(1))
+      put(arg(3),data.length)
+      return x.reply(1,5)
+    }
+    case 'kernel32.dll!GetFileSize':
+      if (arg(1)) put(arg(1),0)
+      return x.reply(await handles.get(arg(0)).size(),2)
+    case 'kernel32.dll!GetSystemTime':
+    case 'kernel32.dll!GetLocalTime': {
+      const d = new Date()
+      const fields = name.endsWith('SystemTime') ? [d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDay(),d.getUTCDate(),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds(),d.getUTCMilliseconds()] : [d.getFullYear(),d.getMonth()+1,d.getDay(),d.getDate(),
+        d.getHours(),d.getMinutes(),d.getSeconds(),d.getMilliseconds()]
+      fields.forEach((v,i)=>view.setUint16(arg(0)+2*i,v,true))
+      return x.reply(0,1)
+    }
+    case 'kernel32.dll!GetTimeZoneInformation':
+      mem.fill(0,arg(0),arg(0)+172)
+      put(arg(0),new Date().getTimezoneOffset())
+      return x.reply(0,1)
+    case 'kernel32.dll!WideCharToMultiByte':
+    case 'kernel32.dll!MultiByteToWideChar': {
+      if (![0,1252].includes(arg(0))) throw Error('codepage')
+      const wide = name.endsWith('MultiByte')
+      const argc = wide ? 8 : 6
+      let used = false, n = 0
+      while (n < arg(3)) {
+        const c = wide ? view.getUint16(arg(2)+n*2,true) : view.getUint8(arg(2)+n)
+        const b = wide ? chars.indexOf(String.fromCharCode(c)) : chars[c].charCodeAt(0)
+        if (b<0) used = true
+        if (arg(5)) {
+          if (n>=arg(5)) { t.error=122; return x.reply(0,argc) }
+          if (wide) mem[arg(4)+n]=b<0 ? (arg(6)?mem[arg(6)]:63) : b
+          else view.setUint16(arg(4)+2*n,b,true)
+        }
+        n++
+        if (!c && arg(3)===0xffffffff) break
+      }
+      if (wide && arg(7)) put(arg(7),Number(used))
+      return x.reply(n,argc)
+    }
+    case 'advapi32.dll!RegOpenKeyExA':
+    case 'advapi32.dll!RegCreateKeyExA': {
+      const create = name.endsWith('CreateKeyExA')
+      const key = registry.open(arg(0),str(arg(1)),create)
+      if (!key) return x.reply(2,5)
+      put(arg(create?7:4),key.h)
+      if (create && arg(8)) put(arg(8),key.exists?2:1)
+      return x.reply(0,create?9:5)
+    }
+    case 'advapi32.dll!RegSetValueExA':
+      registry.set(arg(0),arg(1)?str(arg(1)):'',arg(3),mem.slice(arg(4),arg(4)+arg(5)))
+      return x.reply(0,6)
+    case 'advapi32.dll!RegCloseKey':
+      return x.reply(registry.handles.delete(arg(0))?0:6,1)
+    case 'ole32.dll!StringFromGUID2': {
+      const text = guid(mem,arg(0))+String.fromCharCode(0)
+      if (arg(2)<text.length) return x.reply(0,3)
+      for(let i=0;i<text.length;i++) view.setUint16(arg(1)+2*i,text.charCodeAt(i),true)
+      return x.reply(text.length,3)
+    }
+    case 'kernel32.dll!OpenMutexA': {
+      const obj = session.named.get(str(arg(2)))
+      if (!obj) { t.error=2; return x.reply(0,3) }
+      const h = alloc(16)
+      obj.refs++
+      mutexes.set(h,obj)
+      return x.reply(h,3)
+    }
+    case 'kernel32.dll!CreateFileMappingA': {
+      if (arg(0)!==0xffffffff || arg(3) || arg(5) || !arg(4)) throw Error('unsupported mapping')
+      const h = alloc(16)
+      const p = alloc(arg(4))
+      if (!p) { t.error=8; return x.reply(0,6) }
+      mappings.set(h,{p,size:arg(4),inherit:arg(1)&&get(arg(1)+8),data:mem.subarray(p,p+arg(4))})
+      return x.reply(h,6)
+    }
+    case 'kernel32.dll!MapViewOfFileEx':
+    case 'kernel32.dll!MapViewOfFile': {
+      const m = mappings.get(arg(0))
+      if (!m || arg(2) || arg(3) || arg(4)>m.size) throw Error('unsupported view')
+      if (!m.p) {
+        m.p=alloc(m.size)
+        mem.set(m.data,m.p)
+      }
+      views.set(m.p,m)
+      if (name.endsWith('Ex') && arg(5) && arg(5)!==m.p) {t.error=487;return x.reply(0,6)}
+      return x.reply(m.p,name.endsWith('Ex')?6:5)
+    }
+    case 'kernel32.dll!UnmapViewOfFile':
+      return x.reply(Number(views.delete(arg(0))),1)
+    case 'kernel32.dll!GetDiskFreeSpaceExA': {
+      const stats = await session.storage()
+      for (const i of [1,2,3]) if (arg(i))
+        view.setBigUint64(arg(i),BigInt(i===2 ? stats.quota : stats.quota-stats.usage),true)
+      return x.reply(1,4)
+    }
+    case 'ole32.dll!CoCreateInstance':
+      if (!arg(4)) return x.reply(0x80004003,5)
+      put(arg(4),0)
+      if (!attached || !registry.keys.has(('hkcr\\clsid\\'+guid(mem,arg(0))+'\\inprocserver32').toLowerCase()))
+        return x.reply(0x80040154,5)
+      {
+        const iid = alloc(20)
+        mem.set([1,0,0,0,0,0,0,0,192,0,0,0,0,0,0,70],iid)
+        t.factories.push({out:iid+16})
+        return callback(server.exports.DllGetClassObject,0x20300,[arg(0),iid,iid+16])
+      }
+    case 'host!classFactory': { // 0x20300
+      if (x.retval()<0) { t.factories.pop(); return x.reply(x.retval(),5) }
+      const state = t.factories.at(-1)
+      const p = state.factory = get(state.out)
+      return callback(get(get(p)+12),0x20304,[p,arg(1),arg(3),arg(4)])
+    }
+    case 'host!createInstance': {
+      const state = t.factories.at(-1)
+      state.result = x.retval()
+      return callback(get(get(state.factory)+8),0x20308,[state.factory])
+    }
+    case 'host!releaseFactory':
+      return x.reply(t.factories.pop().result,5)
+    case 'kernel32.dll!LoadLibraryA': {
+      const dll = str(arg(0)).toLowerCase()
+      if (dll==='comctl32.dll') return x.reply(0x20600,1)
+      if (dll!==server?.name) throw Error('unknown library '+dll)
+      if (attached) return x.reply(server.base,1)
+      mem.set(session.server,server.base)
+      Object.assign(imports,server.imports)
+      for (const slot of Object.keys(server.imports)) put(+slot,+slot)
+      imports[0x20200]='host!attached'
+      return x.attach(server.entry,server.base)
+    }
+    case 'host!attached':
+      if (!x.retval()) throw Error('DLL initialization failed')
+      attached = true
+      return x.reply(server.base,1)
+    case 'kernel32.dll!IsBadReadPtr':
+    case 'kernel32.dll!IsBadWritePtr':
+      return x.reply(Number(arg(1)>0 && (arg(0)<65536 || arg(0)+arg(1)>mem.length)),2)
+    case 'kernel32.dll!lstrlenA':
+      return x.reply(arg(0)?mem.indexOf(0,arg(0))-arg(0):0,1)
+    case 'kernel32.dll!lstrcatA':
+    case 'kernel32.dll!lstrcpyA': {
+      const end = mem.indexOf(0,arg(1))
+      if (end<0) throw Error('unterminated string')
+      mem.set(mem.slice(arg(1),end+1),name.endsWith('catA')?mem.indexOf(0,arg(0)):arg(0))
+      return x.reply(arg(0),2)
+    }
+    case 'kernel32.dll!FreeLibrary':
+      if (arg(0)===0x20600) return x.reply(1,1)
+      if (arg(0)!==server?.base) throw Error('module handle')
+      return x.reply(1,1)
+    case 'kernel32.dll!InterlockedIncrement':
+    case 'kernel32.dll!InterlockedDecrement':
+      put(arg(0),get(arg(0))+(name.endsWith('Increment')?1:-1))
+      return x.reply(get(arg(0)),1)
+    case 'ole32.dll!OleRun': {
+      const iid = alloc(20)
+      mem.set([0x26,1,0,0,0,0,0,0,192,0,0,0,0,0,0,70],iid)
+      return callback(get(get(arg(0))),0x2030c,[arg(0),iid,iid+16])
+    }
+    case 'host!runnable':
+      if (x.retval()>=0) throw Error('IRunnableObject::Run required')
+      return x.reply((x.retval()>>>0)===0x80004002?0:x.retval(),1)
+    case 'oleaut32.dll!LoadTypeLib': {
+      put(arg(1),0)
+      let path = ''
+      for (let p=arg(0);view.getUint16(p,true);p+=2)
+        path += String.fromCharCode(view.getUint16(p,true))
+      const f = await files.open(path)
+      const data = await f.read(await f.size())
+      if (data.length<84 || new TextDecoder().decode(data.slice(0,4))!=='MSFT')
+        return x.reply(0x80029c4a,2)
+      const p = alloc(32)
+      put(p,p+4)
+      for (const [i,method] of ['QueryInterface','AddRef','Release','GetTypeInfoCount'].entries()) {
+        const slot = 0x20400+i*4
+        imports[slot]='ITypeLib!'+method
+        put(p+4+i*4,slot)
+      }
+      libraries.set(p,{data,refs:1})
+      put(arg(1),p)
+      return x.reply(0,2)
+    }
+    case 'ITypeLib!GetTypeInfoCount':
+      return x.reply(new DataView(libraries.get(arg(0)).data.buffer).getUint32(32,true),1)
+    case 'ITypeLib!AddRef': return x.reply(++libraries.get(arg(0)).refs,1)
+    case 'ITypeLib!Release': {
+      const refs = --libraries.get(arg(0)).refs
+      if (!refs) libraries.delete(arg(0))
+      return x.reply(refs,1)
+    }
+    case 'ole32.dll!CoRegisterClassObject': {
+      const cookie = alloc(16)
+      const p = arg(1)
+      classes.set(cookie,{clsid:guid(mem,arg(0)),p,context:arg(2),flags:arg(3)})
+      put(arg(4),cookie)
+      return callback(get(get(p)+4),0x20310,[p])
+    }
+    case 'host!registerClass': return x.reply(0,5)
+    case 'oleaut32.dll!RegisterActiveObject': {
+      if (arg(2)!==1) throw Error('strong object registration')
+      const cookie = alloc(16)
+      classes.set(cookie,{p:arg(0),clsid:guid(mem,arg(1)),weak:true})
+      put(arg(3),cookie)
+      return x.reply(0,4)
+    }
+    case 'oleaut32.dll!RevokeActiveObject':
+      return x.reply(classes.delete(arg(0))?0:0x80070057,2)
+    case 'kernel32.dll!SetFilePointer': {
+      const file = handles.get(arg(0))
+      const start = [0,file.tell(),await file.size()][arg(3)]
+      const distance = arg(2) ? (get(arg(2))|0)*4294967296+arg(1) : arg(1)|0
+      const pos = start+distance
+      if (!Number.isSafeInteger(pos) || pos<0) { t.error=131; return x.reply(-1,4) }
+      if (arg(2)) put(arg(2),Math.floor(pos/4294967296))
+      file.seek(pos)
+      t.error = 0
+      return x.reply(pos,4)
+    }
+    case 'user32.dll!GetSystemMetrics': {
+      const metrics={0:session.display?.w??1024,1:session.display?.h??768,11:32,12:32,13:32,14:32,19:1,23:0,43:3,67:0,75:1,80:1}
+      if (!Object.hasOwn(metrics,arg(0))) throw Error('metric '+arg(0))
+      return x.reply(metrics[arg(0)],1)
+    }
+    case 'comctl32.dll!DllGetVersion':
+      if (get(arg(0))!==20) return x.reply(0x80070057,1)
+      for (const [i,v] of [5,80,2614,1].entries()) put(arg(0)+4*(i+1),v)
+      return x.reply(0,1)
+    case 'imm32.dll!ImmGetContext': return x.reply(0,1) // No IME on the US keyboard
+    case 'imm32.dll!ImmReleaseContext': return x.reply(0,2)
+    case 'imm32.dll!ImmAssociateContext': return x.reply(0,2)
+    case 'ddraw.dll!DirectDrawCreate': return dd.create()
+    case 'kernel32.dll!GlobalMemoryStatus': {
+      const free=highLimit-Math.max(next,0x8000000)+Math.max(0,lowLimit-next)
+      const mb=1<<20
+      const stats=[32,Math.floor(100*next/mem.length),mem.length,free+64*mb,
+        mem.length,free+64*mb,mem.length,free+64*mb]
+      stats.forEach((v,i)=>put(arg(0)+4*i,v))
+      return x.reply(0,1)
+    }
+    case 'dsound.dll!#1': return ds.create()
+    case 'kernel32.dll!FindFirstFileA':
+    case 'kernel32.dll!FindNextFileA': {
+      const first=name.endsWith('FirstFileA')
+      const h=first?alloc(16):arg(0)
+      const names=first?await files.find(str(arg(0))):searches.get(h)
+      if (!names?.length) { t.error=first?2:names?18:6;return x.reply(first?-1:0,2) }
+      const path=names.shift(), p=arg(1)
+      const size=await (await files.open(path)).size()
+      const leaf=path.slice(path.lastIndexOf('/')+1)
+      const bytes=new TextEncoder().encode(leaf)
+      if (bytes.length>=260) throw Error('filename too long')
+      mem.fill(0,p,p+320)
+      put(p,32); put(p+28,Math.floor(size/4294967296));put(p+32,size)
+      mem.set(bytes,p+44)
+      if (first) searches.set(h,names)
+      return x.reply(first?h:1,2)
+    }
+    case 'kernel32.dll!FindClose': return x.reply(Number(searches.delete(arg(0))),1)
+    default:
+      if (name.startsWith('binkw32.dll!_Bink')) return movie(name.slice('binkw32.dll!_Bink'.length))
+      if (name.startsWith('DS!')) return ds.device(+name.slice(3))
+      if (name.startsWith('DSB!')) return ds.buffer(+name.slice(4))
+      if (name.startsWith('DDC!')) return dd.clipper(+name.slice(4))
+      if (name.startsWith('DD!')) return dd.device(+name.slice(3))
+      if (name.startsWith('DDS!')) return dd.surface(+name.slice(4))
+      if (name.startsWith('user32.dll!')) return ui.invoke(name.slice(11))
+      if (name.startsWith('host!')) return pool.dispatch(name)
+      if (name.startsWith('kernel32.dll!')) return pool.dispatch(name.slice(13))
+      throw Error('unresolved '+name)
+    }
+  }
+  return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,async invoke(name) {
+    await invoke(name)
+    await pool.schedule(name==='host!slice')
+  }}
+}

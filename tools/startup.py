@@ -1,0 +1,256 @@
+"""Build resumable CRT startup blocks. No generated game data leaves the temp directory."""
+import re
+import os
+import shutil
+from collections import deque
+from mount import mount
+from milestones import verify
+from dll import server
+from boot import (ROOT, load, cs, json, pefile, Path, SimpleNamespace, translate_block,
+                  subprocess, tempfile)
+
+
+def virtual_entries(image,code,bodies,span=256):
+    tables = set()
+    for body in bodies:
+        for addr in re.findall(r'MOV dword ptr \[.*?\],0x([0-9a-f]+) ',body):
+            # Direct callback slots (e.g. [esi+0x70] at 0x409ca7) and virtual tables.
+            # Only consider these literals when a guest dispatch requests them.
+            if span==256 and any(lo<=int(addr,16)<hi for lo,hi in code):
+                yield int(addr,16)
+            elif 0x7e1604 <= int(addr,16) < 0x810000:
+                tables.add(int(addr,16))
+    for addr in sorted(tables):
+        for slot in range(addr-image.base,addr-image.base+span,4):
+            target = int.from_bytes(image.data[slot:slot+4],'little')
+            if not any(a <= target < b for a,b in code):
+                break
+            yield target
+
+
+def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=None, incremental=False):
+    kit.RESUMABLE_STACKS = True
+    engine = kit.Translator(image, set(), SimpleNamespace(eager_flags=True, x87_direct=True))
+    image.md.detail = True
+    todo = deque([entry])
+    # YR CRT floating point hook and _initterm tables from 0x7cbdaf.
+    tables = [(0x87beb8,0x87bebc),(0x815da8,0x815dbc),(0x812000,0x815da4)]
+    # Verified virtual dispatch tables reached by startup constructors.
+    tables += [(0x7ca304,0x7ca324),(0x7ca27c,0x7ca288),(0x7ca370,0x7ca380)]  # CRT backward copy
+    tables += [(0x7f794c,0x7f7984),(0x7e1668,0x7e16a8),(0x7e37cc,0x7e37e8),
+               (0x7e4d90,0x7e4db4),(0x7ed30c,0x7ed328),(0x7eb754,0x7eb774)]
+    if entry == 0x4077df:
+        todo.append(0x4015d0)  # callback assigned at 0x40107d
+        tables = [(0x410260,0x4102b8),(0x413488,0x41348c),(0x413018,0x41302c),(0x413000,0x413014)]
+    if callbacks:
+        tables = []
+        if incremental:
+            todo.clear()
+        todo.extend(callbacks)
+    for a,b in tables:
+        for slot in range(a,b,4):
+            off = slot-image.base
+            target = int.from_bytes(image.data[off:off+4],'little')
+            if target:
+                todo.append(target)
+    result = {} if existing is None else existing
+    if existing is not None and not callbacks:
+        # Constructors store literal vtable addresses. Stop at the next non-code word.
+        todo.clear()
+        todo.extend([0x52b720,0x52b6a0,0x41c610,0x48bc20,0x7c8d20])  # qsort comparators
+        todo.extend(virtual_entries(image,code,existing.values(),64))
+    visited = set()
+    while todo and len(result) < limit:
+        pc = todo.popleft()
+        if pc in visited or (pc in result and (not callbacks or incremental)) or not any(a <= pc < b for a,b in code):
+            continue
+        visited.add(pc)
+        start = pc-image.base
+        run = []
+        pushed = []
+        dialog_proc = None
+        for ins in image.md.disasm(image.data[start:start+2048], pc):
+            run.append((ins.address-image.base, ins.size))
+            if (ins.id==cs.x86.X86_INS_MOV and ins.operands[0].type==cs.x86.X86_OP_REG
+                    and ins.operands[0].reg==cs.x86.X86_REG_EDX and ins.operands[1].type==cs.x86.X86_OP_IMM):
+                dialog_proc=ins.operands[1].imm
+                if edges is not None and any(a<=dialog_proc<b for a,b in code):
+                    edges.add(('callback',dialog_proc))
+            if ins.id == cs.x86.X86_INS_PUSH and ins.operands[0].type == cs.x86.X86_OP_IMM:
+                pushed.append(ins.operands[0].imm)
+            if ins.group(cs.CS_GRP_RET):
+                break
+            if ins.group(cs.CS_GRP_CALL) or ins.group(cs.CS_GRP_JUMP):
+                if ins.id != cs.x86.X86_INS_JMP:
+                    todo.append(ins.address+ins.size)
+                if ins.operands[0].type == cs.x86.X86_OP_IMM:
+                    target = ins.operands[0].imm
+                    todo.append(target)
+                    if target in (0x622650,0x60d380) and dialog_proc and edges is not None:
+                        edges.add(dialog_proc)
+                    # The third argument to this constructor is called via [esi+4].
+                    if target==0x628070 and len(pushed)>=3 and edges is not None:
+                        edges.add(pushed[-3])
+                    if target in (0x4068f0,0x7c8b48):  # array constructors and qsort
+                        todo.extendleft(pushed)
+                break
+        else:
+            if not run: raise ValueError(hex(pc))
+            todo.appendleft(ins.address+ins.size)
+        if edges is not None:
+            # A code literal pushed by translated code is eligible only when
+            # the guest subsequently passes it to a Win32 callback API.
+            for addr in pushed:
+                if any(a<=addr<b for a,b in code):
+                    edges.add(('callback',addr))
+            if ins.group(cs.CS_GRP_CALL) or ins.group(cs.CS_GRP_JUMP):
+                if ins.id != cs.x86.X86_INS_JMP:
+                    edges.add(ins.address+ins.size)
+                if ins.operands[0].type == cs.x86.X86_OP_IMM:
+                    edges.add(ins.operands[0].imm)
+        if pc not in result:
+            result[pc] = '\n'.join(translate_block(kit, engine, run))
+        todo.extendleft(int(t,16) for t in re.findall(r"TAIL_FN[(]([0-9a-f]+)[)]", result[pc]))
+    return result
+
+
+def compile_module(tmp, launcher):
+    tmp.mkdir(exist_ok=True)
+    kit, tr, profile, blob, image = load('yuri', launcher)
+    entry = int(profile['entry_va'],16)
+    with pefile.PE(data=blob) as pe:
+        code = [(image.base+s.VirtualAddress, image.base+s.VirtualAddress+s.Misc_VirtualSize)
+                for s in pe.sections if s.Characteristics & 0x20000000]
+        imports = {i.address:d.dll.decode().lower()+'!'+(i.name.decode() if i.name else f'#{i.ordinal}')
+                   for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports}
+        (tmp/'pe.bin').write_bytes(pe.get_memory_mapped_image())
+    meta = dict(sha256=profile["sha256"],launcher=launcher,entry=entry,base=image.base,imports=imports)
+    edges = set()
+    units = blocks(tr, image, entry, code, 24000, edges=edges)
+    if not launcher:
+        blocks(tr, image, entry, code, 33000, units, edges=edges)
+        blocks(tr,image,entry,code,46000,units,callbacks=[0x7b8610,0x7b8524,0x633179,0x633278,0x43823b,0x438250,0x52adac,0x52aba7,0x7ba3e7,0x65c3c4,0x65c381,0x6bd6b1,0x6c6380,0x6bc42a,0x6c642b],edges=edges)
+        module,regions,info,callbacks = server(tmp,tr)
+        meta['server'] = info
+        units.update(blocks(tr,module,info['entry'],regions,12000,callbacks=callbacks+list(info['exports'].values())))
+    (tmp/'meta.json').write_text(json.dumps(meta))
+    cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in sorted(units)]
+    source = (ROOT/'web/startup.cpp.in').read_text()
+    (tmp/'run.cpp').write_text(source.replace('@BLOCKS@','\n'.join(units.values()))
+                               .replace('@CASES@','\n'.join(cases)))
+    compiler = ['em++','-O0','-std=c++20','-I',kit/'runtime']
+    subprocess.run([*compiler,'-c',tmp/'run.cpp','-o',tmp/'base.o'],check=True)
+    if not launcher:
+        edges.update(virtual_entries(image,code,units.values()))
+        edges.update((0x402f60,0x407680,0x4093c0,0x4095b0,0x7775c0))  # WNDCLASS.lpfnWndProc assigned at 0x777c79
+    extend(tmp,launcher,compiler,tr,image,entry,code,units,edges)
+
+
+def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
+    audio = [int.from_bytes(image.data[a:a+4],'little')
+             for lo,hi in [(0x41632c,0x416358),(0x41636c,0x41637c)]
+             for a in range(lo,hi,4)] if not launcher else []
+    edges.update(audio)
+    edges.update((0x60f320,0x60f9a0,0x60f760))  # EnumChildWindows calls at 0x622f23..0x622f42
+    # Subclass procedures selected by control class at 0x60fbd4..0x60ff05.
+    edges.update((0x61c690,0x618d40,0x617250,0x61d950,0x61d6d0,0x614b30,0x614190,
+                  0x6153e0,0x6137d0,0x61e700,0x612b70,0x6163a0,0x616980,0x61eca0,
+                  0x612a60,0x610ca0,0x610570))
+    edges.add(0x775b40)  # CreateDialogParamA at 0x775ca6
+    edges.add(0x626660)  # passed at 0x62646c, invoked at 0x6264a1
+    edges.add(0x725040)  # comparator pushed at 0x7247e3
+    edges.add(0x407a60)  # callback assigned at 0x40796c
+    edges.update((0x7cebe8,0x7ceb82,0x7ceb28,0x7cebd0,0x7ceed8))  # CRT callbacks at 0x7c8f5e
+    objects = [tmp/'base.o']
+    subprocess.run([*compiler,'-I',ROOT.parent/'RecompCore/runtime','-c',ROOT/'web/ddraw.cpp',
+                    '-o',tmp/'ddraw.o'],check=True)
+    objects.append(tmp/'ddraw.o')
+    hooks = ['#include "x86.h"']
+    # Non-resumable return paths are unreachable in every translation unit.
+    for symbol in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
+                   'recomp_module_is_call_return'):
+        hooks.append(f'int {symbol}(uint32_t) {{ __builtin_trap(); }}')
+    hooks.extend(['extern "C" __attribute__((import_module("env"), import_name("guest_more"))) int guest_more(X86*,uint32_t,uint32_t,uint32_t);',
+                  'alignas(16) static uint8_t scratch[12<<20];'])
+    hooks.append('bool extend_block(X86* c,uint32_t p) {')
+    hooks.append('return guest_more(c,p,uint32_t(scratch),uint32_t(scratch+sizeof scratch)); }')
+    (tmp/'hooks.cpp').write_text('\n'.join(hooks))
+    subprocess.run([*compiler,'-g2',*objects,tmp/'hooks.cpp','--no-entry',
+                    '-sSTANDALONE_WASM','-sINITIAL_HEAP=240MB','-sEXPORTED_FUNCTIONS=_initGuest,_run,_reply,_stack,_last,_attach,_retval,_enterGuest,_selectThread,_spawnThread,_ddCreate,_ddInvoke,_ddPixels,_ddFill,_ddCopy,_ddFlip',
+                    '-o',tmp/'debug.wasm'],check=True)
+    if launcher:
+        return
+
+    with subprocess.Popen(['node',ROOT/'tests/startup.mjs',tmp],
+                          env=dict(os.environ,C3_EXTEND='1'),stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        try:
+            top = 0
+            for line in proc.stdout:
+                if not line.startswith(b'C3BLOCK '):
+                    print(line.decode().rstrip(),flush=True)
+                    continue
+                target,base,end,callback=map(int,line.split()[1:])
+                top=max(top,base)
+                eligible=target in edges or (callback and ('callback',target) in edges)
+                if not eligible or target in units or top+65536>end:
+                    proc.stdin.write(b'\0')
+                else:
+                    compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,top)
+                    top+=65536
+                    proc.stdin.write(b'\1')
+                proc.stdin.flush()
+            if proc.wait():
+                raise RuntimeError('guest test failed')
+            verify('yuri',os.environ.get('MEDIA','skip'),json.loads((tmp/'events.json').read_text()))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,arena):
+    # Only extend independently identified code addresses observed during execution.
+    old = set(units)
+    starts = [target]+(audio if target in audio else [])
+    # Neighbouring virtual destructors are often called in a single pass.
+    starts.extend(sorted(pc for pc in edges if isinstance(pc,int) and pc not in units and abs(pc-target)<2048))
+    for base in (0x7e2070,0x7e85d4):
+        offset=base-image.base
+        table=[int.from_bytes(image.data[i:i+4],'little') for i in range(offset,offset+144,4)]
+        if target in table:
+            starts.extend(pc for pc in table if pc in edges)
+    blocks(tr,image,entry,code,len(units)+1024,units,callbacks=starts,edges=edges,incremental=True)
+    if target not in units:
+        raise ValueError(hex(target))
+    fresh = sorted(units.keys()-old)
+    edges.update(virtual_entries(image,code,(units[pc] for pc in fresh)))
+    header=(ROOT/'web/startup.cpp.in').read_text().split('struct GuestContext')[0]
+    for symbol in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
+                   'recomp_module_is_call_return'):
+        header+=f'int {symbol}(uint32_t) {{ __builtin_trap(); }}\n'
+    part = [header, '#define TAIL_FN(addr) recomp_jump(c,0x##addr)']
+    part.extend(units[pc] for pc in fresh)
+    part.append('extern "C" int step(X86* cpu,uint32_t pc,uint8_t* mem) {g_mem=mem;')
+    part.append('for (int i=0; i<32; ++i, pc=cpu->eip) { switch(pc) {')
+    part.extend(f'case {pc}: fn_{pc:08x}(cpu); break;' for pc in fresh)
+    part.append('default: return i!=0; }} return 1; }')
+    path=tmp/'extra.cpp'
+    path.write_text('\n'.join(part))
+    subprocess.run([*compiler,'-c',path,'-o',tmp/'extra.o'],check=True)
+    ld=Path(shutil.which('em++')).resolve().parents[1]/'bin/wasm-ld'
+    subprocess.run([ld,'--no-entry','--import-memory','--import-undefined','--export=step',
+                    '--export=__heap_base','--global-base='+str(arena),'-z','stack-size=32768',
+                    tmp/'extra.o',subprocess.check_output(['em++','--print-file-name=libc.a'],text=True).strip(),'-o',tmp/'extra.wasm'],check=True)
+    (tmp/'extra.json').write_text(json.dumps(fresh))
+    print('Extended',hex(target),len(fresh),flush=True)
+
+
+def main(tmp):
+    mount(tmp)
+    compile_module(tmp/'launcher', True)
+    compile_module(tmp, False)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        main(Path(tmp))

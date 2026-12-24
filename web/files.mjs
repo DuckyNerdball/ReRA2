@@ -55,16 +55,33 @@ export class Files {
     if (mode === 'w') await this.store.put(id, new Blob())
     const store = this.store
     const current = async () => (await store.get(id)) ?? this.base.get(k)
-    if (!await current()) throw Error('file missing')
+    const initial = await current()
+    if (!initial) throw Error('file missing')
+    const stable = !/\.(ini|sav)$/.test(k)
+    let start=0,cache=new Uint8Array(0)
     let pos = 0
     function check(n) {
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('offset')
     }
     return {
+      async size() { return (await current()).size },
+      tell() { return pos },
       seek(n) { check(n); pos = n },
       async read(n) {
         check(n)
-        const bytes = new Uint8Array(await (await current()).slice(pos, pos+n).arrayBuffer())
+        if (!n) return new Uint8Array(0)
+        if (stable && n<=4096) {
+          if (pos>=initial.size) return new Uint8Array(0)
+          if (pos<start || Math.min(pos+n,initial.size)>start+cache.length) {
+            start=pos
+            cache=new Uint8Array(await initial.slice(pos,pos+65536).arrayBuffer())
+          }
+          const bytes=cache.slice(pos-start,pos-start+n)
+          pos+=bytes.length
+          return bytes
+        }
+        const file=stable?initial:await current()
+        const bytes = new Uint8Array(await file.slice(pos, pos+n).arrayBuffer())
         pos += bytes.length
         return bytes
       },

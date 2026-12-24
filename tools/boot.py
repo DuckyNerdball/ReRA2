@@ -26,7 +26,7 @@ def executable(profile):
     raise FileNotFoundError(profile["executable"])
 
 
-def build(game, out):
+def load(game, launcher=False):
     rev = (ROOT / "sources.lock").read_text().split()[1]
     if subprocess.check_output(["git", "-C", CORE, "rev-parse", "HEAD"], text=True).strip() != rev:
         raise ValueError("RecompCore revision mismatch")
@@ -35,11 +35,20 @@ def build(game, out):
     import translate
     translate.configure_intrinsics({})
     profile = json.loads((ROOT / f"profiles/{game}.json").read_text())
+    if launcher:
+        exe = "ra2md.exe"
+        digest = json.loads((ROOT/"reports/A1.json").read_text())[game]["programs"][exe]
+        profile = dict(game=game, executable=exe, sha256=digest, entry_va="0x4077df")
     blob = executable(profile)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / profile["executable"]
         path.write_bytes(blob)
         image = load_image(translate, path)
+    return kit, translate, profile, blob, image
+
+
+def build(game, out):
+    kit, translate, profile, blob, image = load(game)
     entry = int(profile["entry_va"], 16)
     with pefile.PE(data=blob) as pe:
         rva = pe.OPTIONAL_HEADER.AddressOfEntryPoint

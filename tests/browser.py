@@ -1,7 +1,7 @@
 """Local-only browser smoke test. Serve only the test and pinned GPU modules."""
 import http.server as http
 from pathlib import Path
-import json, subprocess, tempfile, time
+import json, subprocess, tempfile, time, sys
 ROOT = Path(__file__).resolve().parents[1]
 bf = ROOT.parent/'Battlefield2_Recompile'
 lock = dict(x.split() for x in (ROOT/'sources.lock').read_text().splitlines())
@@ -19,6 +19,12 @@ const w=new Worker('/worker.mjs',{type:'module'})
 w.onmessage=e=>done(e.data)
 w.onerror=e=>done({error:e.message})
 </script>"""
+if len(sys.argv)>1:
+    frame=Path(sys.argv[1]).read_bytes()
+    if len(frame)!=800*600*2 or not any(frame):
+        raise ValueError('expected non-black guest RGB565 frame')
+    modules['/guest.rgb565']=frame
+    modules['/worker.mjs']=(ROOT/'tests/guest-frame.mjs').read_bytes()
 class Handler(http.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):

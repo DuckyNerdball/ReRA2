@@ -1,0 +1,129 @@
+#include "x86.h"
+#include "intrinsics.h"
+#include <cstdlib>
+uint8_t *g_mem;
+static uint64_t guestTicks;
+const int recomp_resumable_stacks = 1;
+uint32_t recomp_frame_watch, g_dirty_count, g_watch_len, g_watch_base;
+RecompDirty g_dirty[RECOMP_DIRTY_SLOTS];
+void recomp_watch_hit(uint32_t, uint32_t, uint64_t) { __builtin_trap(); }
+void recomp_call(X86 *c, uint32_t target) { c->eip = target; }
+void recomp_jump(X86 *c, uint32_t target) { c->eip = target; }
+void recomp_shim_call(X86 *c, uint32_t target) { c->eip = target; }
+void recomp_callback_return(X86*) { __builtin_trap(); }
+void recomp_unknown_call(X86*, uint32_t) { __builtin_trap(); }
+void recomp_backedge_poll() {}
+int recomp_rep_bulk(X86*, uint32_t, int) { return 0; }
+void recomp_div_error(X86*, uint32_t) { __builtin_trap(); }
+void recomp_cpuid(X86 *c) {
+    const uint32_t leaf = c->r[R_EAX];
+    // Match the locked kit's family 6 scalar CPU, FPU + TSC + CMOV.
+    c->r[R_EAX] = leaf==0 ? 1 : leaf==1 ? 0x633 : 0;
+    c->r[R_EBX] = leaf==0 ? 0x756e6547 : 0;
+    c->r[R_EDX] = leaf==0 ? 0x49656e69 : leaf==1 ? 0x8011 : 0;
+    c->r[R_ECX] = leaf==0 ? 0x6c65746e : 0;
+}
+void recomp_rdtsc(X86 *c) {
+    guestTicks += 1000;
+    c->r[R_EAX] = uint32_t(guestTicks);
+    c->r[R_EDX] = uint32_t(guestTicks >> 32);
+}
+void recomp_int(X86*, uint32_t) { __builtin_trap(); }
+#include <setjmp.h>
+jmp_buf *recomp_seh_frame_enter(X86*) { __builtin_trap(); }
+void recomp_seh_land(X86*) { __builtin_trap(); }
+void recomp_seh_frame_leave(X86*) { __builtin_trap(); }
+struct GuestContext {
+    X86 regs;
+    uint32_t last_pc;
+};
+static GuestContext contexts[32];
+static GuestContext *active = contexts;
+
+#define TAIL_FN(addr) recomp_jump(c, 0x##addr)
+bool extend_block(X86*, uint32_t);
+@BLOCKS@
+#define cpu (active->regs)
+#define previous (active->last_pc)
+extern "C" {
+void selectThread(uint32_t slot) {
+    if (slot >= 32) __builtin_trap();
+    active = &contexts[slot];
+}
+void spawnThread(uint32_t slot, uint32_t id, uint32_t entry, uint32_t param,
+                 uint32_t bottom, uint32_t top) {
+    GuestContext *saved = active;
+    selectThread(slot);
+    *active = {};
+    cpu.fs_base = 0x10000 + slot * 4096;
+    cpu.fpu_tag = 0xffff;
+    cpu.fpu_cw = 0x37f;
+    cpu.eip = entry;
+    wr32(cpu.fs_base, 0xffffffff);
+    wr32(cpu.fs_base+4, top);
+    wr32(cpu.fs_base+8, bottom);
+    wr32(cpu.fs_base+0x18, cpu.fs_base);
+    wr32(cpu.fs_base+0x24, id);
+    cpu.r[R_ESP] = top-8;
+    wr32(top-8,0x20500);
+    wr32(top-4,param);
+    active = saved;
+}
+uint8_t *initGuest(uint32_t entry) {
+    g_mem = static_cast<uint8_t*>(std::calloc(224,1<<20));
+    if (!g_mem) __builtin_trap();
+    spawnThread(0,1,entry,0,0xe00000,0xf00000);
+    cpu.r[R_ESP] = 0xf00000;
+    return g_mem;
+}
+uint32_t stack() { return cpu.r[R_ESP]; }
+uint32_t last() { return previous; }
+void reply(uint32_t value, uint32_t count) {
+    cpu.r[R_EAX] = value;
+    cpu.eip = rd32(stack());
+    cpu.r[R_ESP] += 4 * (count+1);
+}
+uint32_t retval() { return cpu.r[R_EAX]; }
+void enterGuest(uint32_t entry, uint32_t words) {     cpu.r[R_ESP] -= 4*words;     cpu.eip = entry; }
+void attach(uint32_t entry, uint32_t base) {
+    cpu.r[R_ESP] -= 16;
+    wr32(stack(), 0x20200);
+    wr32(stack()+4, base);
+    wr32(stack()+8, 1);
+    wr32(stack()+12, 0);
+    cpu.eip = entry;
+}
+uint32_t run(uint32_t millis) {
+    const auto ticks = uint64_t(millis)*1000000;
+    if (guestTicks<ticks) guestTicks=ticks;
+    for (int i=0; i<8192; ++i) {
+        uint32_t pc = cpu.eip;
+        struct Block { uint32_t addr; void (*fn)(X86*); };
+        static const Block table[] = {
+        @CASES@
+        };
+        // Hot loops usually revisit the same few guest PCs.
+        static Block cache[65536];
+        auto &hit = cache[pc & 65535];
+        if (hit.fn && hit.addr == pc) {
+            hit.fn(&cpu);
+            previous = pc;
+            continue;
+        }
+        unsigned lo = 0, hi = sizeof(table)/sizeof(Block);
+        while (lo < hi) {
+            unsigned mid = (lo+hi)/2;
+            if (table[mid].addr < pc) lo = mid+1;
+            else hi = mid;
+        }
+        if (lo == sizeof(table)/sizeof(Block) || table[lo].addr != pc) {
+            if (!extend_block(&cpu,pc)) return pc;
+        } else {
+            hit = table[lo];
+            hit.fn(&cpu);
+        }
+        previous = pc;
+    }
+    return 0x20504; // yield at a translated block boundary
+}
+}
