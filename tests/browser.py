@@ -21,7 +21,7 @@ w.onerror=e=>done({error:e.message})
 </script>"""
 if len(sys.argv)>1:
     frame=Path(sys.argv[1]).read_bytes()
-    if len(frame)!=800*600*2 or not any(frame):
+    if len(frame) not in (800*600*2,1024*768*2) or not any(frame):
         raise ValueError('expected non-black guest RGB565 frame')
     modules['/guest.rgb565']=frame
     modules['/worker.mjs']=(ROOT/'tests/guest-frame.mjs').read_bytes()

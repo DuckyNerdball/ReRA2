@@ -10,6 +10,18 @@ from boot import (ROOT, load, cs, json, pefile, Path, SimpleNamespace, translate
                   subprocess, tempfile)
 
 
+GAME = os.environ.get("GAME", "yuri")
+if GAME not in ("ra2", "yuri"):
+    raise ValueError(GAME)
+VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604, 0x810000)
+# Guest-side callbacks must also appear as code literals in translated blocks.
+RA2_CALLBACKS = {
+    0x4075b0, 0x4094d0, 0x45ecf0, 0x480c00, 0x4a9af0, 0x511300, 0x511380,
+    0x58b120, 0x5e7eb0, 0x5e8720, 0x5ecb00, 0x5ee460, 0x682480, 0x6ec270,
+    0x6ec320, 0x717cd0, 0x771900,
+}
+
+
 def virtual_entries(image,code,bodies,span=256):
     tables = set()
     for body in bodies:
@@ -18,7 +30,7 @@ def virtual_entries(image,code,bodies,span=256):
             # Only consider these literals when a guest dispatch requests them.
             if span==256 and any(lo<=int(addr,16)<hi for lo,hi in code):
                 yield int(addr,16)
-            elif 0x7e1604 <= int(addr,16) < 0x810000:
+            elif VTABLE_START <= int(addr,16) < VTABLE_END:
                 tables.add(int(addr,16))
     for addr in sorted(tables):
         for slot in range(addr-image.base,addr-image.base+span,4):
@@ -42,6 +54,11 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
     if entry == 0x4077df:
         todo.append(0x4015d0)  # callback assigned at 0x40107d
         tables = [(0x410260,0x4102b8),(0x413488,0x41348c),(0x413018,0x41302c),(0x413000,0x413014)]
+    if entry == 0x40787f:
+        todo.append(0x4015d0)
+        tables=[(0x411218,0x41125c),(0x411260,0x4112bc),(0x4143e8,0x4143ec),(0x414018,0x41402c),(0x414000,0x414014)]
+    if entry == 0x785aa0:
+        tables=[(0x82ebf8,0x82ebfc),(0x7cc870,0x7cc884),(0x7c9000,0x7cc86c)]
     if callbacks:
         tables = []
         if incremental:
@@ -57,7 +74,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
     if existing is not None and not callbacks:
         # Constructors store literal vtable addresses. Stop at the next non-code word.
         todo.clear()
-        todo.extend([0x52b720,0x52b6a0,0x41c610,0x48bc20,0x7c8d20])  # qsort comparators
+        if GAME=="yuri": todo.extend([0x52b720,0x52b6a0,0x41c610,0x48bc20,0x7c8d20])  # qsort comparators
         todo.extend(virtual_entries(image,code,existing.values(),64))
     visited = set()
     while todo and len(result) < limit:
@@ -86,20 +103,19 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
                 if ins.operands[0].type == cs.x86.X86_OP_IMM:
                     target = ins.operands[0].imm
                     todo.append(target)
-                    if target in (0x622650,0x60d380) and dialog_proc and edges is not None:
+                    if GAME=='yuri' and target in (0x622650,0x60d380) and dialog_proc and edges is not None:
                         edges.add(dialog_proc)
                     # The third argument to this constructor is called via [esi+4].
-                    if target==0x628070 and len(pushed)>=3 and edges is not None:
+                    if GAME=='yuri' and target==0x628070 and len(pushed)>=3 and edges is not None:
                         edges.add(pushed[-3])
-                    if target in (0x4068f0,0x7c8b48):  # array constructors and qsort
+                    if GAME=='yuri' and target in (0x4068f0,0x7c8b48):  # array constructors and qsort
                         todo.extendleft(pushed)
                 break
         else:
             if not run: raise ValueError(hex(pc))
             todo.appendleft(ins.address+ins.size)
         if edges is not None:
-            # A code literal pushed by translated code is eligible only when
-            # the guest subsequently passes it to a Win32 callback API.
+            # Callbacks require a matching Win32 dispatch or a known guest call site.
             for addr in pushed:
                 if any(a<=addr<b for a,b in code):
                     edges.add(('callback',addr))
@@ -116,7 +132,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
 
 def compile_module(tmp, launcher):
     tmp.mkdir(exist_ok=True)
-    kit, tr, profile, blob, image = load('yuri', launcher)
+    kit, tr, profile, blob, image = load(GAME, launcher)
     entry = int(profile['entry_va'],16)
     with pefile.PE(data=blob) as pe:
         code = [(image.base+s.VirtualAddress, image.base+s.VirtualAddress+s.Misc_VirtualSize)
@@ -124,13 +140,13 @@ def compile_module(tmp, launcher):
         imports = {i.address:d.dll.decode().lower()+'!'+(i.name.decode() if i.name else f'#{i.ordinal}')
                    for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports}
         (tmp/'pe.bin').write_bytes(pe.get_memory_mapped_image())
-    meta = dict(sha256=profile["sha256"],launcher=launcher,entry=entry,base=image.base,imports=imports)
+    meta = dict(game=GAME,executable=profile['executable'],sha256=profile["sha256"],launcher=launcher,entry=entry,base=image.base,imports=imports)
     edges = set()
     units = blocks(tr, image, entry, code, 24000, edges=edges)
     if not launcher:
         blocks(tr, image, entry, code, 33000, units, edges=edges)
-        blocks(tr,image,entry,code,46000,units,callbacks=[0x7b8610,0x7b8524,0x633179,0x633278,0x43823b,0x438250,0x52adac,0x52aba7,0x7ba3e7,0x65c3c4,0x65c381,0x6bd6b1,0x6c6380,0x6bc42a,0x6c642b],edges=edges)
-        module,regions,info,callbacks = server(tmp,tr)
+        if GAME=='yuri': blocks(tr,image,entry,code,46000,units,callbacks=[0x7b8610,0x7b8524,0x633179,0x633278,0x43823b,0x438250,0x52adac,0x52aba7,0x7ba3e7,0x65c3c4,0x65c381,0x6bd6b1,0x6c6380,0x6bc42a,0x6c642b],edges=edges)
+        module,regions,info,callbacks = server(tmp,tr,GAME)
         meta['server'] = info
         units.update(blocks(tr,module,info['entry'],regions,12000,callbacks=callbacks+list(info['exports'].values())))
     (tmp/'meta.json').write_text(json.dumps(meta))
@@ -142,32 +158,46 @@ def compile_module(tmp, launcher):
     subprocess.run([*compiler,'-c',tmp/'run.cpp','-o',tmp/'base.o'],check=True)
     if not launcher:
         edges.update(virtual_entries(image,code,units.values()))
-        edges.update((0x402f60,0x407680,0x4093c0,0x4095b0,0x7775c0))  # WNDCLASS.lpfnWndProc assigned at 0x777c79
+        if GAME=='yuri': edges.update((0x402f60,0x407680,0x4093c0,0x4095b0,0x7775c0))  # WNDCLASS.lpfnWndProc assigned at 0x777c79
     extend(tmp,launcher,compiler,tr,image,entry,code,units,edges)
 
 
 def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
-    audio = [int.from_bytes(image.data[a:a+4],'little')
-             for lo,hi in [(0x41632c,0x416358),(0x41636c,0x41637c)]
-             for a in range(lo,hi,4)] if not launcher else []
-    edges.update(audio)
-    edges.update((0x60f320,0x60f9a0,0x60f760))  # EnumChildWindows calls at 0x622f23..0x622f42
-    # Subclass procedures selected by control class at 0x60fbd4..0x60ff05.
-    edges.update((0x61c690,0x618d40,0x617250,0x61d950,0x61d6d0,0x614b30,0x614190,
-                  0x6153e0,0x6137d0,0x61e700,0x612b70,0x6163a0,0x616980,0x61eca0,
-                  0x612a60,0x610ca0,0x610570))
-    edges.add(0x775b40)  # CreateDialogParamA at 0x775ca6
-    edges.add(0x626660)  # passed at 0x62646c, invoked at 0x6264a1
-    edges.add(0x725040)  # comparator pushed at 0x7247e3
-    edges.add(0x407a60)  # callback assigned at 0x40796c
-    edges.update((0x7cebe8,0x7ceb82,0x7ceb28,0x7cebd0,0x7ceed8))  # CRT callbacks at 0x7c8f5e
+    audio=[]
+    if GAME=='yuri':
+        audio = [int.from_bytes(image.data[a:a+4],'little')
+                 for lo,hi in [(0x41632c,0x416358),(0x41636c,0x41637c)]
+                 for a in range(lo,hi,4)] if not launcher else []
+        edges.update(audio)
+        edges.update((0x60f320,0x60f9a0,0x60f760))  # EnumChildWindows calls at 0x622f23..0x622f42
+        # Subclass procedures selected by control class at 0x60fbd4..0x60ff05.
+        edges.update((0x61c690,0x618d40,0x617250,0x61d950,0x61d6d0,0x614b30,0x614190,
+                      0x6153e0,0x6137d0,0x61e700,0x612b70,0x6163a0,0x616980,0x61eca0,
+                      0x612a60,0x610ca0,0x610570))
+        edges.add(0x775b40)  # CreateDialogParamA at 0x775ca6
+        edges.add(0x626660)  # passed at 0x62646c, invoked at 0x6264a1
+        edges.add(0x725040)  # comparator pushed at 0x7247e3
+        edges.add(0x407a60)  # callback assigned at 0x40796c
+        edges.update((0x7cebe8,0x7ceb82,0x7ceb28,0x7cebd0,0x7ceed8))  # CRT callbacks at 0x7c8f5e
+    elif not launcher:
+        # Named handlers in the RA2 data table reached from 0x69bb9f.
+        edges.update(int.from_bytes(image.data[p:p+4],"little")
+                     for p in range(0x7f62f4-image.base,0x7f6318-image.base,8))
+        # RA2 control subclass procedures selected in the dialog enumerator.
+        edges.update((0x5f9fb0,0x5f6690,0x5f4ba0,0x5fb270,0x5faff0,0x5f22a0,0x5f1900,
+                      0x5f2b50,0x5f0f40,0x5fc020,0x5f0320,0x5f3cf0,0x5f42d0,0x5fc330,0x5f0210))
+        # RA2 audio dispatch and CRT copy switch tables (jump at 0x783450).
+        for lo,hi in [(0x7ccdf4,0x7cce20),(0x7cce34,0x7cce44),
+                      (0x78347c,0x783488),(0x783504,0x783524),(0x783570,0x783580)]:
+            edges.update(int.from_bytes(image.data[p:p+4],'little')
+                         for p in range(lo-image.base,hi-image.base,4))
     objects = [tmp/'base.o']
     subprocess.run([*compiler,'-I',ROOT.parent/'RecompCore/runtime','-c',ROOT/'web/ddraw.cpp',
                     '-o',tmp/'ddraw.o'],check=True)
     objects.append(tmp/'ddraw.o')
     # Each separately linked extension reserves one Wasm page.
     skirmish = not launcher and os.environ.get('SKIRMISH') == '1'
-    arena_mb = 64 if skirmish else 12
+    arena_mb = 64 if skirmish else 24 if GAME=="ra2" else 12
     if skirmish:
         edges.add(0x505f80)  # passed at 0x444fcd and 0x4450a9, called at 0x50631f
         edges.add(0x65fb60)  # pushed at 0x660587, called at 0x7bac7b
@@ -212,7 +242,10 @@ def run_guest(tmp,compiler,tr,image,entry,code,units,edges,audio,skirmish,varian
                     continue
                 target,base,end,callback=map(int,line.split()[1:])
                 top=max(top,base)
-                eligible=target in edges or (callback and ('callback',target) in edges)
+                # RA2 passes these code literals to guest-side constructors,
+                # comparators and thread entry points as well as Win32 callbacks.
+                internal = GAME=='ra2' and target in RA2_CALLBACKS
+                eligible=target in edges or ((callback or internal) and ('callback',target) in edges)
                 if not eligible and skirmish:
                     # Calls at 0x5f4fa8 and 0x6f6d27 use +0x1b4 and +0x488. Search
                     # longer runs only after the startup dispatch set misses.
@@ -229,7 +262,7 @@ def run_guest(tmp,compiler,tr,image,entry,code,units,edges,audio,skirmish,varian
                 proc.stdin.flush()
             if proc.wait():
                 raise RuntimeError('guest test failed')
-            verify('yuri',os.environ.get('MEDIA','skip'),json.loads((tmp/'events.json').read_text()))
+            verify(GAME,os.environ.get('MEDIA','skip'),json.loads((tmp/'events.json').read_text()))
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -241,7 +274,7 @@ def compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,arena
     starts = [target]+(audio if target in audio else [])
     # Neighbouring virtual destructors are often called in a single pass.
     starts.extend(sorted(pc for pc in edges if isinstance(pc,int) and pc not in units and abs(pc-target)<2048))
-    for base in (0x7e2070,0x7e85d4):
+    for base in ((0x7e2070,0x7e85d4) if GAME=='yuri' else ()):
         offset=base-image.base
         table=[int.from_bytes(image.data[i:i+4],'little') for i in range(offset,offset+144,4)]
         if target in table:
@@ -273,7 +306,7 @@ def compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,arena
 
 
 def main(tmp):
-    mount(tmp)
+    mount(tmp,GAME)
     compile_module(tmp/'launcher', True)
     compile_module(tmp, False)
 

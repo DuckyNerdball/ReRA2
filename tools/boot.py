@@ -36,14 +36,17 @@ def load(game, launcher=False):
     translate.configure_intrinsics({})
     profile = json.loads((ROOT / f"profiles/{game}.json").read_text())
     if launcher:
-        exe = "ra2md.exe"
+        exe = "ra2.exe" if game=="ra2" else "ra2md.exe"
         digest = json.loads((ROOT/"reports/A1.json").read_text())[game]["programs"][exe]
-        profile = dict(game=game, executable=exe, sha256=digest, entry_va="0x4077df")
+        profile = dict(game=game, executable=exe, sha256=digest, entry_va="0x40787f" if game=="ra2" else "0x4077df")
     blob = executable(profile)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / profile["executable"]
         path.write_bytes(blob)
         image = load_image(translate, path)
+        with pefile.PE(data=blob, fast_load=True) as pe:
+            if image.base + pe.OPTIONAL_HEADER.AddressOfEntryPoint != int(profile["entry_va"],16):
+                raise ValueError("entry mismatch")
     return kit, translate, profile, blob, image
 
 

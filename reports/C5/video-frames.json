@@ -1,0 +1,26 @@
+[
+  {
+    "dialog": 226,
+    "button": 1667,
+    "update": 4002,
+    "sha256": "a98f9dfeefb552f5a903246961400b005879a527d5b5d4cd530e91985e7d07e5"
+  },
+  {
+    "dialog": 256,
+    "button": 1401,
+    "update": 4325,
+    "sha256": "15db733dc75345ab88d73640a463e7b1d65b88739398425dae80f7ac0a1961e1"
+  },
+  {
+    "dialog": 258,
+    "button": 1472,
+    "update": 4796,
+    "sha256": "bd6702853c28c2d1589d31e28c5299c8a2c6e7181c118b179acc460e67172b71"
+  },
+  {
+    "dialog": 256,
+    "button": 1670,
+    "update": 5161,
+    "sha256": "15db733dc75345ab88d73640a463e7b1d65b88739398425dae80f7ac0a1961e1"
+  }
+]

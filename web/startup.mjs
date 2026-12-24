@@ -9,10 +9,10 @@ import {desktop} from './windows.mjs'
 import {scheduler} from './threads.mjs'
 import {Registry,guid,clsidFromString} from './registry.mjs'
 import {chars,classify,mapCase,compareANSI} from "./ansi.mjs"
-export function startup(x, {base,entry,imports,launcher,server}, image, files, session) {
+export function startup(x, {base,entry,imports,launcher,server,executable}, image, files, session) {
   const now = session.now ?? (()=>performance.now())
   const cwd = 'C:\\Game'
-  const exe = launcher ? "RA2MD.EXE" : "GAMEMD.EXE"
+  const exe = executable.toUpperCase()
   const mem = new Uint8Array(x.memory.buffer,x.initGuest(entry),224<<20)
   mem.set(image,base)
   const view = new DataView(mem.buffer,mem.byteOffset,mem.length)
@@ -313,12 +313,26 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
       mem[arg(1)+cwd.length]=0
       return x.reply(cwd.length,2)
     case 'comctl32.dll!#17': return x.reply(0,0) // InitCommonControls
+    case 'kernel32.dll!GetLogicalDriveStringsA':
+      if (arg(0)<5) return x.reply(5,2)
+      mem.set([67,58,92,0,0],arg(1)) // C drive only
+      return x.reply(4,2)
+    case 'kernel32.dll!GetDriveTypeA':
+      return x.reply(!arg(0) || str(arg(0)).toLowerCase()===cwd.slice(0,3).toLowerCase()?3:1,1)
     case 'kernel32.dll!SetCurrentDirectoryA':
       if (!['c:',cwd.toLowerCase(),cwd.toLowerCase()+String.fromCharCode(92)].includes(str(arg(0)).toLowerCase())) {
         t.error=3
         return x.reply(0,1)
       }
       return x.reply(1,1)
+    case 'kernel32.dll!GetEnvironmentVariableA': {
+      const value=environment.get(str(arg(0)).toUpperCase())
+      if (value===undefined) { t.error=203; return x.reply(0,3) }
+      const bytes=new TextEncoder().encode(value+'\0')
+      if (arg(2)<bytes.length) return x.reply(bytes.length,3)
+      mem.set(bytes,arg(1))
+      return x.reply(bytes.length-1,3)
+    }
     case 'kernel32.dll!SetEnvironmentVariableA':
       if (arg(1)) environment.set(str(arg(0)).toUpperCase(),str(arg(1)))
       else environment.delete(str(arg(0)).toUpperCase())
@@ -506,6 +520,29 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
     }
     case 'kernel32.dll!UnmapViewOfFile':
       return x.reply(Number(views.delete(arg(0))),1)
+    case 'kernel32.dll!GetVolumeInformationA': {
+      if (arg(0) && str(arg(0)).toLowerCase()!==cwd.slice(0,3).toLowerCase()) {
+        t.error=15
+        return x.reply(0,8)
+      }
+      for (const [i,value] of [[1,session.volume.label],[6,'FAT']]) if (arg(i)) {
+        if (arg(i+1)<=value.length) { t.error=234; return x.reply(0,8) }
+        mem.set(new TextEncoder().encode(value+'\0'),arg(i))
+      }
+      if (arg(3)) put(arg(3),session.volume.serial)
+      if (arg(4)) put(arg(4),255)
+      if (arg(5)) put(arg(5),2)
+      return x.reply(1,8)
+    }
+    case 'kernel32.dll!GetDiskFreeSpaceA': {
+      const {quota,usage}=await session.storage()
+      const clusters=n=>Math.floor(Math.min(0x7fffffff,n)/(512*session.volume.sectors))
+      put(arg(1),session.volume.sectors)
+      put(arg(2),512)
+      put(arg(3),clusters(quota-usage))
+      put(arg(4),clusters(quota))
+      return x.reply(1,5)
+    }
     case 'kernel32.dll!GetDiskFreeSpaceExA': {
       const stats = await session.storage()
       for (const i of [1,2,3]) if (arg(i))

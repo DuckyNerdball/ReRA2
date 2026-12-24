@@ -2,6 +2,7 @@ import {skirmishReplay} from './skirmish.mjs'
 import {checkDialogs} from './dialog.mjs'
 import {extensions} from './extend.mjs'
 import {decode} from '../tools/bink.mjs'
+import {bink} from '../web/bink.mjs'
 import {createHash} from 'node:crypto'
 import {Files} from '../web/files.mjs'
 import {localStore} from '../tools/local-store.mjs'
@@ -10,18 +11,33 @@ import assert from 'node:assert/strict'
 import {startup} from '../web/startup.mjs'
 
 const root = process.argv[2]
-const {image,entries} = JSON.parse(readFileSync(root+'/mount.json'))
+const {game,image,entries} = JSON.parse(readFileSync(root+'/mount.json'))
 const video = process.env.MEDIA==='video'
-if (video && !entries['movmd03.mix']) throw Error('MOVMD03.MIX is not mounted')
+const ra2=game==='ra2', childName=ra2?'game.exe':'gamemd.exe'
+const archives=ra2?['movies01.mix','movies02.mix']:['movmd03.mix']
+if (video) for (const name of archives) assert(entries[name],name)
 if (!video) for (const path of ['movies01.mix','movies02.mix','movmd03.mix']) delete entries[path]
 const reload=process.env.SKIRMISH==='1' && process.env.PROBE_SAVE==='reload'
 // Only the save created by the previous diagnostic process should be listed.
 if (reload) for (const k of Object.keys(entries)) if (/\.sav$/i.test(k)) delete entries[k]
 const disk = await openAsBlob(image)
+const sector=async n=>Buffer.from(await disk.slice(n*512,n*512+512).arrayBuffer())
+const boot=await sector((await sector(0)).readUInt32LE(454))
+const volume={serial:boot.readUInt32LE(39),label:boot.toString('ascii',43,54).trimEnd(),sectors:boot[13]}
 const mounts = Object.entries(entries).map(([name,ranges]) =>
   [name,new Blob(ranges.map(([a,b])=>disk.slice(a,b)))])
-if (!video) mounts.push(['movmd03.mix',new Blob([new Uint8Array(10)])])
-const files = new Files('yuri',mounts,await localStore(root+'/user'))
+if (!video) for (const name of archives) mounts.push([name,new Blob([new Uint8Array(10)])])
+const files = new Files(game,mounts,await localStore(root+'/user'))
+// The local RA2 inventory has [Intro] Play=no. Select the diagnostic
+// path explicitly in its disposable overlay without transcoding the INI.
+if (ra2) {
+  const ini=await files.open('ra2.ini')
+  const source=Buffer.from(await ini.read(await ini.size())).toString('latin1')
+  const intro=/(\[Intro\]\r?\nPlay=)(?:yes|no)/i
+  assert(intro.test(source))
+  const updated=source.replace(intro,video?'$1yes':'$1no')
+  await (await files.open('ra2.ini','w')).write(Buffer.from(updated,'latin1'))
+}
 let tick = 0
 const events = [], screens=new Set()
 let frames = 0, nonzero = false, action=0, pendingClick
@@ -33,7 +49,7 @@ if (reload) actions.splice(1,2,[256,1673],[183,1039])
 if (saveProbe) actions.push([181,1311],[692,1735])
 let startFrame, startCommand=false
 const afterStart=new Set()
-const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
+const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
   onCommand(box,id) {
     if (!startCommand && skirmish && box.resourceId===258 && id===1559) {
       startCommand=true
@@ -81,7 +97,11 @@ const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.
   },
   event(name) {
     if (name==='dialog:226' && !session.menu) {
-      assert(session.copied || session.skipped)
+      if (video) assert(session.copied)
+      else {
+        assert(!session.copied)
+        assert(archives.every(name=>!entries[name]))
+      }
       events.push('video:'+(session.copied?'video':'skip'))
     }
     if (name!=='dialog:198') events.push(name)
@@ -134,8 +154,14 @@ const completed=Symbol('child stopped')
 async function execute(dir) {
   const file = name => readFileSync(dir+'/'+name)
   const meta = JSON.parse(file('meta.json'))
+  assert.equal(meta.game,game)
   if (!meta.launcher) {
     checkDialogs(file('pe.bin'))
+    const imports={...meta.imports}
+    const open=Object.keys(imports).find(slot=>imports[slot]==='binkw32.dll!_BinkOpen@8')
+    assert(open)
+    delete imports[open]
+    assert.throws(()=>bink({imports}),/missing Bink import Open@8/)
     events.push('image:'+meta.sha256)
   }
   const invoke = (i,...args) => x.__indirect_function_table.get(i)(...args)
@@ -151,8 +177,9 @@ async function execute(dir) {
   const seen = new Set(), workers = new Set()
   const hex = n => '0x'+n.toString(16)
   let child = null, stopped = false
-  for (let i=0; i<(skirmish?24000000:6000000); ++i) {
+  for (let i=0; i<(skirmish || ra2 && video?24000000:6000000); ++i) {
     const pc = x.run(tick)
+    if (session.trace && ra2 && video && i%1000000===999999) console.log('movie progress',i+1,tick,frames,session.copied,hex(x.last()),meta.imports[pc])
     if (pc===0x20504 || i%32===0) tick++
     const name = meta.imports[pc]
     if (session.trace && i%100000===99999) console.log(tick,host.pool.current.id,hex(x.last()),name,hex(host.arg(0)))
@@ -162,8 +189,8 @@ async function execute(dir) {
     if (meta.launcher && name === 'kernel32.dll!CreateProcessA') {
       assert(seen.has('kernel32.dll!ReadFile'))
       assert(seen.has('kernel32.dll!CreateMutexA'))
-      assert.equal(host.str(host.arg(1)).toLowerCase(),'gamemd.exe')
-      console.log('Launcher requested gamemd.exe after',seen.size,'imports')
+      assert.equal(host.str(host.arg(1)).toLowerCase(),childName)
+      console.log('Launcher requested',childName,'after',seen.size,'imports')
       const info=host.arg(9)
       if (host.arg(4)) session.inherited=[...host.mappings].filter(([,m])=>m.inherit)
       session.parent=host.pool.threads
@@ -188,8 +215,8 @@ async function execute(dir) {
       break
     }
     if (!meta.launcher && name === 'kernel32.dll!HeapCreate') {
-      assert.equal(host.get(0xb781d0),4)
-      assert.equal(host.get(0xb781d4),10)
+      assert.equal(host.get(ra2?0xb2afc8:0xb781d0),4)
+      assert.equal(host.get(ra2?0xb2afcc:0xb781d4),10)
     }
     if (!meta.launcher && name==='user32.dll!PeekMessageA') {
       pendingClick?.(host,x)
@@ -239,7 +266,10 @@ async function execute(dir) {
   if (nonzero) {
     assert.deepEqual(events.slice(3,7),['window','ddraw','primary','frame'])
     if (video) assert(session.copied>0,'missing Bink copy')
-    else assert(session.skipped && !session.copied,'missing skip')
+    else {
+      assert(!session.copied && !session.menuCopies,'unexpected video copy')
+      assert(ra2 ? archives.every(name=>!entries[name]) : session.skipped,'missing skip')
+    }
   }
   if (frames) assert.deepEqual(events.slice(3,6),['window','ddraw','primary'])
   if (reload) {

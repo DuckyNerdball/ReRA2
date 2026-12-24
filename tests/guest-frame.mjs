@@ -2,8 +2,9 @@ import {initialize} from './gpu.mjs'
 import {primary} from './primary.mjs'
 
 async function verify() {
-  const w=800,h=600,pitch=w*2,row=Math.ceil(w*4/256)*256
   const frame=new Uint8Array(await (await fetch('/guest.rgb565')).arrayBuffer())
+  const [w,h]=frame.length===1024*768*2?[1024,768]:[800,600]
+  const pitch=w*2,row=Math.ceil(w*4/256)*256
   const gpu=await initialize(new OffscreenCanvas(w,h),{record(){}})
   try {
     await primary(gpu,w,h)(frame,pitch)

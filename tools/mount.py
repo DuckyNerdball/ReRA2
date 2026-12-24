@@ -5,9 +5,9 @@ import json
 from inventory import ROOT, IMAGES, files
 
 
-def mount(tmp):
-    index = json.loads((ROOT/'private/yuri.json').read_text())['files']
-    image = IMAGES/'yuri.img'
+def mount(tmp,game='yuri'):
+    index = json.loads((ROOT/f'private/{game}.json').read_text())['files']
+    image = IMAGES/f'{game}.img'
     entries = {}
     with image.open('rb') as f:
         for path, _, size, chunks in files(f, {}):
@@ -30,4 +30,4 @@ def mount(tmp):
             if size or digest.hexdigest() != index[name]['sha256']:
                 raise ValueError(name)
             entries[name] = ranges
-    (tmp/'mount.json').write_text(json.dumps(dict(image=str(image),entries=entries)))
+    (tmp/'mount.json').write_text(json.dumps(dict(game=game,image=str(image),entries=entries)))

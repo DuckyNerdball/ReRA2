@@ -6,8 +6,8 @@ BASE = 0x3000000
 SHA = '68e4896b1fc0e5828162fbefe1bfb2cc7a1dd4ac34957b5b0194550e36fe7992'
 
 
-def server(tmp, tr):
-    blob = executable(dict(game='yuri',executable=NAME,sha256=SHA))
+def server(tmp, tr, game='yuri'):
+    blob = executable(dict(game=game,executable=NAME,sha256=SHA))
     path = tmp/NAME
     path.write_bytes(blob)
     with pefile.PE(str(path)) as pe:
