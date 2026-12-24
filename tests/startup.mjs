@@ -1,3 +1,4 @@
+import {skirmishReplay} from './skirmish.mjs'
 import {checkDialogs} from './dialog.mjs'
 import {extensions} from './extend.mjs'
 import {decode} from '../tools/bink.mjs'
@@ -13,6 +14,9 @@ const {image,entries} = JSON.parse(readFileSync(root+'/mount.json'))
 const video = process.env.MEDIA==='video'
 if (video && !entries['movmd03.mix']) throw Error('MOVMD03.MIX is not mounted')
 if (!video) for (const path of ['movies01.mix','movies02.mix','movmd03.mix']) delete entries[path]
+const reload=process.env.SKIRMISH==='1' && process.env.PROBE_SAVE==='reload'
+// Only the save created by the previous diagnostic process should be listed.
+if (reload) for (const k of Object.keys(entries)) if (/\.sav$/i.test(k)) delete entries[k]
 const disk = await openAsBlob(image)
 const mounts = Object.entries(entries).map(([name,ranges]) =>
   [name,new Blob(ranges.map(([a,b])=>disk.slice(a,b)))])
@@ -21,8 +25,21 @@ const files = new Files('yuri',mounts,await localStore(root+'/user'))
 let tick = 0
 const events = [], screens=new Set()
 let frames = 0, nonzero = false, action=0, pendingClick
-const actions=[[226,1667],[256,1401],[258,1472],[256,1670]]
+const skirmish=process.env.SKIRMISH==='1'
+const saveProbe=skirmish && process.env.PROBE_SAVE==='1'
+const actions=[[226,1667],[256,1401],...(skirmish?[[258,1559]]:[[258,1472],[256,1670]])]
+let pauseSample,loadFrame,restored=false
+if (reload) actions.splice(1,2,[256,1673],[183,1039])
+if (saveProbe) actions.push([181,1311],[692,1735])
+let startFrame, startCommand=false
+const afterStart=new Set()
 const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
+  onCommand(box,id) {
+    if (!startCommand && skirmish && box.resourceId===258 && id===1559) {
+      startCommand=true
+      console.log('WM_COMMAND StartGame',frames,tick)
+    }
+  },
   onDialog(box,post) {
     if (box.resourceId===226) {
       session.menu=true
@@ -31,9 +48,16 @@ const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.
     if (box.resourceId!==actions[action]?.[0] || action>=actions.length) return
     const button=box.items.find(c=>c.id===actions[action][1])
     assert(button)
-    const ready=tick+6000
+    if (button.id===1559) assert.equal(button.title,'GUI:StartGame')
+    const ready=tick+(startCommand?2000:6000)
     pendingClick=(host,x)=>{
+      if (saveProbe && button.id===1311) pauseSample??=host.get(0xa8ed84)
       if (tick<ready) return
+      if (saveProbe && button.id===1311) {
+        const end=host.get(0xa8ed84)
+        console.log('Paused frame range',pauseSample,end)
+        assert.equal(end,pauseSample)
+      }
       assert(button.visible && !(button.style&0x8000000),'unavailable control '+button.id)
       for (const [id,s] of host.dd.surfaces) if (s.caps&512) {
         const p=x.ddPixels(id)
@@ -49,6 +73,8 @@ const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.
       for (const msg of [0x200,0x201,0x202]) post(button.hwnd,msg,msg===0x201?1:0,pos)
       events.push('press:'+button.id)
       console.log('press:'+button.id,frames)
+      if (button.id===1559) startFrame=frames
+      if (button.id===1039) loadFrame=frames
       action++
       pendingClick=null
     }
@@ -64,6 +90,21 @@ const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.
     assert.equal(bits,16)
     assert.equal(bytes.byteLength,pitch*h)
     frames++
+    if (reload && loadFrame && w===1024 && h===768 && frames-loadFrame>200) {
+      const rows=Array.from({length:13},(_,j)=>bytes.slice((3+j)*pitch+1738,(3+j)*pitch+1954))
+      if (createHash('sha256').update(Buffer.concat(rows)).digest('hex').startsWith('f9ae396e1c6f03ab')) {
+        restored=true
+        console.log('Restored field',frames,createHash('sha256').update(bytes).digest('hex'))
+      }
+    }
+    if (startCommand) replay.present(bytes,{w,h,pitch},frames-startFrame)
+    if (startCommand && afterStart.size<8) {
+      const hash=createHash('sha256').update(bytes).digest('hex')
+      if (!afterStart.has(hash)) {
+        console.log('post-start pixels',frames,tick,hash)
+        afterStart.add(hash)
+      }
+    }
     const changed = !nonzero && bytes.some(b=>b!==0)
     if (frames===1 || changed) {
       if (frames===1 && process.env.CAPTURE) writeFileSync(root+'/first.rgb565',bytes)
@@ -79,6 +120,7 @@ const session = {video,decode,movies:new Set(),desktops:new Map(),trace:process.
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
+const replay=skirmish && skirmishReplay(session,root,saveProbe)
 let resume,childRun,roundTrip=false
 session.idle=async (threads,deadline)=>{
   if (threads!==session.parent || !session.started) return false
@@ -109,7 +151,7 @@ async function execute(dir) {
   const seen = new Set(), workers = new Set()
   const hex = n => '0x'+n.toString(16)
   let child = null, stopped = false
-  for (let i=0; i<6000000; ++i) {
+  for (let i=0; i<(skirmish?24000000:6000000); ++i) {
     const pc = x.run(tick)
     if (pc===0x20504 || i%32===0) tick++
     const name = meta.imports[pc]
@@ -149,7 +191,10 @@ async function execute(dir) {
       assert.equal(host.get(0xb781d0),4)
       assert.equal(host.get(0xb781d4),10)
     }
-    if (!meta.launcher && pendingClick && name==='user32.dll!PeekMessageA') pendingClick(host,x)
+    if (!meta.launcher && name==='user32.dll!PeekMessageA') {
+      pendingClick?.(host,x)
+      if (startCommand) replay.input(host,frames-startFrame)
+    }
     try { await host.invoke(name) }
     catch (e) {
       if (!e.message?.startsWith('unresolved ')) throw e
@@ -169,7 +214,15 @@ async function execute(dir) {
       await new Promise(resolve=>setImmediate(resolve))
     }
     seen.add(name)
-    if (roundTrip && !meta.launcher) {stopped=true;break}
+    if (!meta.launcher && saveProbe && name==='IStorage!2' && events.includes('press:1735')) {
+      const key=(await files.store.keys()).find(k=>k.toLowerCase().endsWith('.sav'))
+      if (key && (await files.store.get(key)).size>0) {
+        console.log('Nonempty save in overlay',key)
+        stopped=true
+        break
+      }
+    }
+    if (!meta.launcher && (skirmish ? restored || replay.complete : roundTrip)) {stopped=true;break}
   }
   assert(!meta.launcher,'launcher failed to request game')
   assert(stopped,'startup exceeded call budget')
@@ -189,6 +242,30 @@ async function execute(dir) {
     else assert(session.skipped && !session.copied,'missing skip')
   }
   if (frames) assert.deepEqual(events.slice(3,6),['window','ddraw','primary'])
+  if (reload) {
+    assert.deepEqual(events.slice(8,14),['dialog:226','press:1667','dialog:256','press:1673',
+      'dialog:183','press:1039'])
+    assert(restored && seen.has('ole32.dll!OleLoadFromStream'),'missing restored battlefield')
+    console.log('Reloaded simulation frame',host.get(0xa8ed84))
+    writeFileSync(root+'/events.json',JSON.stringify(events))
+    return
+  }
+  if (skirmish) {
+    assert.deepEqual(events.slice(8,14),['dialog:226','press:1667','dialog:256','press:1401',
+      'dialog:258','press:1559'])
+    assert(startCommand,'StartGame not delivered')
+    console.log('Updates since start input',frames-startFrame)
+    if (saveProbe) {
+      const key=(await files.store.keys()).find(k=>k.toLowerCase().endsWith('.sav'))
+      assert(events.includes('press:1735') && key && (await files.store.get(key)).size>0,
+        'missing nonempty save in overlay')
+    } else assert(replay.complete,'incomplete skirmish production diagnostic')
+    writeFileSync(root+'/events.json',JSON.stringify(events))
+    writeFileSync(root+'/skirmish.json',JSON.stringify(replay.evidence,null,2))
+    console.log(saveProbe?'Save bytes observed. Reload not tested.':
+      'Skirmish production and movement OK. Settlement not tested.')
+    return
+  }
   assert(roundTrip,'incomplete dialog round trip')
   assert(screens.size>=3,'menu frames did not change')
   assert.deepEqual(events.slice(-9),['dialog:226','press:1667','dialog:256','press:1401',

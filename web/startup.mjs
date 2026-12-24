@@ -1,10 +1,13 @@
+import {gdi} from './gdi.mjs'
+import {storage} from './storage.mjs'
+import {fileTime,systemTime,fromFileTime} from './filetime.mjs'
 import {resource} from './dialog.mjs'
 import {bink} from './bink.mjs'
 import {sound} from './sound.mjs'
 import {directDraw} from './ddraw.mjs'
 import {desktop} from './windows.mjs'
 import {scheduler} from './threads.mjs'
-import {Registry,guid} from './registry.mjs'
+import {Registry,guid,clsidFromString} from './registry.mjs'
 import {chars,classify,mapCase,compareANSI} from "./ansi.mjs"
 export function startup(x, {base,entry,imports,launcher,server}, image, files, session) {
   const now = session.now ?? (()=>performance.now())
@@ -18,6 +21,7 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
   const get = p => view.getUint32(p,true)
   for (const slot of Object.keys(imports)) put(+slot,+slot)
   const arg = i => get(x.stack()+4*(i+1))
+  const dcState={},storageState={}
   const regions = new Map(), released = new Map()
   let filter = 0
   const environment = new Map()
@@ -376,13 +380,54 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
     case 'kernel32.dll!GetFileSize':
       if (arg(1)) put(arg(1),0)
       return x.reply(await handles.get(arg(0)).size(),2)
+    case 'kernel32.dll!FileTimeToLocalFileTime': {
+      const value=view.getBigUint64(arg(0),true)
+      const offset=fromFileTime(value).getTimezoneOffset()
+      if (!Number.isFinite(offset)) { t.error=87;return x.reply(0,2) }
+      view.setBigUint64(arg(1),value-BigInt(offset)*600000000n,true)
+      return x.reply(1,2)
+    }
+    case 'kernel32.dll!GetDateFormatA':
+    case 'kernel32.dll!GetTimeFormatA': {
+      const date=name.endsWith('DateFormatA'), flags=arg(1)
+      if (arg(0)!==0x400 || arg(3) || (date?![0,1].includes(flags):flags>3))
+        throw Error('unsupported time format '+name+' '+flags)
+      const d=systemTime(view,arg(2))
+      if (!d) { t.error=87;return x.reply(0,6) }
+      const pad=n=>String(n).padStart(2,'0')
+      const hour=d.getUTCHours()
+      const text=date ? (d.getUTCMonth()+1)+'/'+d.getUTCDate()+'/'+d.getUTCFullYear()
+        : String(hour%12||12)+(flags&1?'':':'+pad(d.getUTCMinutes())+(flags&2?'':':'+pad(d.getUTCSeconds())))+
+          (hour<12?' AM':' PM')
+      if (arg(5)) {
+        if (arg(5)<=text.length) { t.error=122;return x.reply(0,6) }
+        mem.set(new TextEncoder().encode(text+'\0'),arg(4))
+      }
+      return x.reply(text.length+1,6)
+    }
+    case 'kernel32.dll!SystemTimeToFileTime': {
+      const date=systemTime(view,arg(0))
+      if (!date) { t.error=87;return x.reply(0,2) }
+      view.setBigUint64(arg(1),fileTime(date),true)
+      return x.reply(1,2)
+    }
+    case 'kernel32.dll!CompareFileTime': {
+      const a=view.getBigUint64(arg(0),true), b=view.getBigUint64(arg(1),true)
+      return x.reply(a<b?-1:a>b?1:0,2)
+    }
+    case 'ole32.dll!CoFileTimeNow':
+      view.setBigUint64(arg(0),fileTime(new Date()),true)
+      return x.reply(0,1)
+    case 'kernel32.dll!FileTimeToSystemTime':
     case 'kernel32.dll!GetSystemTime':
     case 'kernel32.dll!GetLocalTime': {
-      const d = new Date()
+      const convert=name.endsWith('FileTimeToSystemTime')
+      const d=convert?fromFileTime(view.getBigUint64(arg(0),true)):new Date()
+      if (isNaN(d.getTime()) || d.getUTCFullYear()>30827) { t.error=87;return x.reply(0,2) }
       const fields = name.endsWith('SystemTime') ? [d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDay(),d.getUTCDate(),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds(),d.getUTCMilliseconds()] : [d.getFullYear(),d.getMonth()+1,d.getDay(),d.getDate(),
         d.getHours(),d.getMinutes(),d.getSeconds(),d.getMilliseconds()]
-      fields.forEach((v,i)=>view.setUint16(arg(0)+2*i,v,true))
-      return x.reply(0,1)
+      fields.forEach((v,i)=>view.setUint16(arg(convert?1:0)+2*i,v,true))
+      return convert?x.reply(1,2):x.reply(0,1)
     }
     case 'kernel32.dll!GetTimeZoneInformation':
       mem.fill(0,arg(0),arg(0)+172)
@@ -423,6 +468,8 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
       return x.reply(0,6)
     case 'advapi32.dll!RegCloseKey':
       return x.reply(registry.handles.delete(arg(0))?0:6,1)
+    case 'ole32.dll!CLSIDFromString':
+      return x.reply(clsidFromString(view,arg(0),arg(1)),2)
     case 'ole32.dll!StringFromGUID2': {
       const text = guid(mem,arg(0))+String.fromCharCode(0)
       if (arg(2)<text.length) return x.reply(0,3)
@@ -465,17 +512,22 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
         view.setBigUint64(arg(i),BigInt(i===2 ? stats.quota : stats.quota-stats.usage),true)
       return x.reply(1,4)
     }
-    case 'ole32.dll!CoCreateInstance':
+    case 'ole32.dll!CoCreateInstance': {
       if (!arg(4)) return x.reply(0x80004003,5)
       put(arg(4),0)
-      if (!attached || !registry.keys.has(('hkcr\\clsid\\'+guid(mem,arg(0))+'\\inprocserver32').toLowerCase()))
-        return x.reply(0x80040154,5)
-      {
-        const iid = alloc(20)
-        mem.set([1,0,0,0,0,0,0,0,192,0,0,0,0,0,0,70],iid)
-        t.factories.push({out:iid+16})
-        return callback(server.exports.DllGetClassObject,0x20300,[arg(0),iid,iid+16])
-      }
+      const clsid=guid(mem,arg(0))
+      const local=[...classes.values()].find(c=>!c.weak && c.clsid===clsid && (arg(2)&c.context))
+      if (session.trace) console.log('CoCreateInstance',clsid,arg(2),local)
+      const key=('hkcr\\clsid\\'+clsid+'\\inprocserver32').toLowerCase()
+      if (!local && (!attached || !registry.keys.has(key))) return x.reply(0x80040154,5)
+      const iid = alloc(20)
+      mem.set([1,0,0,0,0,0,0,0,192,0,0,0,0,0,0,70],iid)
+      t.factories.push({out:iid+16})
+      // Query the guest's registered object for IClassFactory. Both paths
+      // release the acquired interface after CreateInstance.
+      if (local) return callback(get(get(local.p)),0x20300,[local.p,iid,iid+16])
+      return callback(server.exports.DllGetClassObject,0x20300,[arg(0),iid,iid+16])
+    }
     case 'host!classFactory': { // 0x20300
       if (x.retval()<0) { t.factories.pop(); return x.reply(x.retval(),5) }
       const state = t.factories.at(-1)
@@ -636,6 +688,9 @@ export function startup(x, {base,entry,imports,launcher,server}, image, files, s
       if (name.startsWith('DD!')) return dd.device(+name.slice(3))
       if (name.startsWith('DDS!')) return dd.surface(+name.slice(4))
       if (name.startsWith('user32.dll!')) return ui.invoke(name.slice(11))
+      if (name.startsWith('gdi32.dll!'))return gdi(name.slice(10),{x,arg,state:dcState})
+      if (/^(ole32\.dll!(Stg|OleSaveToStream|OleLoadFromStream)|I(Storage|PropertySetStorage|PropertyStorage|Stream)!|host!storage)/.test(name))
+        return storage(name,{x,mem,view,imports,files,state:storageState,arg,alloc,get,put})
       if (name.startsWith('host!')) return pool.dispatch(name)
       if (name.startsWith('kernel32.dll!')) return pool.dispatch(name.slice(13))
       throw Error('unresolved '+name)

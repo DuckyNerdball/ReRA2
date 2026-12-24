@@ -50,6 +50,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
   function dispatch(w,msg,wp,lp,done,proc=w?.proc) {
     if (!w) return done(0)
     if (session.trace && (msg===0xf5 || msg===0x111 || msg===0x201 || msg===0x202)) console.log('control',w.id,msg,wp,proc)
+    if (msg===0x111) session.onCommand?.(w,wp&0xffff)
     if (proc===dialogProc) proc=w[4]
     if (proc && proc!==builtinProc) return send(proc,[w.hwnd,msg,wp,lp],done)
     if (msg===13) return done(writeText(w.title,lp,wp))
@@ -73,6 +74,16 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     if (list || combo) {
       const items=w.options??=[]
       switch(msg) {
+      case 0x1a0: // LB_SETITEMHEIGHT, owner-draw variable lists use individual heights
+        if (!lp || lp>255) return done(-1)
+        if (w.style&0x20) {
+          if (!items[wp]) return done(-1)
+          items[wp].height=lp
+        } else w.itemHeight=lp
+        return done(0)
+      case 0x1a1: // LB_GETITEMHEIGHT
+        if ((w.style&0x20) && !items[wp]) return done(-1)
+        return done(items[wp]?.height??w.itemHeight??13)
       case 0x180:case 0x143: return done(items.push({text:lp?str(lp):'',data:lp})-1)
       case 0x182:case 0x144:
         if (wp>=items.length) return done(-1)
@@ -115,7 +126,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     const p=indirect?id:resource(view,instance,5,id)
     if (!p) return x.reply(modal?-1:0,5)
     const box=template(view,p), hwnd=alloc(16)
-    const resourceId=indirect?[226,256,258].find(n=>resource(view,instance,5,n)===p):id
+    const resourceId=indirect?[226,256,258,181,182,183,692].find(n=>resource(view,instance,5,n)===p):id
     box.resourceId=resourceId
     if (session.trace) console.log(api,id,arg(3).toString(16),box.items.length)
     Object.assign(box,{hwnd,instance,parent:arg(2),proc:dialogProc,4:arg(3),visible:true,children:box.items})

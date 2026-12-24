@@ -165,13 +165,25 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
     subprocess.run([*compiler,'-I',ROOT.parent/'RecompCore/runtime','-c',ROOT/'web/ddraw.cpp',
                     '-o',tmp/'ddraw.o'],check=True)
     objects.append(tmp/'ddraw.o')
+    # Each separately linked extension reserves one Wasm page.
+    skirmish = not launcher and os.environ.get('SKIRMISH') == '1'
+    arena_mb = 64 if skirmish else 12
+    if skirmish:
+        edges.add(0x505f80)  # passed at 0x444fcd and 0x4450a9, called at 0x50631f
+        edges.add(0x65fb60)  # pushed at 0x660587, called at 0x7bac7b
+        # The combat path reached the virtual table ending at 0x7e48d8.
+        edges.update(int.from_bytes(image.data[p:p+4],'little')
+                     for p in range(0x7e46e4-image.base,0x7e48d8-image.base,4))
+        # Indexed renderer dispatch at 0x756843.
+        edges.update(int.from_bytes(image.data[p:p+4],'little')
+                     for p in range(0x846840-image.base,0x8468c0-image.base,4))
     hooks = ['#include "x86.h"']
     # Non-resumable return paths are unreachable in every translation unit.
     for symbol in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
                    'recomp_module_is_call_return'):
         hooks.append(f'int {symbol}(uint32_t) {{ __builtin_trap(); }}')
     hooks.extend(['extern "C" __attribute__((import_module("env"), import_name("guest_more"))) int guest_more(X86*,uint32_t,uint32_t,uint32_t);',
-                  'alignas(16) static uint8_t scratch[12<<20];'])
+                  f'alignas(16) static uint8_t scratch[{arena_mb}<<20];'])
     hooks.append('bool extend_block(X86* c,uint32_t p) {')
     hooks.append('return guest_more(c,p,uint32_t(scratch),uint32_t(scratch+sizeof scratch)); }')
     (tmp/'hooks.cpp').write_text('\n'.join(hooks))
@@ -181,8 +193,16 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
     if launcher:
         return
 
+    variants=[os.environ.get('PROBE_SAVE','')]
+    if skirmish and variants==['1']:
+        variants.append('reload')
+    for variant in variants:
+        run_guest(tmp,compiler,tr,image,entry,code,units.copy(),edges.copy(),audio,skirmish,variant)
+
+
+def run_guest(tmp,compiler,tr,image,entry,code,units,edges,audio,skirmish,variant):
     with subprocess.Popen(['node',ROOT/'tests/startup.mjs',tmp],
-                          env=dict(os.environ,C3_EXTEND='1'),stdin=subprocess.PIPE,
+                          env=dict(os.environ,C3_EXTEND='1',PROBE_SAVE=variant),stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as proc:
         try:
             top = 0
@@ -193,7 +213,14 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
                 target,base,end,callback=map(int,line.split()[1:])
                 top=max(top,base)
                 eligible=target in edges or (callback and ('callback',target) in edges)
-                if not eligible or target in units or top+65536>end:
+                if not eligible and skirmish:
+                    # Calls at 0x5f4fa8 and 0x6f6d27 use +0x1b4 and +0x488. Search
+                    # longer runs only after the startup dispatch set misses.
+                    edges.update(virtual_entries(image,code,units.values(),2048))
+                    eligible=target in edges
+                if top+65536>end:
+                    raise RuntimeError(f'extension arena exhausted at {target:#x}')
+                if not eligible or target in units:
                     proc.stdin.write(b'\0')
                 else:
                     compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,top)
