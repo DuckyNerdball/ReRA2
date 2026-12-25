@@ -39,7 +39,9 @@ export async function prepareEngine(files,settings,signal) {
   const key=files.prefix+path
   const file=await files.store.get(key) ?? files.base.get(path)
   if(file && file.size>1024*1024) throw Error('游戏配置文件过大')
-  const bytes=new Uint8Array(await file?.arrayBuffer())
+  // A staged package excludes personal settings. Supply a clean first-run profile.
+  const bytes=file ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(
+    '[Intro]\r\nPlay=no\r\n[Options]\r\n[Video]\r\nVideoBackBuffer=no\r\n[Audio]\r\n[MultiPlayer]\r\nWOLLimitResolution=no\r\n[Skirmish]\r\n')
   signal.throwIfAborted()
   await files.store.put(key,new Blob([engineIni(bytes,settings)]))
 }

@@ -1,0 +1,132 @@
+"""Assemble a private static test tree, without contacting Cloudflare."""
+import argparse
+import csv
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+BLOCK = 256 * 1024
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, sort_keys=True, ensure_ascii=False,
+                               separators=(',', ':')) + '\n', encoding='utf-8')
+
+
+def blob(source, ranges, size, digest, output):
+    if not re.fullmatch('[a-f0-9]{64}', digest):
+        raise ValueError('invalid digest')
+    if len(ranges) != 1:
+        raise ValueError('expected one packed extent')
+    start, end = ranges[0]
+    if not (0 <= start <= end and end-start == size):
+        raise ValueError('wrong asset extent')
+    path = output / 'objects' / 'sha256' / digest[:2] / digest
+    path.parent.mkdir(parents=True, exist_ok=True)
+    total, blocks = sha256(), []
+    source.seek(start)
+    dest = None if path.exists() else path.open('xb')
+    try:
+        for offset in range(0, size, BLOCK):
+            chunk = source.read(min(BLOCK, size-offset))
+            if len(chunk) != min(BLOCK, size-offset):
+                raise ValueError('truncated asset')
+            total.update(chunk)
+            blocks.append(sha256(chunk).hexdigest())
+            if dest:
+                dest.write(chunk)
+        if total.hexdigest() != digest:
+            raise ValueError('asset hash mismatch: ' + digest)
+    finally:
+        if dest:
+            dest.close()
+    return dict(size=size, blocks=blocks)
+
+
+def build_profile(package, output, release, catalogue, index, include_video):
+    mount = json.loads((package/'mount.json').read_bytes())
+    game = mount['game']
+    if game not in ('ra2', 'yuri') or game in index or mount['image'] != 'assets.bin':
+        raise ValueError('expected independent AOT packages')
+    modules = ['meta.json', 'pe.bin', 'debug.wasm']
+    files = modules + ['launcher/'+name for name in modules] + ['server.bin']
+    for prefix in ('', 'launcher/'):
+        meta = json.loads((package/prefix/'meta.json').read_bytes())
+        if meta['game'] != game or bool(meta['launcher']) != bool(prefix):
+            raise ValueError('package mismatch')
+    hashes = {name:sha256((package/name).read_bytes()).hexdigest() for name in files}
+    build = sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    code = output/'builds'/build
+    profile = output/'profiles'/game/build
+    for name in files:
+        dest = code/(game+'.wasm' if name == 'debug.wasm' else name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(package/name, dest)
+    write(code/'checksums.json', {(game+'.wasm' if n=='debug.wasm' else n):v for n,v in hashes.items()})
+    objects, mounts = {}, []
+    with (package/'assets.bin').open('rb') as source:
+        source.seek(512)
+        boot = source.read(512)
+        volume = dict(serial=int.from_bytes(boot[39:43], 'little'),
+                      label=boot[43:54].decode('ascii').rstrip(), sectors=boot[13])
+        for name, ranges in mount['entries'].items():
+            spec = catalogue.get((game,name)) or catalogue.get(('shared',name))
+            if not spec or spec['candidate_group'] == 'build-review':
+                continue
+            if spec['candidate_group'] == 'video' and not include_video:
+                continue
+            if Path(name).name != name or Path(name).suffix.lower() not in {
+                    '.mix','.mmx','.yrm','.yro','.fnt','.csf','.txt','.lcf','.tlb'}:
+                raise ValueError('unreviewed file type: '+name)
+            digest, size = spec['sha256'], int(spec['bytes'])
+            objects[digest] = blob(source,ranges,size,digest,output)
+            mounts.append(dict(path=name,size=size,digest=digest))
+    required = {'language.mix','ra2.mix'} | ({'ra2md.mix','langmd.mix'} if game=='yuri' else set())
+    if not required.issubset(m['path'] for m in mounts):
+        raise ValueError('missing core packages')
+    if include_video:
+        clips = {'movies01.mix','movies02.mix'} if game=='ra2' else {'movmd03.mix'}
+        if not clips.issubset(m['path'] for m in mounts):
+            raise ValueError('capture this profile with MEDIA=video first')
+    menu = dict(blockSize=BLOCK, objects=objects, mounts=mounts)
+    write(profile/'mounts.json',menu)
+    config = dict(menu=menu, profile=game, release=release, volume=volume,
+                  wasm=f'./builds/{build}/{game}.wasm')
+    write(profile/'config.json',config)
+    index[game] = dict(config=f'./profiles/{game}/{build}/config.json',release=release)
+
+
+def stage(packages, dest, release, include_video=False):
+    if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
+        raise ValueError('use a new destination and simple release identifier')
+    with (ROOT/'docs/plan/assets.csv').open() as source:
+        catalogue = {(r['source'],r['file']):r for r in csv.DictReader(source)}
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as work:
+        output = Path(work)/'tree'
+        index = {}
+        for p in packages:
+            build_profile(p,output,release,catalogue,index,include_video)
+        if not index:
+            raise ValueError('empty release')
+        for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs'))]:
+            if not src.name.startswith('.'):
+                shutil.copyfile(src, output/src.name)
+        write(output/'versions.json',index)
+        write(output/'releases'/release/'index.json',index)
+        output.rename(dest)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('dest',type=Path)
+    p.add_argument('packages',nargs='+',type=Path)
+    p.add_argument('--release',required=True)
+    p.add_argument('--video',action='store_true')
+    args = p.parse_args()
+    stage(args.packages,args.dest,args.release,args.video)

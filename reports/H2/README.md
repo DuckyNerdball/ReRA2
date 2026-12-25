@@ -1,0 +1,42 @@
+# H2 local staging and range trace
+
+This is a private menu diagnostic. No Cloudflare account or network upload
+is used. The staged tree contains local game data and generated translations.
+Keep it under the ignored build directory. Only use authorized materials.
+The allowlist uses verified catalogue entries and excludes EXE, DLL, saves,
+personal INIs, user maps and launch scripts. Launcher configuration and COM
+type-library data are required by the guest. An empty profile gets fresh
+settings. The output tree is served at its own origin root.
+
+```sh
+python3 tests/stage.py
+python3 tools/stage.py build/check-tree build/verify-capture --release smoke
+python3 tools/serve-stage.py build/check-tree >build/stage.jsonl
+# In a second terminal
+REVISIT=1 node tests/browser-aot.mjs ra2 8938 800x600
+python3 tools/menu_trace.py build/check-tree build/stage.jsonl >build/visits.json
+```
+
+The input is the RA2 skip build from [the AOT diagnostic](../AOT.md).
+The command accepts a second independent profile directory. Each mount binds
+to SHA-256 objects with 256 KiB block verification. The default omits movies.
+A video run needs a media-enabled capture and `--video`. A successful build
+only establishes package integrity, not gameplay or distribution rights.
+
+| RA2 800×600 | All HTTP requests | Total bytes | Object requests | Object bytes | Distinct objects | Test elapsed ms |
+|---|---:|---:|---:|---:|---:|---:|
+| First visit | 197 | 85427200 | 163 | 58587593 | 49 | 45058 |
+| Reload | 35 | 27101751 | 1 | 262144 | 1 | 53628 |
+
+[Range log](ra2-menu.json). Both visits entered 226 → 256 → 258 → 256 → 226.
+The same Chrome profile retained OPFS while the HTTP cache was disabled.
+The second visit requested one previously untouched block from theme.mix
+at byte 1310720. Times include five 6.5-second settling delays and other
+local workloads. They are not a startup latency benchmark. The no-store
+test server sends code and static files again. The client also touched
+many map packages during skirmish enumeration. These reads require further
+work before claiming minimal per-map transfer.
+
+Outstanding H2 gates include YR, match and campaign traces, minimal scenario
+manifests, video coverage and every mission without video. No staged menu
+package is a release candidate.

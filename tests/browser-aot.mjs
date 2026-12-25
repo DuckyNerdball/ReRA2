@@ -61,29 +61,44 @@ try {
       document.querySelector('form').requestSubmit()`)
     await until(()=>evaluate("!document.querySelector('dialog').open"))
   }
-  await click(await until(()=>evaluate(`(()=>{
-    const button=document.querySelectorAll('section button:first-of-type')[${profile==='yuri'?1:0}]
-    if(!button || button.disabled)return
-    const r=button.getBoundingClientRect()
-    return [r.left+r.width/2,r.top+r.height/2]
-  })()`)))
-  for (const [dialog,x,y] of [[226,718,222],[256,718,305],[258,720,556],[256,720,556],[226]]) {
+  async function roundTrip() {
+    const start=Date.now()
+    await click(await until(()=>evaluate(`(()=>{
+      const button=document.querySelectorAll('section button:first-of-type')[${profile==='yuri'?1:0}]
+      if(!button || button.disabled)return
+      const r=button.getBoundingClientRect()
+      return [r.left+r.width/2,r.top+r.height/2]
+    })()`)))
+    for (const [dialog,x,y] of [[226,718,222],[256,718,305],[258,720,556],[256,720,556],[226]]) {
+      await until(async()=>{
+        const [event,error]=await evaluate(`[document.querySelector('main div')?.dataset.event,
+          document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent]`)
+        if (error && !error.startsWith('正在加载')) throw Error(error)
+        return event==='dialog:'+dialog
+      },180)
+      await delay(6500)
+      const [w,h,colors,point]=await evaluate(`(()=>{
+        const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
+        const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height)
+        return [c.width,c.height,new Set(new Uint32Array(pixels.data.buffer)).size,
+          [r.left+(${x??0}+(c.width-800)/2)*r.width/c.width,r.top+(${y??0}+(c.height-600)/2)*r.height/c.height]]
+      })()`)
+      console.log({profile,dialog,w,h,colors})
+      assert(w+"x"+h===resolution && colors>1)
+      if(x) await click(point)
+    }
+    console.log('roundTripMs',Date.now()-start)
+  }
+  await roundTrip()
+  if (process.env.REVISIT==='1') {
+    await evaluate("window.firstVisit=true")
+    await call('Page.reload',{ignoreCache:true})
     await until(async()=>{
-      const [event,error]=await evaluate(`[document.querySelector('main div')?.dataset.event,
-        document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent]`)
-      if (error && !error.startsWith('正在加载')) throw Error(error)
-      return event==='dialog:'+dialog
-    },180)
-    await delay(6500)
-    const [w,h,colors,point]=await evaluate(`(()=>{
-      const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
-      const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height)
-      return [c.width,c.height,new Set(new Uint32Array(pixels.data.buffer)).size,
-        [r.left+(${x??0}+(c.width-800)/2)*r.width/c.width,r.top+(${y??0}+(c.height-600)/2)*r.height/c.height]]
-    })()`)
-    console.log({profile,dialog,w,h,colors})
-    assert(w+"x"+h===resolution && colors>1)
-    if(x) await click(point)
+      try { return await evaluate("!window.firstVisit && document.readyState==='complete'") }
+      catch { return false }
+    })
+    console.log('Revisit')
+    await roundTrip()
   }
   const openOptions=async()=>{
     for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'F10',code:'F10',windowsVirtualKeyCode:121})
