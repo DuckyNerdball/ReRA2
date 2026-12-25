@@ -16,8 +16,8 @@ if GAME not in ("ra2", "yuri"):
 VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604, 0x810000)
 # Guest-side callbacks must also appear as code literals in translated blocks.
 RA2_CALLBACKS = {
-    0x4075b0, 0x4094d0, 0x45ecf0, 0x480c00, 0x4a9af0, 0x511300, 0x511380,
-    0x58b120, 0x5e7eb0, 0x5e8720, 0x5ecb00, 0x5ee460, 0x682480, 0x6ec270,
+    0x4075b0, 0x4094d0, 0x41ba10, 0x45ecf0, 0x480c00, 0x4a9af0, 0x4f0290, 0x4f8cf0, 0x511300, 0x511380,
+    0x58b120, 0x5aae10, 0x5e7eb0, 0x5e8720, 0x5ecb00, 0x5ee460, 0x63b6a0, 0x682480, 0x6d98d0, 0x6ec270,
     0x6ec320, 0x717cd0, 0x771900,
 }
 
@@ -200,7 +200,11 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
     # Each separately linked extension reserves one Wasm page.
     skirmish = not launcher and os.environ.get('SKIRMISH') == '1'
     arena_mb = 64 if skirmish else 24 if GAME=="ra2" else 12
-    if skirmish:
+    if skirmish and GAME=='ra2':
+        # Indexed renderer call at 0x719bf3, two groups of 16 procedures.
+        edges.update(int.from_bytes(image.data[p:p+4],'little')
+                     for p in range(0x7f9de0-image.base,0x7f9e60-image.base,4))
+    if skirmish and GAME=='yuri':
         edges.add(0x505f80)  # passed at 0x444fcd and 0x4450a9, called at 0x50631f
         edges.add(0x65fb60)  # pushed at 0x660587, called at 0x7bac7b
         # The combat path reached the virtual table ending at 0x7e48d8.

@@ -1,5 +1,6 @@
 import {trackFrames} from "../web/frame-times.mjs"
 import {skirmishReplay} from './skirmish.mjs'
+import {ra2Replay} from './ra2-skirmish.mjs'
 import {checkDialogs} from './dialog.mjs'
 import {extensions} from './extend.mjs'
 import {decode} from '../tools/bink.mjs'
@@ -7,7 +8,8 @@ import {bink} from '../web/bink.mjs'
 import {createHash} from 'node:crypto'
 import {Files} from '../web/files.mjs'
 import {localStore} from '../tools/local-store.mjs'
-import {writeFileSync,readFileSync,openAsBlob,statfsSync} from 'node:fs'
+import {observer} from '../tools/observe.mjs'
+import {appendFileSync,writeFileSync,readFileSync,openAsBlob,statfsSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {startup} from '../web/startup.mjs'
 
@@ -142,7 +144,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
 if (process.env.FRAME_TIMES) trackFrames(session, sample=>console.log("FRAME_TIMES",JSON.stringify(sample)))
-const replay=skirmish && skirmishReplay(session,root,saveProbe)
+const replay=skirmish && (ra2 && !saveProbe && !reload ? ra2Replay(session) : skirmishReplay(session,root,saveProbe))
 let resume,childRun,roundTrip=false
 session.idle=async (threads,deadline)=>{
   if (threads!==session.parent || !session.started) return false
@@ -178,9 +180,16 @@ async function execute(dir) {
   session.desktops.set(meta.launcher?1:2,host.ui)
   const seen = new Set(), workers = new Set()
   const hex = n => '0x'+n.toString(16)
+  const tracePath = !meta.launcher && process.env.SIM_TRACE
+  const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
+  if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   let child = null, stopped = false
   for (let i=0; i<(skirmish || ra2 && video?24000000:6000000); ++i) {
     const pc = x.run(tick)
+    if (observe && startCommand) {
+      const row = observe(host.get)
+      if (row) appendFileSync(tracePath, JSON.stringify(row)+'\n')
+    }
     if (session.trace && ra2 && video && i%1000000===999999) console.log('movie progress',i+1,tick,frames,session.copied,hex(x.last()),meta.imports[pc])
     if (pc===0x20504 || i%32===0) tick++
     const name = meta.imports[pc]
@@ -295,7 +304,7 @@ async function execute(dir) {
     writeFileSync(root+'/events.json',JSON.stringify(events))
     writeFileSync(root+'/skirmish.json',JSON.stringify(replay.evidence,null,2))
     console.log(saveProbe?'Save bytes observed. Reload not tested.':
-      'Skirmish production and movement OK. Settlement not tested.')
+      ra2?'RA2 skirmish replay checkpoints matched.':'Skirmish production and movement OK. Settlement not tested.')
     return
   }
   assert(roundTrip,'incomplete dialog round trip')

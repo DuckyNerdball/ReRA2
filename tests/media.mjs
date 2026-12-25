@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import {bindMedia} from '../web/media.mjs'
+import {sound} from '../web/sound.mjs'
+
+let time=0,visible=true
+const page=new EventTarget()
+page.document=Object.assign(new EventTarget(),{hasFocus:()=>visible})
+const sources=[], states=[], gains=[], pans=[]
+function node() {
+  return {connect(dest){return dest},disconnect(){},gain:{},pan:{},playbackRate:{},
+    start(...args){this.args=args},stop(){this.stopped=true}}
+}
+const context={
+  currentTime:1, resume:()=>states.push('resume'),suspend:()=>states.push('suspend'),
+  close:()=>states.push('close'), createGain(){const n=node();gains.push(n);return n},
+  createStereoPanner(){const n=node();pans.push(n);return n},
+  createBufferSource(){const s=node();sources.push(s);return s},
+  createBuffer(channels,n,sampleRate){
+    const data=Array.from({length:channels},()=>new Float32Array(n))
+    return {sampleRate,duration:n/sampleRate,getChannelData:i=>data[i]}
+  }
+}
+const session={keys:new Set([1]),now:()=>time}
+const close=bindMedia(session,context,page)
+let args=[],top=512
+const mem=new Uint8Array(10000), view=new DataView(mem.buffer)
+const put=(a,v)=>view.setUint32(a,v,true),get=a=>view.getUint32(a,true)
+const ds=sound({session,mem,put,get,now:session.now,imports:{},arg:i=>args[i],
+  alloc:n=>{top+=n;return top-n},x:{reply:v=>v}})
+args=[0,4];ds.create()
+put(24,8820)
+args=[get(4),16,8,0];ds.device(3)
+const id=get(8)
+function call(slot,...a) {
+  args=[id,...a]
+  assert.equal(ds.buffer(slot),0)
+}
+call(12,0,0,1)
+const src=sources[0]
+assert(src.loop)
+call(15,-2000)
+call(16,-2000)
+assert.equal(gains[0].gain.value,.1)
+assert.equal(pans[0].pan.value,-.9)
+call(17,44100)
+assert.equal(src.playbackRate.value,2)
+call(17,0)
+assert.equal(src.playbackRate.value,1)
+time=20
+visible=false
+page.dispatchEvent(new Event('blur'))
+assert.equal(session.keys.size,0)
+time=520
+assert.equal(session.now(),20)
+const pending=session.foreground
+assert(pending)
+visible=true
+page.dispatchEvent(new Event('focus'))
+await pending
+time=540
+call(4,100,0)
+assert.equal(get(100),882*4)
+call(13,882*4)
+assert(src.stopped)
+assert.deepEqual(sources[1].args,[0,.04])
+call(2)
+assert(sources[1].stopped)
+session.pcm([new Uint8Array(1764),new Uint8Array(1764)],32768,7)
+assert.equal(sources[3].args[0],1.01)
+session.movie(7,'volume',16384)
+assert.equal(gains.at(-1).gain.value,.5)
+context.currentTime=1.005
+session.movie(7,'pause')
+context.currentTime=2
+session.movie(7,'resume')
+assert(Math.abs(sources[4].args[1]-.005)<1e-6)
+assert(Math.abs(sources[5].args[0]-2.005)<1e-6)
+session.pcm([new Uint8Array(1),new Uint8Array(3)],32768,7)
+assert.equal(sources[6].buffer.duration,1/44100)
+session.movie(7,'stop')
+assert(sources[6].stopped)
+assert(sources[2].stopped && sources[3].stopped)
+await close()
+await close()
+assert.deepEqual(states,['resume','suspend','resume','close'])
+console.log('DirectSound, movie PCM and foreground clock OK')

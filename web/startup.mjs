@@ -38,18 +38,36 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     free.get(size).push(p)
   }
   let attached = false
-  let next = 0x1000000
+  let next = 0x1000000, spare
   // Keep the DLL, DirectDraw surfaces (64..128 MiB) and thread stacks separate.
   const lowLimit=server?.base??0x4000000, highLimit=mem.length-(32<<20)
-  function alloc(size) {
-    if (next<0x8000000 && size>lowLimit-next) {
-      if (session.trace) console.log('Switching heap region',next,size)
-      if (size>highLimit-0x8000000) return 0
-      next=0x8000000
+  let afterDLL=server ? server.base+session.server.byteLength : 0x4000000
+  function alloc(size, alignment=16) {
+    const length=Math.ceil(Math.max(size,1)/16)*16
+    // A large MIX allocation can strand the rest of the low heap.
+    // Keep this range available to later small buffers and file handles.
+    if (spare && alignment===16 && length<=lowLimit-spare) {
+      const addr=spare
+      spare+=length
+      return addr
     }
-    const addr = next
-    if (size > highLimit-next) return 0
-    next += (Math.max(size,1)+15)&~15
+    let addr=Math.ceil(next/alignment)*alignment
+    if (next<0x8000000 && length>lowLimit-addr) {
+      if (session.trace) console.log('Switching heap region',next,size)
+      if (length>highLimit-0x8000000) return 0
+      if (entry===0x785aa0) spare=next
+      addr=0x8000000
+    }
+    if (length > highLimit-addr) {
+      const tail=Math.ceil(afterDLL/alignment)*alignment
+      if (length>0x4000000-tail) {
+        if (session.trace) console.log('Out of guest memory',size)
+        return 0
+      }
+      afterDLL=tail+length
+      return tail
+    }
+    next=addr+length
     return addr
   }
   const searches = new Map()
@@ -146,8 +164,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       let p = arg(0)
       const size = Math.ceil(arg(1)/4096)*4096
       if (!p && size) {
-        next = Math.ceil(next/65536)*65536
-        p = released.get(size)?.pop() ?? alloc(size)
+        p = released.get(size)?.pop() ?? alloc(size,65536)
         if (p) regions.set(p,size)
       } else if (![...regions].some(([a,n])=>p>=a && p+size<=a+n)) {
         t.error = 487
@@ -734,6 +751,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     }
   }
   return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,async invoke(name) {
+    while (session.foreground) await session.foreground
     await invoke(name)
     await pool.schedule(name==='host!slice')
   }}

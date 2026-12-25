@@ -18,6 +18,12 @@ if(q){for(let x of JSON.parse(q)) if(typeof x==="number")await new Promise(r=>se
 document.querySelector('canvas').toBlob(b=>fetch('/shot',{method:'POST',body:b}))},2500)
 </script>""".replace('C_SIZE', str(disks['c'].stat().st_size)).replace('D_SIZE', str(disks['d'].stat().st_size))
 
+if os.environ.get("FRAME_TRACE"):
+    trace = Path('build') / (game + '.jsonl')
+    trace.touch(exist_ok=False)
+    observer = Path('tools/observe.mjs').read_text().replace('export function observer', 'function observer')
+    html += f"<script>const profile='{game}'\n" + observer + Path('tools/frame-trace.js').read_text() + "</script>"
+
 if os.environ.get("COMPARE_FRAME"):
     frame = Path(os.environ["COMPARE_FRAME"]).read_bytes()
     if len(frame)!=800*600*2:
@@ -71,7 +77,10 @@ class Handler(h.BaseHTTPRequestHandler):
 
     def do_POST(self):
         b = self.rfile.read(int(self.headers.get('Content-Length', 0)))
-        if self.path == '/log':
+        if self.path == '/trace' and os.environ.get('FRAME_TRACE'):
+            with trace.open('ab') as out:
+                out.write(b+b'\n')
+        elif self.path == '/log':
             print(game, b[:200], flush=True)
         if self.path == '/shot':
             Path('build/' + game + '.png').write_bytes(b)
@@ -106,7 +115,7 @@ class Handler(h.BaseHTTPRequestHandler):
         self.send_error(404)
 with h.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as tmp:
     server.timeout = 1
-    proc = subprocess.Popen(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '--headless=new', *(['--mute-audio'] if os.environ.get('COMPARE_FRAME') else []), '--no-first-run', '--user-data-dir=' + tmp, '--disable-background-networking', f'http://127.0.0.1:{server.server_port}'], stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '--headless=new', *(['--mute-audio'] if os.environ.get('COMPARE_FRAME') or os.environ.get('FRAME_TRACE') else []), '--no-first-run', '--user-data-dir=' + tmp, '--disable-background-networking', f'http://127.0.0.1:{server.server_port}'], stderr=subprocess.DEVNULL)
     try:
         end = time.time() + 1800
         while time.time() < end and (not Path('build/stop').exists()) and (proc.poll() is None):

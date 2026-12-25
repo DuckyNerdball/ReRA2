@@ -40,7 +40,7 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
       const f=format(get(p+12)), handle=alloc(4), data=alloc(bytes)
       if (!data) return reply(0x8007000e,4)
       put(handle,bufferTable)
-      buffers.set(handle,{...f,refs:1,flags,bytes,data,pos:0,playing:false,volume:0,pan:0})
+      buffers.set(handle,{...f,originalRate:f.rate,refs:1,flags,bytes,data,pos:0,playing:false,volume:0,pan:0})
       put(arg(2),handle)
       return reply(0,4)
     }
@@ -70,7 +70,12 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     update(s)
     switch(slot) {
     case 1: return reply(++s.refs,1)
-    case 2: if (!--s.refs) buffers.delete(id);return reply(s.refs,1)
+    case 2:
+      if (!--s.refs) {
+        session.audio?.(id,'stop',s)
+        buffers.delete(id)
+      }
+      return reply(s.refs,1)
     case 4:
       if (arg(1)) put(arg(1),s.pos)
       if (arg(2)) put(arg(2),(s.pos+Math.floor(s.rate/100)*s.stride)%s.bytes)
@@ -94,11 +99,13 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
       return reply(0,4)
     case 13:
       if (arg(1)>=s.bytes) return reply(invalid,2)
-      s.pos=arg(1);s.start=now();return reply(0,2)
-    case 14: Object.assign(s,format(arg(1)));return reply(0,2)
-    case 15: s.volume=arg(1)|0;return reply(0,2)
-    case 16: s.pan=arg(1)|0;return reply(0,2)
-    case 17: s.rate=arg(1)||s.rate;return reply(0,2)
+      s.pos=arg(1);s.start=now()
+      if (s.playing) session.audio?.(id,'update',s,mem.subarray(s.data,s.data+s.bytes))
+      return reply(0,2)
+    case 14: Object.assign(s,format(arg(1)));s.originalRate=s.rate;return reply(0,2)
+    case 15: s.volume=arg(1)|0;break
+    case 16: s.pan=arg(1)|0;break
+    case 17: s.rate=arg(1)||s.originalRate;break
     case 18: s.playing=false;session.audio?.(id,'stop',s);return reply(0,1)
     case 19:
       if (!s.lock||s.lock.some((v,i)=>arg(i+1)!==v)) return reply(invalid,5)
@@ -108,6 +115,8 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     case 20: return reply(0,1)
     default: throw Error('unresolved DSB!'+slot)
     }
+    if (s.playing) session.audio?.(id,'controls',s)
+    return reply(0,2)
   }
   return {create,device,buffer}
 }

@@ -39,6 +39,7 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
       }
       return reply(error,0)
     case 'Close@4':
+      session.movie?.(id,'stop')
       await clip.close()
       session.movies.delete(clip)
       clips.delete(id)
@@ -46,15 +47,20 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
     case 'DDSurfaceType@4': return reply(10,1) // RGB565
     case 'SetVolume@8':
       // Menu transitions set volume immediately, even after a declined open.
-      if (clip) clip.volume=arg(1)
+      if (clip) {
+        clip.volume=arg(1)
+        session.movie?.(id,'volume',clip.volume)
+      }
       return reply(0,2)
     case 'Pause@8':
       if (arg(1)) clip.paused??=now()
       else if (clip.paused!==undefined) {clip.start+=now()-clip.paused;delete clip.paused}
+      session.movie?.(id,arg(1)?'pause':'resume')
       return reply(Number(clip.paused!==undefined),2)
     case 'Wait@4':
       return reply(Number(clip.paused!==undefined || now()-clip.start<(clip.n-1)*1000*clip.divisor/clip.rate),1)
     case 'Goto@12':
+      session.movie?.(id,'stop')
       clip.n=Math.max(1,Math.min(arg(1),clip.frames))
       clip.start=now()-(clip.n-1)*1000*clip.divisor/clip.rate
       clip.data=null
@@ -69,7 +75,7 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
     case 'DoFrame@4':
       clip.data??=await clip.frame(clip.n)
       put(id+16,clip.n)
-      if (clip.audio.length) session.pcm?.(clip.audio.splice(0),clip.volume)
+      if (clip.audio.length) session.pcm?.(clip.audio.splice(0),clip.volume,id)
       return reply(0,1)
     case 'CopyToBuffer@28': {
       const dst=arg(1), pitch=arg(2)|0, height=arg(3), left=arg(4), top=arg(5)
