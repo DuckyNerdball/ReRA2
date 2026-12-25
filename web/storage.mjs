@@ -137,7 +137,7 @@ export async function storage(name,{x,mem,view,imports,files,state,arg,alloc,get
   if(slot===1)return x.reply(++obj.refs,1)
   if(slot===2){
     if(!--obj.refs){
-      if(obj.kind==='IStorage' && !obj.committed && !obj.readonly)throw Error('uncommitted '+obj.path)
+      if(obj.kind==='IStorage' && !obj.committed && !obj.failed && !obj.readonly)throw Error('uncommitted '+obj.path)
       objects.delete(arg(0))
     }
     return x.reply(obj.refs,1)
@@ -193,9 +193,15 @@ export async function storage(name,{x,mem,view,imports,files,state,arg,alloc,get
     }
   } else if(obj.kind==='IStorage'){
     if(slot===9){
-      const bytes=compound(obj)
-      const save=await files.open(obj.path,'w')
-      await save.write(bytes)
+      try {
+        await files.commitSave(obj.path,compound(obj))
+      } catch (e) {
+        if (!files.saves) throw e
+        obj.failed=true
+        files.onSaveError?.(e)
+        const full=e.name==='QuotaExceededError' || e.code==='ENOSPC'
+        return x.reply(full?0x80030070:0x8003001d,2)
+      }
       obj.committed=true
       return x.reply(0,2)
     }

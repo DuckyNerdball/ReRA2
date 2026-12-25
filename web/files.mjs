@@ -43,8 +43,23 @@ export class Files {
     const names = new Set(this.base.keys())
     for (const k of await this.store.keys())
       if (k.startsWith(this.prefix)) names.add(k.slice(this.prefix.length))
+    if (this.saves) {
+      for (const k of names) if (k.endsWith('.sav')) names.delete(k)
+      if (!dir && (mask.endsWith('.sav') || re.test('save.sav'))) {
+        if (this.loadSlot) names.add(this.loadSlot)
+        else for (const row of await this.saves.list()) if (!row.error) names.add(row.name)
+      }
+    }
     return [...names].filter(k => k.slice(0,k.lastIndexOf('/')+1) === dir &&
       re.test(k.slice(slash))).sort()
+  }
+
+  // A structured storage commit must not truncate the old file before writing.
+  async commitSave(path,bytes) {
+    const name=key(path,this.root)
+    if (!name.endsWith('.sav') || bytes.length>64<<20) throw Error('invalid save')
+    if (this.saves) return this.saves.commit(name,bytes)
+    await this.store.put(this.prefix+name,new Blob([bytes]))
   }
 
   async open(path, mode = 'r') {
@@ -52,9 +67,12 @@ export class Files {
     const id = this.prefix + k
     if (!['r','r+','w'].includes(mode)) throw Error('invalid mode')
     if (mode !== 'r' && !/\.(ini|sav)$/.test(k)) throw Error('read only')
+    const managed=this.saves && k.endsWith('.sav')
+    if (managed && mode!=='r') throw Error('read only')
+    const snapshot=managed ? (await this.saves.read(k)).raw : null
     if (mode === 'w') await this.store.put(id, new Blob())
     const store = this.store
-    const current = async () => (await store.get(id)) ?? this.base.get(k)
+    const current = async () => snapshot ?? (await store.get(id)) ?? this.base.get(k)
     const initial = await current()
     if (!initial) throw Error('file missing')
     const stable = !/\.(ini|sav)$/.test(k)

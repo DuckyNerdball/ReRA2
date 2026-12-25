@@ -16,15 +16,17 @@ window.reRA2={
     session.container.addEventListener('settings',e=>session.current=e.detail)
   }
 }
+const saves={build:'a'.repeat(64),content:'b'.repeat(64)}
+window.reRA2.index.ra2.saves=saves
 window.reRA2.index.ra2.campaign=['all02s.map','sov02smd.map']
 window.fetch=async url=>{
   requests.push(url)
   if(url.endsWith('.wasm'))return new Response(Uint8Array.of(0,97,115,109,1,0,0,0))
-  return Response.json({profile:url,release:1,wasm:url+'.wasm',supported:['800x600'],
+  return Response.json({profile:url,release:1,saves,wasm:url+'.wasm',supported:['800x600'],
     menu:{objects:{},mounts:[],blockSize:1024}})
 }
 """
-test = b"""
+test = """
 const one=s=>document.querySelector(s)
 const buttons=document.querySelectorAll('nav section > button:first-of-type')
 const form=one('form')
@@ -42,6 +44,29 @@ campaign.value='all02s.map'
 one('nav label + button').click()
 await until(()=>sessions.at(-1)?.current)
 check(sessions.at(-1).campaign.mission==='all02s.map')
+const streams=new Map()
+for (const name of ['CONTENTS','GameType','Scenario Number','Internal Version'])
+  streams.set(name,{data:new Uint8Array(4),size:4})
+const bytes=compound({streams})
+await sessions.at(-1).files.commitSave('slot.sav',bytes)
+const library=new Saves(await browserStore(),'ra2',window.reRA2.index.ra2)
+const exported=(await library.read('slot.sav')).file
+const transferSave=new DataTransfer()
+transferSave.items.add(new File([exported],'slot.r2save'))
+const button=(parent,name)=>[...parent.querySelectorAll('button')].find(b=>b.textContent===name)
+button(one('nav'),'存档管理').click()
+const manager=one('dialog[open]')
+await until(()=>button(manager,'读取'))
+const file=manager.querySelector('input')
+file.files=transferSave.files
+file.dispatchEvent(new Event('change'))
+await until(()=>!file.disabled && manager.querySelectorAll('section').length===2)
+check((await library.read('slot_2.sav')).raw.size===bytes.length)
+button(manager,'读取').click()
+await until(()=>sessions.at(-1)?.campaign?.save?.endsWith('.sav'))
+button(one('nav'),'继续游戏').click()
+await until(()=>sessions.length===3)
+check(sessions.at(-1).campaign.save.endsWith('.sav'))
 one('#maps').click()
 const maps=one('dialog[open]')
 const picker=maps.querySelector('input')
@@ -100,8 +125,10 @@ await until(()=>sessions.at(-1).current.music===70)
 const saved=JSON.parse(await (await (await browserStore()).get('settings.json')).text())
 check(saved.music===70)
 await report("OK")
-"""
+""".encode()
 page = (web/'index.html').read_bytes().split(b'try {')[0] + b"""
+import {compound} from './compound.mjs'
+import {Saves} from './saves.mjs'
 const post = fetch.bind(window)
 const report = body=>post('/result',{method:'POST',body})
 try {
@@ -110,7 +137,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):

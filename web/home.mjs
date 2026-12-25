@@ -1,3 +1,4 @@
+import {saveUI} from './save-ui.mjs'
 import {campaignUI} from './campaign-ui.mjs'
 import {mapButton} from './map-dialog.mjs'
 import {preferences} from './files.mjs'
@@ -95,6 +96,9 @@ export async function home({index,store,run,chooseDirectory}) {
     active?.controller.abort()
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
     const signal = session.controller.signal
+    session.container.addEventListener('saveerror',e=>{
+      status.textContent='存档写入失败，已保留原档。'+e.detail
+    },{signal})
     get('main').replaceChildren(session.container)
     status.textContent = '正在加载 '+titles[id]
     try {
@@ -126,6 +130,7 @@ export async function home({index,store,run,chooseDirectory}) {
       button.onclick = ()=>start(id)
       card.append(heading,info,button)
       if (!error) campaignUI(card,id,index[id].campaign,start)
+      if (!error && index[id].saves) saveUI(card,id,index[id],store,start)
       if (local) {
         const pick = document.createElement('button')
         pick.textContent = '选择安装目录'

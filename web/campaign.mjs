@@ -49,7 +49,16 @@ export function emblemMessage(box,control) {
 export async function installCampaign(files,session,request) {
   if (request.game+'/'!==files.prefix) throw Error('战役版本不匹配')
   if (request.kind==='continuous') return
-  if (request.kind!=='new') throw Error('请从原版读档入口选择存档')
+  if (request.kind==='load' && request.save!==undefined) {
+    const {save}=campaignRequest(request.game,{save:request.save})
+    if (!files.saves) throw Error('当前版本未启用存档管理')
+    await files.saves.read(save)
+    // The guest selects the first entry. Restrict enumeration to the selected
+    // slot only until its load dialog submits, leaving all other files intact.
+    files.loadSlot=save
+    return routeDialogs(session,[[226,1667],[256,1673],[183,1039]],save,()=>{delete files.loadSlot})
+  }
+  if (request.kind!=='new') throw Error('无效任务请求')
   const {game,mission,side}=campaignRequest(request.game,{mission:request.mission})
   const archive=game==='yuri'?'mapsmd03.mix':side==='sov'?'maps02.mix':'maps01.mix'
   if (!files.base.has(archive)) throw Error('缺少任务包 '+archive)
@@ -57,7 +66,10 @@ export async function installCampaign(files,session,request) {
     if ((await files.find(name.replace('.ini','*.ini'))).length) throw Error('已有自定义战役配置，无法自动选关')
     files.base.set(name,blob)
   }
-  const route=[[226,1667],[256,1672],[148,slots[side][1]]]
+  routeDialogs(session,[[226,1667],[256,1672],[148,slots[side][1]]],mission)
+}
+
+function routeDialogs(session,route,mission,done) {
   let pending
   const onDialog=session.onDialog
   session.onDialog=(box,post)=>{
@@ -79,6 +91,7 @@ export async function installCampaign(files,session,request) {
       pending=null
       session.event?.('press:'+id)
       if (!route.length) {
+        done?.()
         session.onDialog=onDialog
         session.campaignPoll=null
       }

@@ -95,10 +95,14 @@ def build_profile(package, output, release, catalogue, index, include_video):
             raise ValueError('capture this profile with MEDIA=video first')
     menu = dict(blockSize=BLOCK, objects=objects, mounts=mounts)
     write(profile/'mounts.json',menu)
-    config = dict(menu=menu, profile=game, release=release, volume=volume,
+    content = sha256(json.dumps(sorted((m['path'],m['digest']) for m in mounts)).encode()).hexdigest()
+    compatibility = sha256(f'{game}/{release}/{build}/{content}'.encode()).hexdigest()
+    # Internal Version in the validated retail campaign save streams.
+    saves = dict(build=compatibility, content=content, engine={'ra2':166092, 'yuri':178328}[game])
+    config = dict(menu=menu, profile=game, release=release, volume=volume, saves=saves,
                   wasm=f'./builds/{build}/{game}.wasm')
     write(profile/'config.json',config)
-    index[game] = dict(config=f'./profiles/{game}/{build}/config.json',release=release)
+    index[game] = dict(config=f'./profiles/{game}/{build}/config.json',release=release,saves=saves)
 
 
 def stage(packages, dest, release, include_video=False):

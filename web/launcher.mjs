@@ -1,4 +1,5 @@
 import {Files, key, preferences} from './files.mjs'
+import {Saves} from './saves.mjs'
 import {rangeMounts} from './ranges.mjs'
 
 export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
@@ -112,6 +113,15 @@ export async function launch({id,index,store,installations,signal,run,options,co
     resources
   ])
   const files = new Files(id==='mental-omega'?'mo':id,entries,store)
+  if (profile.saves) {
+    if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
+        config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
+      throw Error('存档版本索引不匹配')
+    files.saves=new Saves(store,id,profile)
+    files.onSaveError=e=>{
+      if (!signal.aborted) container.dispatchEvent(new CustomEvent('saveerror',{detail:e.message}))
+    }
+  }
   const current = runtimeOptions(await preferences(store),config)
   signal.throwIfAborted()
   await run({id,config,audioContext,module,files,signal,container,options,campaign,...current})
