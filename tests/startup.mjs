@@ -60,6 +60,7 @@ const afterStart=new Set()
 const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
   onCommand(box,id) {
     if (!startCommand && skirmish && box.resourceId===258 && id===1559) {
+      startFrame??=frames
       startCommand=true
       console.log('WM_COMMAND StartGame',frames,tick)
     }
@@ -165,7 +166,10 @@ if (loadSave) {
   await installCampaign(files,session,campaignRequest(game,{save}))
 }
 if (process.env.FRAME_TIMES) trackFrames(session, sample=>console.log("FRAME_TIMES",JSON.stringify(sample)))
-const replay=skirmish && (ra2 && !saveProbe && !reload ? ra2Replay(session) : skirmishReplay(session,root,saveProbe))
+const mapTest=process.env.MAP_TEST
+if (mapTest) assert(skirmish && !saveProbe && !reload,'MAP_TEST requires SKIRMISH=1 without other probes')
+const replay=mapTest ? await (await import('./map-replay.mjs')).mapReplay(mapTest,game,files,session) :
+  skirmish && (ra2 && !saveProbe && !reload ? ra2Replay(session) : skirmishReplay(session,root,saveProbe))
 let resume,childRun,roundTrip=false
 session.idle=async (threads,deadline)=>{
   if (threads!==session.parent || !session.started) return false
@@ -252,6 +256,7 @@ async function execute(dir) {
     }
     if (!meta.launcher && name==='user32.dll!PeekMessageA') {
       session.campaignPoll?.()
+      if (mapTest) replay.poll(host)
       pendingClick?.(host,x)
       if (startCommand) replay.input(host,frames-startFrame)
     }
@@ -338,6 +343,12 @@ async function execute(dir) {
     assert(restored && seen.has('ole32.dll!OleLoadFromStream'),'missing restored battlefield')
     console.log('Reloaded simulation frame',host.get(0xa8ed84))
     writeFileSync(root+'/events.json',JSON.stringify(events))
+    return
+  }
+  if (mapTest) {
+    await replay.verify()
+    writeFileSync(root+'/events.json',JSON.stringify(events))
+    writeFileSync(root+'/map-test.json',JSON.stringify(replay.evidence,null,2))
     return
   }
   if (skirmish) {

@@ -74,6 +74,29 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     if (list || combo) {
       const items=w.options??=[]
       switch(msg) {
+      case 0x18e: return done(w.topIndex??0) // LB_GETTOPINDEX
+      case 0x197: // LB_SETTOPINDEX
+        if (wp>=items.length) return done(-1)
+        w.topIndex=wp
+        invalidate(w)
+        return done(0)
+      case 0x201: { // WM_LBUTTONDOWN, single-selection list
+        if (!list || w.style&0x8000000) return done(0)
+        const x=lp<<16>>16
+        let y=lp>>16
+        if (x<0 || y<0 || x>=w.w || y>=w.h) return done(0)
+        focus=w.hwnd
+        for (let i=w.topIndex??0;i<items.length;i++) {
+          y-=items[i].height??w.itemHeight??13
+          if (y>=0) continue
+          if (w.selected===i) break
+          w.selected=i
+          invalidate(w)
+          if (w.style&1) return dispatch(windows.get(w.parent),0x111,0x10000|w.id,w.hwnd,done)
+          break
+        }
+        return done(0)
+      }
       case 0x1a0: // LB_SETITEMHEIGHT, owner-draw variable lists use individual heights
         if (!lp || lp>255) return done(-1)
         if (w.style&0x20) {
@@ -89,7 +112,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
         if (wp>=items.length) return done(-1)
         items.splice(wp,1)
         return done(items.length)
-      case 0x184:case 0x14b: items.length=0;w.selected=-1;return done(0)
+      case 0x184:case 0x14b: items.length=0;w.selected=-1;w.topIndex=0;return done(0)
       case 0x186:case 0x14e: return done(w.selected=wp<items.length?wp:-1)
       case 0x188:case 0x147: return done(w.selected??-1)
       case 0x189:case 0x148: return done(items[wp]?writeText(items[wp].text,lp,65536):-1)
@@ -126,7 +149,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     const p=indirect?id:resource(view,instance,5,id)
     if (!p) return x.reply(modal?-1:0,5)
     const box=template(view,p), hwnd=alloc(16)
-    const resourceId=indirect?[226,256,258,148,181,182,183,692].find(n=>resource(view,instance,5,n)===p):id
+    const resourceId=indirect?[107,226,256,258,148,181,182,183,692].find(n=>resource(view,instance,5,n)===p):id
     box.resourceId=resourceId
     if (session.trace) console.log(api,id,arg(3).toString(16),box.items.length)
     Object.assign(box,{hwnd,instance,parent:arg(2),proc:dialogProc,4:arg(3),visible:true,children:box.items})

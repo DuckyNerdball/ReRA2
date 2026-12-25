@@ -3,6 +3,7 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {localStore} from '../tools/local-store.mjs'
+import {content} from './map-field.mjs'
 import {Files} from '../web/files.mjs'
 import {parseMap,checkPlayers,listMaps,importMaps,mapAction} from '../web/maps.mjs'
 
@@ -25,6 +26,13 @@ Size=0,0,2,1
 1=${block([1,2,3,4,5,6])}
 `
 const file=(name,body=text)=>new File([body],name)
+for (const id of ['ra2','yuri']) {
+  const flat=parseMap(id,content,true)
+  assert.equal(flat.name,'FlatField Local (2)')
+  assert.deepEqual(flat.starts,[{u:28,v:30},{u:96,v:98}])
+  assert.equal(flat.preview.rgb.length,126*64*3)
+  assert(flat.preview.rgb.every(channel=>channel===110))
+}
 const tmp=await mkdtemp(join(tmpdir(),'d3-'))
 try {
   const store=await localStore(tmp)
