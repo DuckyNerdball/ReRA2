@@ -1,0 +1,81 @@
+[
+  {
+    "game": "ra2",
+    "mode": "builtin",
+    "frames": [
+      192,
+      198,
+      205
+    ],
+    "reads": 0,
+    "index": 1,
+    "label": "Urban Rush (2)",
+    "rows": 71,
+    "scenario": 1,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1401",
+      "dialog:258",
+      "press:1450",
+      "dialog:107",
+      "press:1733",
+      "press:1559",
+      "dialog:181",
+      "press:1314",
+      "dialog:182",
+      "press:1737",
+      "dialog:258"
+    ]
+  },
+  {
+    "game": "yuri",
+    "mode": "custom",
+    "frames": [
+      180,
+      186,
+      194
+    ],
+    "reads": 2296039,
+    "digest": "33739552928695c822045e51372447e71fbfabe4829167bf0e00bca4198f3581",
+    "index": 105,
+    "label": "No Name",
+    "rows": 106,
+    "scenario": 175,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1401",
+      "dialog:258",
+      "press:1450",
+      "dialog:107",
+      "press:1733",
+      "press:1559",
+      "primary",
+      "dialog:181",
+      "press:1314",
+      "dialog:182",
+      "press:1737",
+      "primary",
+      "dialog:258"
+    ]
+  }
+]
