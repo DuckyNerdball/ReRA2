@@ -13,8 +13,8 @@ for (const path of ['debug.wasm','launcher/debug.wasm']) {
   assert(!WebAssembly.Module.imports(mod).some(i=>i.name==='guest_more'))
 }
 
-function measure(session,trackFrames,scalar,expand565) {
-  let out,pixels,convertMs=0,guestMs=0,slices=0,runs=0,calls=0,active=false
+function measure(session,trackFrames,scalar,expand565,surfaceUpdates) {
+  let out,pixels,update,convertMs=0,guestMs=0,slices=0,runs=0,calls=0,active=false
   const present=session.present,event=session.event,intervals=[]
   let first,last
   session.event=name=>{
@@ -26,9 +26,11 @@ function measure(session,trackFrames,scalar,expand565) {
     if (pixels?.length!==w*h) {
       out=new Uint8ClampedArray(w*h*4)
       pixels=new Uint32Array(out.buffer)
+      update=surfaceUpdates(w,h,pixels)
     }
     const t=performance.now()
     if (process.env.MODE==='scalar') scalar(bytes,w,h,pitch,out)
+    else if (process.env.MODE==='dirty') update(bytes,pitch)
     else expand565(bytes,w,h,pitch,pixels)
     if (active) {
       convertMs+=performance.now()-t
@@ -65,12 +67,12 @@ let source=readFileSync(new URL('startup.mjs',import.meta.url),'utf8')
 source=source.replace(/from (['"])(\.[^'"]+)\1/g,(_,q,path)=>'from '+JSON.stringify(new URL(path,import.meta.url).href))
 assert(source.includes('const replay=') && source.includes('const pc = x.run(tick)'))
 source=source.replace('const replay=',`import {scalar} from '${new URL('rgb565.mjs',import.meta.url)}'
-import {expand565} from '${new URL('../web/rgb565.mjs',import.meta.url)}'
-const timedRun=(${measure})(session,trackFrames,scalar,expand565)
+import {expand565,surfaceUpdates} from '${new URL('../web/rgb565.mjs',import.meta.url)}'
+const timedRun=(${measure})(session,trackFrames,scalar,expand565,surfaceUpdates)
 const replay=`).replace('const pc = x.run(tick)','const pc = timedRun(x,tick)')
 const modes=process.argv.slice(3)
 for (const MODE of modes.length?modes:['scalar','packed']) {
-  assert(['scalar','packed'].includes(MODE))
+  assert(['scalar','packed','dirty'].includes(MODE))
   const tmp=mkdtempSync(join(tmpdir(),'display-'))
   try {
     for (const name of ['mount.json','assets.bin','launcher','debug.wasm','pe.bin','meta.json','server.bin'])

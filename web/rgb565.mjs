@@ -20,3 +20,43 @@ export function expand565(bytes,w,h,pitch,out) {
     }
   }
 }
+
+// Compare adjacent pixel pairs in guest order. Keep a private snapshot because
+// the guest can write to the same surface immediately after Present returns.
+export function surfaceUpdates(w,h,out) {
+  const previous=new Uint32Array(w*h/2)
+  let valid=false
+  return (bytes,pitch)=>{
+    if (!little || (bytes.byteOffset|pitch)&3 || w&1) {
+      valid=false
+      expand565(bytes,w,h,pitch,out)
+      return [0,0,w,h]
+    }
+    if (pitch<w*2 || bytes.byteLength<pitch*h || out.length!==w*h)
+      throw RangeError('RGB565 size')
+    const current=new Uint32Array(bytes.buffer,bytes.byteOffset,pitch*h/4)
+    const width=w/2
+    let left=width,top=h,right=0,bottom=0
+    for (let y=0;y<h;y++) {
+      const a=y*pitch/4,b=y*width
+      let x=0,end=width
+      if (valid) {
+        while (x<end && current[a+x]===previous[b+x]) x++
+        if (x===end) continue
+        while (end>x && current[a+end-1]===previous[b+end-1]) end--
+      }
+      top=Math.min(top,y)
+      bottom=y+1
+      left=Math.min(left,x)
+      right=Math.max(right,end)
+      for (;x<end;x++) {
+        const word=current[a+x]
+        previous[b+x]=word
+        out[(b+x)*2]=colors[word&65535]
+        out[(b+x)*2+1]=colors[word>>>16]
+      }
+    }
+    valid=true
+    if (bottom) return [left*2,top,(right-left)*2,bottom-top]
+  }
+}

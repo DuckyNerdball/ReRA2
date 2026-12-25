@@ -1,6 +1,6 @@
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
-import {expand565} from './rgb565.mjs'
+import {surfaceUpdates} from './rgb565.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
@@ -30,7 +30,7 @@ function display(container,session,signal,settings) {
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
   container.append(canvas)
   const context=canvas.getContext('2d',{alpha:false})
-  let frame,pixels,remap=keyMap(settings.keys)
+  let frame,update,remap=keyMap(settings.keys)
   function resize() {
     const width=container.clientWidth,height=window.innerHeight
     if (!width || !height) return
@@ -52,12 +52,15 @@ function display(container,session,signal,settings) {
       canvas.width=w
       canvas.height=h
       frame=context.createImageData(w,h)
-      pixels=new Uint32Array(frame.data.buffer,frame.data.byteOffset,w*h)
+      update=surfaceUpdates(w,h,new Uint32Array(frame.data.buffer,frame.data.byteOffset,w*h))
       resize()
       canvas.focus()
     }
-    expand565(bytes,w,h,pitch,pixels)
-    context.putImageData(frame,0,0)
+    const dirty=update(bytes,pitch)
+    if (dirty) {
+      context.putImageData(frame,0,0,...dirty)
+      session.sample?.()
+    }
   }
   const ui=()=>session.desktops.get(2)
   function target() {
@@ -121,6 +124,10 @@ async function execute({parent,child},session,files,signal) {
     x._initialize?.()
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
+    if (!meta.launcher && session.report) {
+      const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
+      session.sample=()=>session.report(host.get(address))
+    }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
     const budgetMs=4
@@ -173,6 +180,9 @@ export async function run({id,config,audioContext,module,files,container,signal,
   // The skip-intro path probes for movie archives even on a data-only installation.
   for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
+  }
+  if (location.hash==='#measure') {
+    session.report=tick=>container.dispatchEvent(new CustomEvent('primary-update',{detail:tick,bubbles:true}))
   }
   if (campaign) await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)

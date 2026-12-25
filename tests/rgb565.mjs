@@ -22,3 +22,25 @@ for (const [offset,pitch] of [[0,512],[4,520],[1,512],[2,513]]) {
   expand565(bytes,256,256,pitch,out)
   assert.deepEqual(new Uint8ClampedArray(out.buffer),expected)
 }
+
+import {surfaceUpdates} from '../web/rgb565.mjs'
+for (const w of [5,6,24]) {
+  const h=9,pitch=w*2+4
+  const src=new Uint8Array(pitch*h)
+  const expected=new Uint32Array(w*h),actual=new Uint32Array(w*h)
+  const update=surfaceUpdates(w,h,actual)
+  assert.deepEqual(update(src,pitch),[0,0,w,h])
+  if (!(w&1)) assert.equal(update(src,pitch),undefined)
+  for (let n=0;n<src.length;n++) {
+    const before=actual.slice()
+    src[n]^=n%255+1
+    const dirty=update(src,pitch)
+    expand565(src,w,h,pitch,expected)
+    assert.deepEqual(actual,expected)
+    if (!(w&1) && n%pitch>=w*2) assert.equal(dirty,undefined)
+    for (let i=0;i<actual.length;i++) if(actual[i]!==before[i]) {
+      const [x,y,dx,dy]=dirty
+      assert(i%w>=x && i%w<x+dx && Math.floor(i/w)>=y && Math.floor(i/w)<y+dy)
+    }
+  }
+}
