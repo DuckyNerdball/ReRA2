@@ -51,3 +51,9 @@ dialog route twice and passed F10, music preference and display mode checks.
 YR needs the pinned 19-byte ConquerMD.dat for its launcher event. Only this
 catalogued data file is allowed from the DAT family. The repeat visit still
 downloaded the Wasm and other static files from the no-store test server.
+
+Pass one or more `--evidence path.jsonl` arguments to stage.py to enable
+individual campaign starts. Use the output of tests/campaign-batch.mjs.
+The version, Wasm SHA-256, mission archive, campaign dialog and advancing
+simulation must match. Conflicting results keep the mission hidden. These
+checks cover the start only. They do not establish that a mission can finish.

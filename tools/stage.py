@@ -48,7 +48,24 @@ def blob(source, ranges, size, digest, output):
     return dict(size=size, blocks=blocks)
 
 
-def build_profile(package, output, release, catalogue, index, include_video):
+def verified_missions(game, wasm, evidence, mounted):
+    # Only expose openings tested on this exact translation. A failing repeat
+    # supersedes a success, regardless of log ordering.
+    results = {}
+    for row in evidence:
+        if row['game'] != game or row['wasm'] != wasm:
+            continue
+        name = row['mission']
+        archive = 'mapsmd03.mix' if game == 'yuri' else (
+            'maps02.mix' if name.startswith('sov') else 'maps01.mix')
+        first, last = row.get('firstTick'), row.get('lastTick')
+        results[name] = (results.get(name, True) and archive in mounted
+                         and row.get('passed') is True and 'dialog:148' in row.get('events', [])
+                         and type(first) is int and type(last) is int and 0 <= first < last)
+    return sorted(name for name, ok in results.items() if ok)
+
+
+def build_profile(package, output, release, catalogue, index, include_video, evidence):
     mount = json.loads((package/'mount.json').read_bytes())
     game = mount['game']
     if game not in ('ra2', 'yuri') or game in index or mount['image'] != 'assets.bin':
@@ -103,9 +120,12 @@ def build_profile(package, output, release, catalogue, index, include_video):
                   wasm=f'./builds/{build}/{game}.wasm')
     write(profile/'config.json',config)
     index[game] = dict(config=f'./profiles/{game}/{build}/config.json',release=release,saves=saves)
+    missions = verified_missions(game, hashes['debug.wasm'], evidence, {m['path'] for m in mounts})
+    if missions:
+        index[game]['campaign'] = missions
 
 
-def stage(packages, dest, release, include_video=False):
+def stage(packages, dest, release, include_video=False, evidence=()):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -115,7 +135,7 @@ def stage(packages, dest, release, include_video=False):
         output = Path(work)/'tree'
         index = {}
         for p in packages:
-            build_profile(p,output,release,catalogue,index,include_video)
+            build_profile(p,output,release,catalogue,index,include_video,evidence)
         if not index:
             raise ValueError('empty release')
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs'))]:
@@ -132,5 +152,8 @@ if __name__ == '__main__':
     p.add_argument('packages',nargs='+',type=Path)
     p.add_argument('--release',required=True)
     p.add_argument('--video',action='store_true')
+    p.add_argument('--evidence', type=Path, action='append', default=[],
+                   help='JSON lines produced by tests/campaign-batch.mjs')
     args = p.parse_args()
-    stage(args.packages,args.dest,args.release,args.video)
+    rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
+    stage(args.packages,args.dest,args.release,args.video,rows)

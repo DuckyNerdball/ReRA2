@@ -39,3 +39,12 @@ with TemporaryDirectory() as d:
         raise AssertionError('empty release accepted')
     assert not (out/'bad').exists()
 print('stage, deduplication, digest rejection and visit accounting OK')
+
+from stage import verified_missions
+row=dict(game='ra2',wasm='abc',mission='all02s.map',passed=True,events=['dialog:148'],firstTick=1,lastTick=11)
+def available(*rows):
+    return verified_missions('ra2','abc',rows,{'maps01.mix'})
+assert available(row,row)==['all02s.map']
+for change in [dict(game='yuri'),dict(wasm='old'),dict(lastTick=1),dict(events=[]),dict(mission='sov01t.map')]:
+    assert not available(dict(row,**change))
+assert not available(dict(row,passed=False),row)
