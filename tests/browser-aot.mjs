@@ -8,7 +8,8 @@ import {setTimeout as delay} from 'node:timers/promises'
 
 const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600']=process.argv.slice(2)
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
-const url='http://127.0.0.1:'+port+'/'
+const mission=process.env.MISSION
+const url='http://127.0.0.1:'+port+'/'+(mission?'#measure':'')
 const dir=await mkdtemp(join(tmpdir(),'aot-'))
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ['--headless=new','--no-first-run','--disable-background-networking','--remote-debugging-port=0',
@@ -27,7 +28,7 @@ try {
     const info=await readFile(join(dir,'DevToolsActivePort'),'utf8').catch(()=>null)
     if (!info) return
     const list=await (await fetch('http://127.0.0.1:'+info.split('\n')[0]+'/json')).json()
-    return list.find(p=>p.url===url)?.webSocketDebuggerUrl
+    return list.find(p=>p.url===url.split('#')[0] || p.url===url)?.webSocketDebuggerUrl
   })
   const socket=new WebSocket(endpoint)
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject})
@@ -89,7 +90,38 @@ try {
     }
     console.log('roundTripMs',Date.now()-start)
   }
-  await roundTrip()
+  async function campaign() {
+    await until(()=>evaluate("!!document.querySelector('section label select')"))
+    await evaluate(`window.framesSeen=[]
+      document.addEventListener('primary-update',e=>{
+        if(e.detail>0 && e.detail<100000) framesSeen.push([e.detail,performance.now()])
+      })`)
+    const point=await until(()=>evaluate(`(()=>{
+      const card=document.querySelectorAll('section')[${profile==='yuri'?1:0}]
+      const select=card?.querySelector('label select')
+      if(!select)return
+      select.value=${JSON.stringify(mission)}
+      if(!select.value)throw Error('unverified mission')
+      const button=select.parentElement.nextElementSibling
+      button.scrollIntoView()
+      const r=button.getBoundingClientRect()
+      return [r.left+r.width/2,r.top+r.height/2]
+    })()`))
+    await click(point)
+    let previous
+    const frames=await until(async()=>{
+      const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
+        document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
+      if(error && !error.startsWith('正在加载')) throw Error(error)
+      if(event!==previous) console.log(previous=event)
+      if(samples.length && samples.at(-1)[0]>=samples[0][0]+10) return samples
+    },360)
+    const elapsed=frames.at(-1)[1]-frames[0][1]
+    console.log({profile,mission,first:frames[0][0],last:frames.at(-1)[0],updates:frames.length,
+      elapsed,updatesPerSecond:1000*(frames.length-1)/elapsed})
+  }
+  if (mission) await campaign()
+  else await roundTrip()
   if (process.env.REVISIT==='1') {
     await evaluate("window.firstVisit=true")
     await call('Page.reload',{ignoreCache:true})
@@ -98,7 +130,8 @@ try {
       catch { return false }
     })
     console.log('Revisit')
-    await roundTrip()
+    if (mission) await campaign()
+    else await roundTrip()
   }
   const openOptions=async()=>{
     for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'F10',code:'F10',windowsVirtualKeyCode:121})

@@ -57,3 +57,17 @@ individual campaign starts. Use the output of tests/campaign-batch.mjs.
 The version, Wasm SHA-256, mission archive, campaign dialog and advancing
 simulation must match. Conflicting results keep the mission hidden. These
 checks cover the start only. They do not establish that a mission can finish.
+
+## Browser mission probe
+
+Run the staged tree on loopback and use
+`MISSION=all02s.map node tests/browser-aot.mjs ra2 8938 800x600`.
+The test clicks the deployed selector and observes simulation counters on
+changed Canvas updates via the optional #measure fragment. It checks F10
+and exits after the opening. The [RA2 cold log](ra2-all02s.json) recorded
+266 requests (162226982 bytes), including 228 object requests for 100792777
+bytes from 49 objects. Over 807.2 ms the counter advanced from 1 to 26
+with 31 changed updates (37.17 intervals/s). This short measurement cannot
+establish either sustained FPS or visible scanout. The YR all02umd.map probe
+on the initial 224679-block build reached the faction selection but then
+missed 0x6ddf3e → 0x447110 despite the separate Node opening passing.
