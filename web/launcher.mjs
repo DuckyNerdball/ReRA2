@@ -96,7 +96,7 @@ async function request(url,signal) {
   return response
 }
 
-export async function launch({id,index,store,installations,signal,run,options,container}) {
+export async function launch({id,index,store,installations,signal,run,options,container,campaign}) {
   const profile = index[id]
   if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
   const audioContext = run.prepareAudio?.(signal)
@@ -114,6 +114,6 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const files = new Files(id==='mental-omega'?'mo':id,entries,store)
   const current = runtimeOptions(await preferences(store),config)
   signal.throwIfAborted()
-  await run({id,config,audioContext,module,files,signal,container,options,...current})
+  await run({id,config,audioContext,module,files,signal,container,options,campaign,...current})
   return config
 }

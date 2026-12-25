@@ -1,3 +1,4 @@
+import {campaignUI} from './campaign-ui.mjs'
 import {mapButton} from './map-dialog.mjs'
 import {preferences} from './files.mjs'
 import {titles, defaults, validate, runtimeOptions, resolutions, Installations, launch} from './launcher.mjs'
@@ -89,7 +90,7 @@ export async function home({index,store,run,chooseDirectory}) {
     status.textContent = [current.warning,screenWarning].filter(Boolean).join('。')
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
-  async function start(id) {
+  async function start(id,campaign) {
     const screen=fullscreen(settings.fullscreen)
     active?.controller.abort()
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
@@ -97,7 +98,7 @@ export async function home({index,store,run,chooseDirectory}) {
     get('main').replaceChildren(session.container)
     status.textContent = '正在加载 '+titles[id]
     try {
-      session.config = await launch({id,index,store,installations:local,signal,run,
+      session.config = await launch({id,campaign,index,store,installations:local,signal,run,
         options:()=>{if (!signal.aborted) options()},container:session.container})
       await screen
       if (!signal.aborted) apply(session)
@@ -124,6 +125,7 @@ export async function home({index,store,run,chooseDirectory}) {
       button.disabled = !!error
       button.onclick = ()=>start(id)
       card.append(heading,info,button)
+      if (!error) campaignUI(card,id,index[id].campaign,start)
       if (local) {
         const pick = document.createElement('button')
         pick.textContent = '选择安装目录'

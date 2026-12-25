@@ -1,3 +1,4 @@
+import {campaignRequest,installCampaign} from '../web/campaign.mjs'
 import {trackFrames} from "../web/frame-times.mjs"
 import {skirmishReplay} from './skirmish.mjs'
 import {ra2Replay} from './ra2-skirmish.mjs'
@@ -20,7 +21,8 @@ const ra2=game==='ra2', childName=ra2?'game.exe':'gamemd.exe'
 const archives=ra2?['movies01.mix','movies02.mix']:['movmd03.mix']
 if (video) for (const name of archives) assert(entries[name],name)
 if (!video) for (const path of ['movies01.mix','movies02.mix','movmd03.mix']) delete entries[path]
-const reload=process.env.SKIRMISH==='1' && process.env.PROBE_SAVE==='reload'
+const mission=process.env.MISSION
+const reload=!mission && process.env.SKIRMISH==='1' && process.env.PROBE_SAVE==='reload'
 // Only the save created by the previous diagnostic process should be listed.
 if (reload) for (const k of Object.keys(entries)) if (/\.sav$/i.test(k)) delete entries[k]
 const disk = await openAsBlob(image)
@@ -44,7 +46,7 @@ if (ra2) {
 let tick = 0
 const events = [], screens=new Set()
 let frames = 0, nonzero = false, action=0, pendingClick
-const skirmish=process.env.SKIRMISH==='1'
+const skirmish=!mission && process.env.SKIRMISH==='1'
 const saveProbe=skirmish && process.env.PROBE_SAVE==='1'
 const actions=[[226,1667],[256,1401],...(skirmish?[[258,1559]]:[[258,1472],[256,1670]])]
 let pauseSample,loadFrame,restored=false
@@ -60,6 +62,10 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
     }
   },
   onDialog(box,post) {
+    if (mission) {
+      if (box.resourceId===226) session.menu=true
+      return
+    }
     if (box.resourceId===226) {
       session.menu=true
       if (action===actions.length) roundTrip=true
@@ -143,6 +149,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
+if (mission) await installCampaign(files,session,campaignRequest(game,{mission}))
 if (process.env.FRAME_TIMES) trackFrames(session, sample=>console.log("FRAME_TIMES",JSON.stringify(sample)))
 const replay=skirmish && (ra2 && !saveProbe && !reload ? ra2Replay(session) : skirmishReplay(session,root,saveProbe))
 let resume,childRun,roundTrip=false
@@ -183,8 +190,8 @@ async function execute(dir) {
   const tracePath = !meta.launcher && process.env.SIM_TRACE
   const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
-  let child = null, stopped = false
-  for (let i=0; i<(skirmish || ra2 && video?24000000:6000000); ++i) {
+  let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick
+  for (let i=0; i<(skirmish || mission || ra2 && video?24000000:6000000); ++i) {
     const pc = x.run(tick)
     if (observe && startCommand) {
       const row = observe(host.get)
@@ -230,8 +237,25 @@ async function execute(dir) {
       assert.equal(host.get(ra2?0xb2afcc:0xb781d4),10)
     }
     if (!meta.launcher && name==='user32.dll!PeekMessageA') {
+      session.campaignPoll?.()
       pendingClick?.(host,x)
       if (startCommand) replay.input(host,frames-startFrame)
+    }
+    if (mission && !meta.launcher && !session.campaignPoll) {
+      if (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA') {
+        const path=host.str(host.arg(0)).split(/[\\/]/).at(-1).toLowerCase()
+        if (path===mission && !scenarioProbe) {
+          console.log('Guest requested',mission)
+          scenarioProbe=true
+        }
+      }
+      const sim=host.get(ra2?0xa40d2c:0xa8ed84)
+      if (sim>0 && sim<100000 && firstTick===undefined) firstTick=sim
+      if (sim>=firstTick+10 && sim<100000) {
+        lastTick=sim
+        stopped=true
+        break
+      }
     }
     try { await host.invoke(name) }
     catch (e) {
@@ -283,6 +307,13 @@ async function execute(dir) {
     }
   }
   if (frames) assert.deepEqual(events.slice(3,6),['window','ddraw','primary'])
+  if (mission) {
+    assert(scenarioProbe,'guest did not probe '+mission)
+    assert(lastTick>=firstTick+10,'campaign simulation did not advance')
+    writeFileSync(root+'/events.json',JSON.stringify(events))
+    console.log('Campaign',mission,'guest ticks',firstTick,lastTick)
+    return
+  }
   if (reload) {
     assert.deepEqual(events.slice(8,14),['dialog:226','press:1667','dialog:256','press:1673',
       'dialog:183','press:1039'])

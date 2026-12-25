@@ -1,0 +1,64 @@
+{
+  "ra2": {
+    "basic_sections": {
+      "maps01.mix": 17,
+      "maps02.mix": 17
+    },
+    "development": [
+      "e31.map",
+      "e32.map"
+    ],
+    "missions": [
+      "all01t.map",
+      "all02s.map",
+      "all03u.map",
+      "all04u.map",
+      "all05s.map",
+      "all06u.map",
+      "all07t.map",
+      "all08u.map",
+      "all09t.map",
+      "all10s.map",
+      "all11t.map",
+      "all12s.map",
+      "sov01t.map",
+      "sov02t.map",
+      "sov03u.map",
+      "sov04s.map",
+      "sov05u.map",
+      "sov06t.map",
+      "sov07s.map",
+      "sov08u.map",
+      "sov09u.map",
+      "sov10t.map",
+      "sov11s.map",
+      "sov12s.map",
+      "trn01t.map",
+      "trn02t.map"
+    ],
+    "source": "ra2.mix"
+  },
+  "yuri": {
+    "basic_sections": {
+      "mapsmd03.mix": 14
+    },
+    "development": [],
+    "missions": [
+      "all01umd.map",
+      "all02umd.map",
+      "all03umd.map",
+      "all04dmd.map",
+      "all05umd.map",
+      "all06umd.map",
+      "all07smd.map",
+      "sov01umd.map",
+      "sov02smd.map",
+      "sov03umd.map",
+      "sov04dmd.map",
+      "sov05umd.map",
+      "sov06lmd.map",
+      "sov07tmd.map"
+    ],
+    "source": "ra2md.mix"
+  }
+}

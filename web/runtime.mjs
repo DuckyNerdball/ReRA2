@@ -1,3 +1,4 @@
+import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {expand565} from './rgb565.mjs'
 import {bindMedia} from './media.mjs'
@@ -79,6 +80,7 @@ function display(container,session,signal,settings) {
       canvas.focus()
       canvas.setPointerCapture(e.pointerId)
     }
+    if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,e.buttons,y<<16|x)
     ui().post((control??box).hwnd,msg,e.buttons,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
   }
   for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
@@ -132,6 +134,7 @@ async function execute({parent,child},session,files,signal) {
         deadline=performance.now()+budgetMs
       }
       const pc=x.run(session.now()), name=meta.imports[pc]
+      if (!meta.launcher && name==='user32.dll!PeekMessageA') session.campaignPoll?.()
       if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
       if (meta.launcher && name==='kernel32.dll!CreateProcessA') {
         if (host.str(host.arg(1)).toLowerCase()!==child.meta.executable.toLowerCase()) throw Error('启动目标不匹配')
@@ -160,7 +163,7 @@ async function execute({parent,child},session,files,signal) {
   try {await processGuest(parent)} catch(e) {if (e!==done) throw e}
 }
 
-export async function run({id,config,audioContext,module,files,container,signal,settings}) {
+export async function run({id,config,audioContext,module,files,container,signal,settings,campaign}) {
   const programs=await packageData(id,config,module,signal)
   signal.throwIfAborted()
   const session={volume:config.volume,server:programs.server,video:false,movies:new Set(),
@@ -171,6 +174,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
   }
+  if (campaign) await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)
   signal.throwIfAborted()
   display(container,session,signal,settings)

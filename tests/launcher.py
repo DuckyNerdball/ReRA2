@@ -16,6 +16,7 @@ window.reRA2={
     session.container.addEventListener('settings',e=>session.current=e.detail)
   }
 }
+window.reRA2.index.ra2.campaign=['all02s.map','sov02smd.map']
 window.fetch=async url=>{
   requests.push(url)
   if(url.endsWith('.wasm'))return new Response(Uint8Array.of(0,97,115,109,1,0,0,0))
@@ -25,7 +26,7 @@ window.fetch=async url=>{
 """
 test = b"""
 const one=s=>document.querySelector(s)
-const buttons=document.querySelectorAll('nav button')
+const buttons=document.querySelectorAll('nav section > button:first-of-type')
 const form=one('form')
 async function until(f){
   for(let i=0;i<100;i++){
@@ -35,6 +36,12 @@ async function until(f){
   throw Error('timeout '+one('output').textContent+one('[role=status]').textContent)
 }
 check(requests.length===0 && buttons.length===3 && !one('input[type=file]'))
+const campaign=one('nav select')
+check(campaign.options.length===2 && document.querySelectorAll('nav select').length===1)
+campaign.value='all02s.map'
+one('nav label + button').click()
+await until(()=>sessions.at(-1)?.current)
+check(sessions.at(-1).campaign.mission==='all02s.map')
 one('#maps').click()
 const maps=one('dialog[open]')
 const picker=maps.querySelector('input')
@@ -103,7 +110,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):

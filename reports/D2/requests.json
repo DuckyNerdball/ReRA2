@@ -1,0 +1,36 @@
+{
+  "ra2": [
+    {
+      "game": "ra2",
+      "kind": "continuous"
+    },
+    {
+      "game": "ra2",
+      "kind": "new",
+      "mission": "all02s.map",
+      "side": "all"
+    },
+    {
+      "game": "ra2",
+      "kind": "load",
+      "save": "slot01.sav"
+    }
+  ],
+  "yuri": [
+    {
+      "game": "yuri",
+      "kind": "continuous"
+    },
+    {
+      "game": "yuri",
+      "kind": "new",
+      "mission": "all02umd.map",
+      "side": "all"
+    },
+    {
+      "game": "yuri",
+      "kind": "load",
+      "save": "slot01.sav"
+    }
+  ]
+}
