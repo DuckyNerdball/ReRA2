@@ -1,0 +1,119 @@
+import {Files, key, preferences} from './files.mjs'
+import {rangeMounts} from './ranges.mjs'
+
+export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
+export const resolutions = ['800x600','1024x768','1280x720','1920x1080']
+export const defaults = {
+  resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
+  speed:3, scroll:3, keys:{stop:'S', guard:'G', deploy:'D', selectType:'T', home:'H'}
+}
+
+export function validate(value) {
+  const settings = {...defaults, ...value}
+  if (!resolutions.includes(settings.resolution) || typeof settings.fullscreen !== 'boolean' ||
+      !['aspect','integer','stretch'].includes(settings.scale)) throw Error('显示设置无效')
+  for (const field of ['music','effects','speed','scroll']) {
+    const n = settings[field]
+    if (!Number.isInteger(n) || n < 0 || n > (['speed','scroll'].includes(field)?6:100))
+      throw Error('滑块数值无效')
+  }
+  const used = new Set()
+  for (const action of Object.keys(defaults.keys)) {
+    const k = settings.keys?.[action]
+    if (typeof k !== 'string' || !/^[A-Z0-9]$/.test(k) || used.has(k))
+      throw Error('快捷键必须是互不重复的字母或数字')
+    used.add(k)
+  }
+  return structuredClone(settings)
+}
+
+export function runtimeOptions(value, {supported=resolutions, roomSpeed}={}) {
+  const settings = validate(value)
+  let warning = ''
+  if (!supported.includes(settings.resolution)) {
+    if (!supported.length) throw Error('没有可用的分辨率')
+    warning = '当前版本暂不支持 '+settings.resolution+'，本次使用 '+supported[0]
+    settings.resolution = supported[0]
+  }
+  settings.speed = roomSpeed ?? settings.speed
+  return {settings, warning}
+}
+
+// A download host supplies a pinned list of {path,digest} per release.
+// Only manifest entries can enter the virtual installation.
+export class Installations {
+  constructor(index) {
+    this.index = index
+    this.roots = new Map()
+  }
+  async select(id, dir) {
+    const files = new Map()
+    for await (const handle of dir.values()) {
+      if (handle.kind !== 'file') continue
+      const path = key(handle.name)
+      if (files.has(path)) throw Error('重名文件 '+path)
+      files.set(path,handle)
+    }
+    const root = {id,files}
+    this.roots.set(id,root)
+    // A combined install can satisfy unassigned entries, never replace a separate selection.
+    if (id !== 'mental-omega') {
+      const other = id==='ra2'?'yuri':'ra2'
+      if (this.roots.get(other)?.id===id) this.roots.delete(other)
+      if (!this.roots.has(other) && this.index[other]?.required?.every(f=>files.has(f.path)))
+        this.roots.set(other,root)
+    }
+  }
+  handle(id, item) {
+    return this.roots.get(id)?.files.get(item.path) ??
+      (id==='mental-omega' && item.base ? this.roots.get('yuri')?.files.get(item.path) : undefined)
+  }
+  missing(id) {
+    return this.index[id]?.required?.filter(f=>!this.handle(id,f)).map(f=>f.path) ?? []
+  }
+  async mount(id, signal) {
+    const entries = [], objects = new Map()
+    for (const item of this.index[id].required) {
+      signal.throwIfAborted()
+      const handle = this.handle(id,item)
+      if (!handle) throw Error('缺少 '+item.path)
+      let file
+      try { file = await handle.getFile() }
+      catch { throw Error('无法读取 '+item.path+'，请重新选择安装目录') }
+      const hash = await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+      const digest = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+      if (digest !== item.digest) throw Error('版本不匹配 '+item.path)
+      if (!objects.has(digest)) objects.set(digest,file)
+      entries.push([item.path,objects.get(digest)])
+    }
+    return entries
+  }
+}
+
+async function request(url,signal) {
+  const response = await fetch(url,{signal})
+  if (!response.ok) throw Error('无法读取 '+url)
+  return response
+}
+
+export async function launch({id,index,store,installations,signal,run,options,container}) {
+  const profile = index[id]
+  if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
+  const audioContext = run.prepareAudio?.(signal)
+  const config = await (await request(profile.config,signal)).json()
+  signal.throwIfAborted()
+  if (config.profile !== id || config.release !== profile.release) throw Error('版本索引不匹配')
+  const resources = installations ? installations.mount(id,signal) :
+    rangeMounts(config.menu,store,(url,start,size)=>fetch(url,{
+      signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
+    }))
+  const [module,entries] = await Promise.all([
+    request(config.wasm,signal).then(r=>r.arrayBuffer()).then(bytes=>WebAssembly.compile(bytes)),
+    resources
+  ])
+  const files = new Files(id==='mental-omega'?'mo':id,entries,store)
+  const current = runtimeOptions(await preferences(store),config)
+  signal.throwIfAborted()
+  await run({id,config,audioContext,module,files,signal,container,options,...current})
+  return config
+}

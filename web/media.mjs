@@ -1,0 +1,145 @@
+// Bind before creating the guest, from a user gesture. The AudioContext
+// belongs to this session, so suspending it cannot pause another instance.
+function pcmBuffer(context,{channels,bits,rate,pcm}) {
+  const stride=channels*(bits/8)
+  const frames=Math.floor(pcm.byteLength/stride)
+  if (!frames) throw Error('empty audio buffer')
+  const output=context.createBuffer(channels,frames,rate)
+  const samples=new DataView(pcm.buffer,pcm.byteOffset,frames*stride)
+  for (let channel=0;channel<channels;channel++) {
+    const plane=output.getChannelData(channel)
+    let offset=channel*(bits/8)
+    for (let i=0;i<frames;i++,offset+=stride) {
+      plane[i]=bits===16 ? samples.getInt16(offset,true)/32768 : samples.getUint8(offset)/128-1
+    }
+  }
+  return output
+}
+
+export function bindMedia(session,context,page=window) {
+  const voices=new Map(), movies=new Map()
+  const clock=session.now??(()=>performance.now())
+  let paused, elapsed=0, wake, closed=false
+  function focus() {
+    const active=!page.document.hidden && page.document.hasFocus()
+    if (active===(paused===undefined)) return
+    if (!active) {
+      paused=clock()
+      session.keys?.clear()
+      session.foreground=new Promise(resolve=>{wake=resolve})
+      return context.suspend()
+    }
+    elapsed+=clock()-paused
+    paused=undefined
+    delete session.foreground
+    wake()
+    return context.resume()
+  }
+  function controls(v,s) {
+    v.gain.gain.value=s.volume<=-10000?0:10**(Math.min(0,s.volume)/2000)
+    v.pan.pan.value=Math.sign(s.pan)*(1-10**(-Math.abs(s.pan)/2000))
+    v.src.playbackRate.value=s.rate/v.src.buffer.sampleRate
+  }
+  function audio(id,op,s,pcm) {
+    const old=voices.get(id)
+    if (op==='controls') {
+      if (old) controls(old,s)
+      return
+    }
+    if (old) {
+      voices.delete(id)
+      old.src.stop()
+    }
+    if (op==='stop') return
+    const src=context.createBufferSource()
+    const v={src,gain:context.createGain(),pan:context.createStereoPanner()}
+    src.buffer=pcmBuffer(context,{...s,rate:s.originalRate,pcm})
+    src.loop=s.loop
+    controls(v,s)
+    src.connect(v.gain).connect(v.pan).connect(context.destination)
+    voices.set(id,v)
+    src.onended=()=>{if (voices.get(id)===v) voices.delete(id)}
+    src.start(0,Math.floor(s.pos/s.stride)/s.originalRate)
+  }
+  function enqueue(m,buffer,offset=0) {
+    if (m.pending) {
+      m.pending.push({buffer,offset})
+      return
+    }
+    const src=context.createBufferSource()
+    src.buffer=buffer
+    src.connect(m.gain)
+    m.next=Math.max(m.next,context.currentTime)
+    m.sources.set(src,{buffer,offset,start:m.next})
+    src.onended=()=>m.sources.delete(src)
+    src.start(m.next,offset)
+    m.next+=buffer.duration-offset
+  }
+  function movie(id,op,value) {
+    const m=movies.get(id)
+    if (!m) return
+    if (op==='volume') m.gain.gain.value=value/32768
+    else if (op==='pause') {
+      if (m.pending) return
+      m.pending=[]
+      for (const [src,item] of m.sources) {
+        const offset=item.offset+Math.max(0,context.currentTime-item.start)
+        if (offset<item.buffer.duration) m.pending.push({buffer:item.buffer,offset})
+        src.stop()
+      }
+      m.sources.clear()
+      m.next=0
+    } else if (op==='resume') {
+      const queue=m.pending??[]
+      delete m.pending
+      for (const {buffer,offset} of queue) enqueue(m,buffer,offset)
+    } else {
+      movies.delete(id)
+      for (const src of m.sources.keys()) src.stop()
+      m.gain.disconnect()
+    }
+  }
+  function pcm(chunks,volume,id) {
+    if (!movies.has(id)) {
+      const gain=context.createGain()
+      gain.connect(context.destination)
+      movies.set(id,{gain,next:0,sources:new Map(),carry:new Uint8Array()})
+    }
+    const m=movies.get(id)
+    movie(id,'volume',volume)
+    for (let part of chunks) {
+      // A decoder pipe can split a stereo sample at any byte.
+      if (m.carry.length) {
+        const joined=new Uint8Array(m.carry.length+part.length)
+        joined.set(m.carry)
+        joined.set(part,m.carry.length)
+        part=joined
+      }
+      const len=part.length-part.length%4
+      m.carry=part.subarray(len)
+      if (len) enqueue(m,pcmBuffer(context,{channels:2,rate:44100,bits:16,pcm:part.subarray(0,len)}))
+    }
+  }
+  Object.assign(session,{audio,movie,pcm,now:()=> (paused??clock())-elapsed})
+  page.addEventListener('blur',focus)
+  page.addEventListener('focus',focus)
+  page.document.addEventListener('visibilitychange',focus)
+  focus()
+  if (paused===undefined) context.resume()
+  return async function close() {
+    if (closed) return
+    closed=true
+    page.removeEventListener('blur',focus)
+    page.removeEventListener('focus',focus)
+    page.document.removeEventListener('visibilitychange',focus)
+    for (const id of voices.keys()) audio(id,'stop')
+    for (const id of movies.keys()) movie(id,'stop')
+    delete session.audio
+    delete session.movie
+    delete session.pcm
+    delete session.foreground
+    session.now=clock
+    wake?.()
+    await context.close()
+  }
+}

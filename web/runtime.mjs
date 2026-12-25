@@ -1,0 +1,186 @@
+import {bindMedia} from './media.mjs'
+import {startup} from './startup.mjs'
+import {viewport} from './primary.mjs'
+
+async function packageData(id,config,module,signal) {
+  const base=new URL(config.wasm,document.baseURI)
+  async function read(path,type='arrayBuffer') {
+    const response=await fetch(new URL(path,base),{signal})
+    if (!response.ok) throw Error('无法读取 '+path)
+    return response[type]()
+  }
+  async function program(prefix,launcher) {
+    const [meta,data,code]=await Promise.all([
+      read(prefix+'meta.json','json'),read(prefix+'pe.bin'),
+      launcher?read(prefix+'debug.wasm').then(b=>WebAssembly.compile(b)):module
+    ])
+    if (meta.game!==id || !!meta.launcher!==launcher) throw Error('模块版本不匹配')
+    return {meta,image:new Uint8Array(data),code}
+  }
+  const [parent,child,server]=await Promise.all([program('launcher/',true),program('',false),read('server.bin')])
+  return {parent,child,server:new Uint8Array(server)}
+}
+
+function display(container,session,signal,settings) {
+  const canvas=document.createElement('canvas')
+  canvas.tabIndex=0
+  canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
+  container.append(canvas)
+  const context=canvas.getContext('2d',{alpha:false})
+  let frame
+  function resize() {
+    const width=container.clientWidth,height=window.innerHeight
+    if (!width || !height) return
+    const fit=settings.scale==='stretch'?{width,height}:viewport(width,height,canvas.width,canvas.height,settings.scale==='integer')
+    canvas.style.width=fit.width+'px'
+    canvas.style.height=fit.height+'px'
+  }
+  container.addEventListener('settings',e=>{settings=e.detail;resize()},{signal})
+  window.addEventListener('resize',resize,{signal})
+  session.present=(bytes,{w,h,pitch,bits})=>{
+    if (bits!==16 || pitch<w*2) throw Error('需要 RGB565 画面')
+    if (!frame || canvas.width!==w || canvas.height!==h) {
+      canvas.width=w
+      canvas.height=h
+      frame=context.createImageData(w,h)
+      resize()
+      canvas.focus()
+    }
+    const data=frame.data
+    for (let y=0,i=0;y<h;y++) for (let p=y*pitch,end=p+w*2;p<end;p+=2) {
+      const pixel=bytes[p]|bytes[p+1]<<8
+      const r=pixel>>11,g=pixel>>5&63,b=pixel&31
+      data[i++]=r<<3|r>>2
+      data[i++]=g<<2|g>>4
+      data[i++]=b<<3|b>>2
+      data[i++]=255
+    }
+    context.putImageData(frame,0,0)
+  }
+  const ui=()=>session.desktops.get(2)
+  function target() {
+    const windows=[...ui().windows.values()]
+    return windows.reverse().find(w=>w.visible && w.items) ??
+      windows.find(w=>w.w===canvas.width && w.h===canvas.height)
+  }
+  function pointer(e) {
+    if (!ui()) return
+    const rect=canvas.getBoundingClientRect()
+    const x=session.mouseX=Math.floor((e.clientX-rect.left)*canvas.width/rect.width)
+    const y=session.mouseY=Math.floor((e.clientY-rect.top)*canvas.height/rect.height)
+    const box=target()
+    if (!box) return
+    const dx=x-box.x,dy=y-box.y
+    const control=box.items?.find(w=>w.visible && !(w.style&0x8000000) &&
+      dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)
+    const msg=e.type==='pointermove'?0x200:(e.button===2?0x204:0x201)+(e.type==='pointerup'?1:0)
+    if (e.type==='pointerdown') {
+      canvas.focus()
+      canvas.setPointerCapture(e.pointerId)
+    }
+    ui().post((control??box).hwnd,msg,e.buttons,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
+  }
+  for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
+  canvas.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
+  canvas.addEventListener('blur',()=>session.keys.clear(),{signal})
+  for (const type of ['keydown','keyup']) canvas.addEventListener(type,e=>{
+    if (!ui() || e.metaKey || e.ctrlKey) return
+    const box=target()
+    if (!box) return
+    e.preventDefault()
+    const down=type==='keydown'
+    session.keys[down?'add':'delete'](e.keyCode)
+    ui().post(box.hwnd,down?0x100:0x101,e.keyCode,down?1:0xc0000001)
+  },{signal})
+}
+
+// The translated launcher owns the inherited mappings. Keep its scheduler
+// alive while the main program signals the startup events.
+async function execute({parent,child},session,files,signal) {
+  let parentThreads,wake,game
+  const done=Symbol()
+  session.idle=async threads=>{
+    if (threads!==parentThreads) return false
+    const resumed=new Promise(resolve=>{wake=resolve})
+    game??=processGuest(child)
+    if (!await Promise.race([resumed,game.then(()=>false)])) throw done
+    return true
+  }
+  async function processGuest({meta,image,code}) {
+    const invoke=(i,...args)=>x.__indirect_function_table.get(i)(...args)
+    const env={invoke_viij:invoke,invoke_ii:invoke,invoke_vi:invoke,invoke_vii:invoke,
+      _emscripten_throw_longjmp(){throw Error('longjmp unsupported')}}
+    const x=(await WebAssembly.instantiate(code,{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}})).exports
+    x._initialize?.()
+    const host=startup(x,meta,image,files,session)
+    session.desktops.set(meta.launcher?1:2,host.ui)
+    let deadline=performance.now()+12
+    for (;;) {
+      signal.throwIfAborted()
+      if (performance.now()>=deadline) {
+        await new Promise(resolve=>setTimeout(resolve,0))
+        signal.throwIfAborted()
+        deadline=performance.now()+12
+      }
+      const pc=x.run(session.now()), name=meta.imports[pc]
+      if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
+      if (meta.launcher && name==='kernel32.dll!CreateProcessA') {
+        if (host.str(host.arg(1)).toLowerCase()!==child.meta.executable.toLowerCase()) throw Error('启动目标不匹配')
+        if (host.arg(4)) session.inherited=[...host.mappings].filter(([,m])=>m.inherit)
+        parentThreads=host.pool.threads
+        const handle=host.alloc(16),thread=host.alloc(16),process={slot:0,id:2}
+        host.pool.handles.set(handle,process)
+        host.pool.handles.set(thread,process)
+        const info=host.arg(9)
+        ;[handle,thread,2,2].forEach((v,i)=>host.put(info+4*i,v))
+        x.reply(1,10)
+      } else if (meta.launcher && parentThreads && name==='kernel32.dll!GetExitCodeProcess') {
+        host.put(host.arg(1),259)
+        x.reply(1,2)
+      } else if (name==='kernel32.dll!ExitProcess') {
+        if (meta.launcher && parentThreads) return game??processGuest(child)
+        return
+      } else await host.invoke(name)
+      if (!meta.launcher && wake && (name.endsWith('SetEvent') || name.endsWith('ReleaseMutex'))) {
+        wake(true)
+        wake=null
+        await new Promise(resolve=>setTimeout(resolve,0))
+      }
+    }
+  }
+  try {await processGuest(parent)} catch(e) {if (e!==done) throw e}
+}
+
+export async function run({id,config,audioContext,module,files,container,signal,settings}) {
+  const programs=await packageData(id,config,module,signal)
+  signal.throwIfAborted()
+  const session={volume:config.volume,server:programs.server,video:false,movies:new Set(),
+    named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),
+    now:()=>Math.floor(performance.now()),
+    event(name) {container.dataset.event=name}}
+  // The skip-intro path probes for movie archives even on a data-only installation.
+  for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {
+    if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
+  }
+  display(container,session,signal,settings)
+  const close=bindMedia(session,audioContext.take())
+  signal.addEventListener('abort',close,{once:true})
+  execute(programs,session,files,signal).finally(close).catch(e=>{
+    if (signal.aborted) return
+    console.error(e)
+    const message=document.createElement('p')
+    message.textContent=e.message
+    container.prepend(message)
+  })
+}
+
+// Unlock audio while the Start click still has transient activation.
+run.prepareAudio=signal=>{
+  const context=new AudioContext()
+  const cancel=()=>context.close()
+  signal.addEventListener('abort',cancel,{once:true})
+  return {take(){
+    signal.removeEventListener('abort',cancel)
+    return context
+  }}
+}
