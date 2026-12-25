@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT.parent / 'RecompCore'
-EXPORTS = ('initGuest run reply stack last attach retval enterGuest selectThread spawnThread '
+EXPORTS = ('initGuest guestCapacity run reply stack last attach retval enterGuest selectThread spawnThread '
            'ddCreate ddInvoke ddPixels ddFill ddCopy ddFlip').split()
 
 
@@ -58,7 +58,7 @@ def compile_guest(src, dest, jobs, optimize):
         paths = [src/'main.cpp', ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
-                        '-sINITIAL_HEAP=240MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in EXPORTS),
+                        '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in EXPORTS),
                         '-o',Path(tmp)/'debug.wasm'],check=True)
         (Path(tmp)/'debug.wasm').replace(dest/'debug.wasm')
 

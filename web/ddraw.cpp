@@ -4,9 +4,14 @@
 extern "C" uint8_t *g_mem;
 using namespace guest_ddraw;
 
+// Older generated modules initialize only g_mem and use the original bound.
+static uint32_t capacity = 224u << 20;
+extern "C" uint32_t guestCapacity() { return capacity; }
+extern "C" void setGuestCapacity(uint32_t bytes) { capacity = bytes; }
+
 struct GuestHeap {
     std::map<U,U> spans{{0x4000000,0x4000000}}, live;
-    uint8_t *ptr(U p,U n) { return p>=65536 && uint64_t(p)+n<=0xe000000 ? g_mem+p : nullptr; }
+    uint8_t *ptr(U p,U n) { return p>=65536 && uint64_t(p)+n<=capacity ? g_mem+p : nullptr; }
     U alloc(U n) {
         if (!n || n>0x4000000) return 0;
         n=(n+15)&~15u;

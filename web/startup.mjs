@@ -14,7 +14,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const now = session.now ?? (()=>performance.now())
   const cwd = 'C:\\Game'
   const exe = executable.toUpperCase()
-  const mem = new Uint8Array(x.memory.buffer,x.initGuest(entry),224<<20)
+  const offset = x.initGuest(entry, launcher || !x.guestCapacity ? 224 : 320)
+  const mem = new Uint8Array(x.memory.buffer,offset,x.guestCapacity?.() ?? (224<<20))
   mem.set(image,base)
   const view = new DataView(mem.buffer,mem.byteOffset,mem.length)
   const str = p => new TextDecoder().decode(mem.subarray(p,mem.indexOf(0,p)))

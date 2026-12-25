@@ -224,7 +224,7 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
     hooks.append('return guest_more(c,p,uint32_t(scratch),uint32_t(scratch+sizeof scratch)); }')
     (tmp/'hooks.cpp').write_text('\n'.join(hooks))
     subprocess.run([*compiler,'-g2',*objects,tmp/'hooks.cpp','--no-entry',
-                    '-sSTANDALONE_WASM','-sINITIAL_HEAP=240MB','-sEXPORTED_FUNCTIONS=_initGuest,_run,_reply,_stack,_last,_attach,_retval,_enterGuest,_selectThread,_spawnThread,_ddCreate,_ddInvoke,_ddPixels,_ddFill,_ddCopy,_ddFlip',
+                    '-sSTANDALONE_WASM','-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS=_initGuest,_guestCapacity,_run,_reply,_stack,_last,_attach,_retval,_enterGuest,_selectThread,_spawnThread,_ddCreate,_ddInvoke,_ddPixels,_ddFill,_ddCopy,_ddFlip',
                     '-o',tmp/'debug.wasm'],check=True)
     if launcher:
         return
