@@ -68,7 +68,11 @@ async function check(blockSize, cache) {
     return new Response(part,{status:206, headers:{'Content-Range':`bytes ${start}-${start+count-1}/${size}`}})
   }
   const open = () => rangeMounts(index,cache,request)
-  const [[,a],[,b]] = open()
+  let gets = 0
+  const [[,a],[,b]] = rangeMounts(index, {
+    get(key) { gets++; return cache.get(key) },
+    put:(key,value)=>cache.put(key,value)
+  },request)
   const inner = a.subrange(7,size-7).subrange(11,size-18)
   for (const args of [[-1,1],[0,-1],[1.5,1],[0,size-17],[size-18,1],[1,Number.MAX_SAFE_INTEGER]])
     assert.throws(() => inner.subrange(...args),RangeError)
@@ -79,6 +83,11 @@ async function check(blockSize, cache) {
   ])
   assert.deepEqual(new Uint8Array(left),bytes.slice(boundary-3,boundary+4))
   assert.deepEqual(new Uint8Array(right),bytes.slice(boundary+2,boundary+8))
+  const before = gets
+  new Uint8Array(left).fill(0)
+  const repeated = await b.subrange(boundary-3,7).arrayBuffer()
+  assert.deepEqual(new Uint8Array(repeated),bytes.slice(boundary-3,boundary+4))
+  assert.equal(gets,before)
   const handle = await new Files('ra2',open(),cache).open('a')
   handle.seek(size-21)
   assert.deepEqual(await handle.read(30),bytes.slice(-21))
@@ -90,7 +99,7 @@ async function check(blockSize, cache) {
   console.log(blockSize, 'cold bytes',cold,'warm requests',calls.length)
 
   await cache.put('blocks/'+index.objects[digest].blocks[0],new Blob([new Uint8Array(blockSize)]))
-  const first = a.subrange(4,1)
+  const first = open()[0][1].subrange(4,1)
   fault = 'whole'
   await assert.rejects(first.arrayBuffer(),/unexpected range/)
   fault = 'corrupt'

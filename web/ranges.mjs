@@ -2,13 +2,31 @@
 // transport returning an untransformed HTTP Response for the requested range.
 async function verified(blob, length, digest) {
   if (blob?.size !== length) return false
-  const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
-  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('') === digest
+  const data = await blob.arrayBuffer()
+  const hash = await crypto.subtle.digest('SHA-256', data)
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('') === digest && new Uint8Array(data)
 }
 
 export function rangeMounts({blockSize, objects, mounts}, cache, request) {
   if (!Number.isSafeInteger(blockSize) || blockSize <= 0) throw RangeError('block size')
   const pending = new Map()
+  // Session-local immutable snapshots. Cache hits avoid both OPFS and hashing.
+  const recent = new Map()
+  let resident = 0
+  function retain(key, data) {
+    if (recent.has(key)) {
+      resident -= recent.get(key).length
+      recent.delete(key)
+    }
+    recent.set(key, data)
+    resident += data.length
+    while (resident > 32 * 1024 * 1024) {
+      const oldest = recent.keys().next().value
+      resident -= recent.get(oldest).length
+      recent.delete(oldest)
+    }
+    return data
+  }
   function mount({path, digest, size}) {
     const object = objects[digest]
     if (!/^[0-9a-f]{64}$/.test(digest) || !Number.isSafeInteger(size) || size < 0 ||
@@ -23,8 +41,9 @@ export function rangeMounts({blockSize, objects, mounts}, cache, request) {
       const missing = []
       const blocks = new Map()
       for (const i of indices) {
-        const blob = await cache.get(id(i))
-        if (await verified(blob, length(i), object.blocks[i])) blocks.set(i, blob)
+        const key = id(i)
+        const data = recent.get(key) ?? await verified(await cache.get(key), length(i), object.blocks[i])
+        if (data && data.length === length(i)) blocks.set(i, retain(key, data))
         else missing.push(i)
       }
       for (let p = 0; p < missing.length;) {
@@ -44,9 +63,10 @@ export function rangeMounts({blockSize, objects, mounts}, cache, request) {
         if (body.size !== stop-start) throw Error('wrong range length')
         for (let i = first; i <= last; i++) {
           const blob = body.slice(i*blockSize-start, end(i)-start)
-          if (!await verified(blob, length(i), object.blocks[i])) throw Error('block digest mismatch')
+          const data = await verified(blob, length(i), object.blocks[i])
+          if (!data) throw Error('block digest mismatch')
           await cache.put(id(i), blob)
-          blocks.set(i, blob)
+          blocks.set(i, retain(id(i), data))
         }
       }
       return blocks
@@ -67,7 +87,15 @@ export function rangeMounts({blockSize, objects, mounts}, cache, request) {
         for (const i of needed) pending.set(digest + '/' + i, job)
       }
       const parts = await Promise.all(reads.map(({tag,i}) => pending.get(tag).then(blocks => blocks.get(i))))
-      return new Blob(parts).slice(start%blockSize, start%blockSize + stop-start).arrayBuffer()
+      const result = new Uint8Array(stop-start)
+      let offset = 0, skip = start%blockSize
+      for (const data of parts) {
+        const part = data.subarray(skip, skip + result.length-offset)
+        result.set(part, offset)
+        offset += part.length
+        skip = 0
+      }
+      return result.buffer
     }
 
     // Only direct byte mappings can be nested. Files.read uses Blob-style EOF clamping.
