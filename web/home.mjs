@@ -1,3 +1,4 @@
+import {mapButton} from './map-dialog.mjs'
 import {preferences} from './files.mjs'
 import {titles, defaults, validate, runtimeOptions, resolutions, Installations, launch} from './launcher.mjs'
 
@@ -6,6 +7,7 @@ export async function home({index,store,run,chooseDirectory}) {
   const get = selector=>document.querySelector(selector)
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
+  get('header').append(mapButton(store))
   let settings = validate(await preferences(store))
   let active,screenWarning=''
   async function fullscreen(enabled) {

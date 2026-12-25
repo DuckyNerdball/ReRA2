@@ -35,6 +35,37 @@ async function until(f){
   throw Error('timeout '+one('output').textContent+one('[role=status]').textContent)
 }
 check(requests.length===0 && buttons.length===3 && !one('input[type=file]'))
+one('#maps').click()
+const maps=one('dialog[open]')
+const picker=maps.querySelector('input')
+await until(()=>!picker.disabled)
+const transfer=new DataTransfer()
+transfer.items.add(new File([`[Basic]
+MultiplayerOnly=yes
+[Map]
+Size=0,0,64,64
+Theater=SNOW
+[Waypoints]
+0=65020
+1=20065
+[IsoMapPack5]
+1=DwALABwBAQEBAQEBAQEBAREAAA==
+[Preview]
+Size=0,0,2,1
+[PreviewPack]
+1=CgAGABcBAQEBAQERAAA=
+`],'Test.MPR'))
+maps.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer}))
+await until(()=>!picker.disabled && maps.querySelector('div button'))
+maps.querySelector('div button').click()
+await until(()=>maps.querySelector('canvas'))
+const opfs=await browserStore()
+check((await opfs.get('ra2/test.mpr')).size>0)
+window.confirm=()=>true
+maps.querySelector('div button:last-child').click()
+await until(()=>!picker.disabled && !maps.querySelector('div button'))
+check(!(await opfs.get('ra2/test.mpr')))
+maps.close()
 one('#options').click()
 form.music.value=0
 form.resolution.value='1920x1080'
@@ -72,7 +103,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):

@@ -108,6 +108,7 @@ export async function preferences(store, value) {
 export async function browserStore(dir = navigator.storage.getDirectory()) {
   const root = await (await dir).getDirectoryHandle('rera2', {create:true})
   return {
+    async remove(k) { await root.removeEntry(encodeURIComponent(k)) },
     async keys() { return (await Array.fromAsync(root.keys())).map(decodeURIComponent) },
     async get(k) {
       try { return await (await root.getFileHandle(encodeURIComponent(k))).getFile() }

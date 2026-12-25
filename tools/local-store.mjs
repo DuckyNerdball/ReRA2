@@ -6,6 +6,7 @@ export async function localStore(dir) {
   await mkdir(dir, {recursive:true})
   const path = k => join(dir, encodeURIComponent(k))
   return {
+    async remove(k) { await rm(path(k)) },
     async keys() { return (await readdir(dir)).map(decodeURIComponent) },
     async get(k) {
       try { return new Blob([await readFile(path(k))]) }
