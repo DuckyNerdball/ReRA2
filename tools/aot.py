@@ -146,18 +146,32 @@ def main():
     parser.add_argument('output',type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cache',type=Path,help='trusted cached translations from a single profile')
+    mode.add_argument('--capture', choices=['ra2','yuri'], help='trace a fresh startup in a temporary directory')
     mode.add_argument('--rebuild',action='store_true',help='compile existing generated C++ only')
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
     args = parser.parse_args()
     out = args.output.resolve()
-    if args.cache:
-        out.mkdir(parents=True)
-        for sub in ('launcher',''):
-            generate(args.cache/sub,out/sub/'src')
-        package(args.cache,out)
+    if args.capture:
+        import os
+        if out.exists():
+            parser.error('output directory already exists')
+        os.environ.update(GAME=args.capture, AOT_CAPTURE='1')
+        import startup
+        with TemporaryDirectory() as scratch:
+            startup.main(Path(scratch))
+            prepare(Path(scratch),out)
+    elif args.cache:
+        prepare(args.cache,out)
     for sub in ('launcher',''):
         compile_guest(out/sub/'src',out/sub,args.j,args.O)
+
+
+def prepare(cache,out):
+    out.mkdir(parents=True)
+    for sub in ('launcher',''):
+        generate(cache/sub,out/sub/'src')
+    package(cache,out)
 
 
 if __name__ == '__main__':

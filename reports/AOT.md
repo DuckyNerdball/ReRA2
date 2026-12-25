@@ -1,5 +1,19 @@
 # Offline translation cache build
 
+To build a local menu package without a previous translation cache, run
+from this checkout with the C3 toolchain and the private A1 manifests:
+
+```sh
+MEDIA=skip ../RecompCore/build/venv/bin/python tools/aot.py build/local-ra --capture ra2 -O2
+node tests/aot.mjs build/local-ra
+python3 tools/serve-aot.py build/local-ra --port 8921
+```
+
+Use a new output directory. Capture executes the startup test once with
+the original inputs and stores generated C++ only for translated paths.
+The intermediate translations are removed on exit. Keep the output private.
+A menu capture cannot resolve unseen gameplay branches.
+
 Run in this checkout with the README toolchain. Use fresh output directories
 and trusted local caches only. Each cache supplies the main and launcher
 `cached` JSON files (block bodies plus edges), incremental `*.meta` files,

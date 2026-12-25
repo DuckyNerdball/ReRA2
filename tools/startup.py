@@ -159,6 +159,8 @@ def compile_module(tmp, launcher):
     if not launcher:
         edges.update(virtual_entries(image,code,units.values()))
         if GAME=='yuri': edges.update((0x402f60,0x407680,0x4093c0,0x4095b0,0x7775c0))  # WNDCLASS.lpfnWndProc assigned at 0x777c79
+    if os.environ.get('AOT_CAPTURE') == '1':
+        (tmp/'cached').write_text(json.dumps([units, []]))
     extend(tmp,launcher,compiler,tr,image,entry,code,units,edges)
 
 
@@ -283,6 +285,9 @@ def compile_part(tmp,compiler,tr,image,entry,code,units,edges,audio,target,arena
     if target not in units:
         raise ValueError(hex(target))
     fresh = sorted(units.keys()-old)
+    if os.environ.get('AOT_CAPTURE') == '1':
+        with tempfile.NamedTemporaryFile('w', dir=tmp, suffix='.meta', delete=False) as part_file:
+            json.dump([{pc:units[pc] for pc in fresh}, []], part_file)
     edges.update(virtual_entries(image,code,(units[pc] for pc in fresh)))
     header=(ROOT/'web/startup.cpp.in').read_text().split('struct GuestContext')[0]
     for symbol in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
