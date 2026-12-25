@@ -22,3 +22,24 @@ node tests/browser-aot.mjs yuri 8921
 ## RA2 干净构建复测
 
 通过 `MEDIA=skip ../RecompCore/build/venv/bin/python tools/aot.py build/verify-capture --capture ra2 -O2 -j2` 构建，临时译码目录已自动清除。使用同一服务脚本启动包内资源，运行 `node tests/browser-aot.mjs ra2 8937`。本地 Chrome 全新配置下，226 → 256 → 258 → 256 → 226 均为 1024×768，画布分别采得 452、452、863、453、452 种颜色。RA2 的 800×600 菜单在主表面居中，点击位置按两侧各 112、上下各 84 像素修正。该测试止于主菜单。
+
+## D1 设置接入复测
+
+在 7b00bbc 工作树上用本地只读服务和两个临时 Chrome 配置运行以下测试。
+
+```sh
+python3 tools/serve-aot.py build/verify-capture --port 8944
+# 另开终端
+node tests/browser-aot.mjs ra2 8944
+node tests/browser-aot.mjs ra2 8944 800x600
+node tests/options.mjs
+node tests/media.mjs
+node tests/launcher.mjs
+python3 tests/launcher.py
+```
+
+RA2 在首页选定 1024×768 和保留默认 800×600 两组均通过 226 → 256 → 258 → 256 → 226。F10 打开同一面板，音乐 70 → 0 后重开为 0，再恢复 70。macOS 无头 Chrome 拒绝原生全屏，两个测试均验证窗口铺满、提示及切回，未验证获准后的原生全屏。
+
+宿主启动时只更新用户覆盖层的 ra2.ini 或 ra2md.ini，保留其他字段及本地编码。分辨率、单机和遭遇战 GameSpeed、ScrollRate 于下次启动应用。音量、缩放和战场键位在当前会话应用，取消撤销音量预览。测试检查 INI 字段、键位重排和独立增益，尚未实测战场速度、滚动或快捷键效果。
+
+一次本地 RA2 AOT 探针观测到菜单背景音乐和按钮声均使用循环 DirectSound 缓冲。调整 ScoreVolume 后音乐缓冲衰减从 −340 变为 −3474，按钮声保持 −1644 或 −1786。现用主题 MIX 中 WAV 头后的首段读取标记同线程下一次播放，再分别叠加 Web Audio 增益。实测 RA2 菜单首条音乐与后续按钮声可分离。其他播放路径、跨线程预读或自定义音乐来源仍需单独验证。

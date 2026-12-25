@@ -35,8 +35,16 @@ export function bindMedia(session,context,page=window) {
     wake()
     return context.resume()
   }
+  let music=1,effects=1
+  function setVolumes(settings) {
+    music=settings.music/100
+    effects=settings.effects/100
+    for(const v of voices.values()) controls(v,v.state)
+    for(const m of movies.values()) m.gain.gain.value=m.volume*effects
+  }
   function controls(v,s) {
-    v.gain.gain.value=s.volume<=-10000?0:10**(Math.min(0,s.volume)/2000)
+    v.state=s
+    v.gain.gain.value=s.volume<=-10000?0:(s.music?music:effects)*10**(Math.min(0,s.volume)/2000)
     v.pan.pan.value=Math.sign(s.pan)*(1-10**(-Math.abs(s.pan)/2000))
     v.src.playbackRate.value=s.rate/v.src.buffer.sampleRate
   }
@@ -78,7 +86,7 @@ export function bindMedia(session,context,page=window) {
   function movie(id,op,value) {
     const m=movies.get(id)
     if (!m) return
-    if (op==='volume') m.gain.gain.value=value/32768
+    if (op==='volume') {m.volume=value/32768;m.gain.gain.value=m.volume*effects}
     else if (op==='pause') {
       if (m.pending) return
       m.pending=[]
@@ -120,7 +128,7 @@ export function bindMedia(session,context,page=window) {
       if (len) enqueue(m,pcmBuffer(context,{channels:2,rate:44100,bits:16,pcm:part.subarray(0,len)}))
     }
   }
-  Object.assign(session,{audio,movie,pcm,now:()=> (paused??clock())-elapsed})
+  Object.assign(session,{audio,movie,pcm,setVolumes,now:()=> (paused??clock())-elapsed})
   page.addEventListener('blur',focus)
   page.addEventListener('focus',focus)
   page.document.addEventListener('visibilitychange',focus)

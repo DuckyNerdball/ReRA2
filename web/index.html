@@ -6,6 +6,11 @@
 <style>
 :root{color-scheme:dark;background:#101818;color:#ebefe6;font:16px/1.6 system-ui}
 body{max-width:64rem;margin:8vh auto;padding:1rem}
+html:is(:fullscreen,.window-fill) body:has(canvas){margin:0;max-width:none;padding:0;overflow:hidden}
+html:is(:fullscreen,.window-fill) main>div:has(canvas){min-width:0}
+html:is(:fullscreen,.window-fill) body:has(canvas) :is(header,nav){display:none}
+html:is(:fullscreen,.window-fill) main:has(canvas){display:grid;align-items:center;height:100vh}
+html:is(:fullscreen,.window-fill) body:has(canvas)>p{position:fixed;top:0;pointer-events:none}
 header,footer,label{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}
 section,dialog{padding:1.25rem;background:#1d2929;border:1px solid #48605b;border-radius:.5rem}
@@ -20,7 +25,7 @@ label{margin:.4rem 0}
 summary{cursor:pointer}
 footer{margin-top:1rem}
 </style>
-<header><h1>ReRA2</h1><button id="options">全局设置</button></header>
+<header><h1>ReRA2</h1><button id="options">全局设置 (F10)</button></header>
 <nav></nav>
 <p role="status"></p>
 <main></main>
@@ -34,6 +39,7 @@ footer{margin-top:1rem}
 <label>音效与语音音量<input type="range" name="effects"></label>
 <label>单机游戏速度<input type="range" max="6" name="speed"></label>
 <label>地图滚动速度<input type="range" max="6" name="scroll"></label>
+<small>分辨率、单机游戏速度和滚动速度在下次启动游戏时生效。全屏时按 F10 打开设置。</small>
 <details><summary>自定义快捷键</summary></details>
 <output></output>
 <footer><button type="button" id="defaults">恢复默认</button><button type="button" id="cancel">取消</button><button>应用</button></footer>

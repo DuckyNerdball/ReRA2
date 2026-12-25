@@ -65,7 +65,7 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     else s.pos=(s.pos+advance)%s.bytes
     s.start+=frames*1000/s.rate
   }
-  function buffer(slot) {
+  function buffer(slot,thread) {
     const id=arg(0), s=buffers.get(id)
     update(s)
     switch(slot) {
@@ -94,6 +94,8 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
       return reply(0,8)
     }
     case 12:
+      s.music=!!thread?.themePending
+      if(thread) thread.themePending=false
       s.loop=!!(arg(3)&1);s.playing=true;s.start=now()
       session.audio?.(id,'play',s,mem.subarray(s.data,s.data+s.bytes))
       return reply(0,4)

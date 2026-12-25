@@ -1,3 +1,4 @@
+import {prepareEngine,keyMap} from './options.mjs'
 import {expand565} from './rgb565.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
@@ -28,7 +29,7 @@ function display(container,session,signal,settings) {
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
   container.append(canvas)
   const context=canvas.getContext('2d',{alpha:false})
-  let frame,pixels
+  let frame,pixels,remap=keyMap(settings.keys)
   function resize() {
     const width=container.clientWidth,height=window.innerHeight
     if (!width || !height) return
@@ -36,7 +37,13 @@ function display(container,session,signal,settings) {
     canvas.style.width=fit.width+'px'
     canvas.style.height=fit.height+'px'
   }
-  container.addEventListener('settings',e=>{settings=e.detail;resize()},{signal})
+  container.addEventListener('volume',e=>session.setVolumes(e.detail),{signal})
+  container.addEventListener('settings',e=>{
+    settings=e.detail
+    remap=keyMap(settings.keys)
+    session.setVolumes(settings)
+    resize()
+  },{signal})
   window.addEventListener('resize',resize,{signal})
   session.present=(bytes,{w,h,pitch,bits})=>{
     if (bits!==16 || pitch<w*2) throw Error('需要 RGB565 画面')
@@ -76,15 +83,19 @@ function display(container,session,signal,settings) {
   }
   for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
   canvas.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
-  canvas.addEventListener('blur',()=>session.keys.clear(),{signal})
+  const held=new Map()
+  canvas.addEventListener('blur',()=>{held.clear();session.keys.clear()},{signal})
   for (const type of ['keydown','keyup']) canvas.addEventListener(type,e=>{
     if (!ui() || e.metaKey || e.ctrlKey) return
     const box=target()
     if (!box) return
     e.preventDefault()
     const down=type==='keydown'
-    session.keys[down?'add':'delete'](e.keyCode)
-    ui().post(box.hwnd,down?0x100:0x101,e.keyCode,down?1:0xc0000001)
+    const code=held.get(e.keyCode) ?? (!box.items && !e.altKey && !e.shiftKey ? remap.get(e.keyCode) : undefined) ?? e.keyCode
+    if(down) held.set(e.keyCode,code)
+    else held.delete(e.keyCode)
+    session.keys[down?'add':'delete'](code)
+    ui().post(box.hwnd,down?0x100:0x101,code,down?1:0xc0000001)
   },{signal})
 }
 
@@ -160,8 +171,11 @@ export async function run({id,config,audioContext,module,files,container,signal,
   for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
   }
+  await prepareEngine(files,settings,signal)
+  signal.throwIfAborted()
   display(container,session,signal,settings)
   const close=bindMedia(session,audioContext.take())
+  session.setVolumes(settings)
   signal.addEventListener('abort',close,{once:true})
   execute(programs,session,files,signal).finally(close).catch(e=>{
     if (signal.aborted) return

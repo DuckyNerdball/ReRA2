@@ -7,7 +7,25 @@ export async function home({index,store,run,chooseDirectory}) {
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
   let settings = validate(await preferences(store))
-  let active
+  let active,screenWarning=''
+  async function fullscreen(enabled) {
+    screenWarning=''
+    document.documentElement.classList.remove('window-fill')
+    try {
+      if (enabled && !document.fullscreenElement) await document.documentElement.requestFullscreen()
+      if (!enabled && document.fullscreenElement===document.documentElement) await document.exitFullscreen()
+    } catch {
+      if(enabled) document.documentElement.classList.add('window-fill')
+      screenWarning=enabled?'浏览器未允许全屏，已铺满当前窗口，按 Esc 退出':'浏览器未允许退出全屏，请按 Esc'
+    }
+  }
+  function preview(values) {
+    active?.container.dispatchEvent(new CustomEvent('volume',{detail:values}))
+  }
+  for (const name of ['music','effects']) controls[name].oninput=()=>preview({
+    music:controls.music.valueAsNumber,effects:controls.effects.valueAsNumber
+  })
+  dialog.onclose=()=>preview(settings)
   for (const size of resolutions) controls.resolution.add(new Option(size,size))
   for (const [id,title] of Object.entries({stop:'停止',guard:'警戒',deploy:'部署',selectType:'选择同类',home:'返回基地'})) {
     const label = document.createElement('label')
@@ -29,7 +47,22 @@ export async function home({index,store,run,chooseDirectory}) {
     dialog.showModal()
   }
   get('#options').onclick = options
-  get('#defaults').onclick = ()=>fill(defaults)
+  get('#defaults').onclick = ()=>{fill(defaults);preview(defaults)}
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && !dialog.open && document.documentElement.classList.contains('window-fill')) {
+      event.preventDefault()
+      event.stopPropagation()
+      document.documentElement.classList.remove('window-fill')
+      if(status.textContent===screenWarning) status.textContent=''
+      screenWarning=''
+      window.dispatchEvent(new Event('resize'))
+    }
+    if(event.key==='F10' && !dialog.open) {
+      event.preventDefault()
+      event.stopPropagation()
+      options()
+    }
+  },true)
   get('#cancel').onclick = ()=>dialog.close()
   form.onsubmit = async event=>{
     event.preventDefault()
@@ -39,17 +72,23 @@ export async function home({index,store,run,chooseDirectory}) {
       for (const field of ['resolution','scale']) next[field] = controls[field].value
       next.fullscreen = controls.fullscreen.checked
       for (const action of Object.keys(defaults.keys)) next.keys[action] = controls[action].value.toUpperCase()
-      settings = await preferences(store,validate(next))
+      const valid=validate(next)
+      // Fullscreen requires the submit gesture, before asynchronous storage.
+      const screen=fullscreen(valid.fullscreen)
+      settings = await preferences(store,valid)
+      await screen
+      status.textContent=screenWarning
       dialog.close()
       if (active?.config) apply(active)
     } catch(e) { get('output').textContent = e.message }
   }
   function apply(session) {
     const current = runtimeOptions(settings,session.config)
-    status.textContent = current.warning
+    status.textContent = [current.warning,screenWarning].filter(Boolean).join('。')
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
   async function start(id) {
+    const screen=fullscreen(settings.fullscreen)
     active?.controller.abort()
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
     const signal = session.controller.signal
@@ -58,6 +97,7 @@ export async function home({index,store,run,chooseDirectory}) {
     try {
       session.config = await launch({id,index,store,installations:local,signal,run,
         options:()=>{if (!signal.aborted) options()},container:session.container})
+      await screen
       if (!signal.aborted) apply(session)
     } catch(e) {
       if (!signal.aborted) {

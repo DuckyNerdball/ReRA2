@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 
-const [profile='yuri',port='8921']=process.argv.slice(2)
+const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600']=process.argv.slice(2)
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const url='http://127.0.0.1:'+port+'/'
 const dir=await mkdtemp(join(tmpdir(),'aot-'))
@@ -53,8 +53,16 @@ try {
     for (const type of ['mouseMoved','mousePressed','mouseReleased'])
       await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
   }
+  assert(['800x600','1024x768'].includes(resolution))
+  if (resolution!=='800x600') {
+    await until(()=>evaluate("document.querySelector('#options').onclick!==null"))
+    await evaluate(`document.querySelector('#options').click()
+      document.querySelector('form').resolution.value='${resolution}'
+      document.querySelector('form').requestSubmit()`)
+    await until(()=>evaluate("!document.querySelector('dialog').open"))
+  }
   await click(await until(()=>evaluate(`(()=>{
-    const button=document.querySelectorAll('section button')[${profile==='yuri'?1:0}]
+    const button=document.querySelectorAll('section button:first-of-type')[${profile==='yuri'?1:0}]
     if(!button || button.disabled)return
     const r=button.getBoundingClientRect()
     return [r.left+r.width/2,r.top+r.height/2]
@@ -74,9 +82,33 @@ try {
         [r.left+(${x??0}+(c.width-800)/2)*r.width/c.width,r.top+(${y??0}+(c.height-600)/2)*r.height/c.height]]
     })()`)
     console.log({profile,dialog,w,h,colors})
-    assert((profile==="ra2" ? w===1024 && h===768 : w===800 && h===600) && colors>1)
+    assert(w+"x"+h===resolution && colors>1)
     if(x) await click(point)
   }
+  const openOptions=async()=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'F10',code:'F10',windowsVirtualKeyCode:121})
+    await until(()=>evaluate("document.querySelector('dialog').open"))
+  }
+  for(const enabled of [true,false]) {
+    await openOptions()
+    assert(await evaluate(`(()=>{
+      const f=document.querySelector('form')
+      if(+f.music.value!==${enabled?70:0}) return false
+      f.music.value=${enabled?0:70}
+      f.music.dispatchEvent(new Event('input'))
+      f.fullscreen.checked=${enabled}
+      return true
+    })()`))
+    await click(await evaluate(`(()=>{
+      const button=document.querySelector('footer button:last-child')
+      button.scrollIntoView()
+      const r=button.getBoundingClientRect()
+      return [r.left+r.width/2,r.top+r.height/2]
+    })()`))
+    await until(()=>evaluate(`!document.querySelector('dialog').open && (!!document.fullscreenElement || document.documentElement.classList.contains('window-fill'))===${enabled}`))
+    if(enabled) console.log(await evaluate("document.fullscreenElement?'native fullscreen':'window fallback'"))
+  }
+  console.log('F10, music preference and display mode OK')
   socket.close()
 } finally {
   browser.kill()

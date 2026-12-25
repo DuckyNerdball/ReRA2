@@ -1,3 +1,4 @@
+import {themeRead} from './options.mjs'
 import {gdi} from './gdi.mjs'
 import {storage} from './storage.mjs'
 import {fileTime,systemTime,fromFileTime} from './filetime.mjs'
@@ -377,6 +378,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
           t.error=file && disposition===4?183:0
           if (!file || disposition===5) file=await files.open(path,'w')
         }
+        if (/(?:^|[\\/])theme(?:md)?\.mix$/i.test(path)) file.theme=true
         handles.set(handle,file)
       }
       catch (e) {
@@ -403,7 +405,9 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     }
     case 'kernel32.dll!ReadFile': {
       if (arg(4)) throw Error('overlapped read')
-      const data = await handles.get(arg(0)).read(arg(2))
+      const file=handles.get(arg(0))
+      const data=await file.read(arg(2))
+      if(file.theme) themeRead(file,data,t)
       mem.set(data,arg(1))
       put(arg(3),data.length)
       return x.reply(1,5)
@@ -737,7 +741,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     default:
       if (name.startsWith('binkw32.dll!_Bink')) return movie(name.slice('binkw32.dll!_Bink'.length))
       if (name.startsWith('DS!')) return ds.device(+name.slice(3))
-      if (name.startsWith('DSB!')) return ds.buffer(+name.slice(4))
+      if (name.startsWith('DSB!')) return ds.buffer(+name.slice(4),t)
       if (name.startsWith('DDC!')) return dd.clipper(+name.slice(4))
       if (name.startsWith('DD!')) return dd.device(+name.slice(3))
       if (name.startsWith('DDS!')) return dd.surface(+name.slice(4))
