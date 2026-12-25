@@ -37,6 +37,17 @@ test server sends code and static files again. The client also touched
 many map packages during skirmish enumeration. These reads require further
 work before claiming minimal per-map transfer.
 
-Outstanding H2 gates include YR, match and campaign traces, minimal scenario
+Outstanding H2 gates include match and campaign traces, minimal scenario
 manifests, video coverage and every mission without video. No staged menu
 package is a release candidate.
+
+| YR 800×600 | All HTTP requests | Total bytes | Object requests | Object bytes | Distinct objects | Test elapsed ms |
+|---|---:|---:|---:|---:|---:|---:|
+| First visit | 366 | 144814685 | 328 | 93443145 | 29 | 62900 |
+| Reload | 38 | 51371540 | 0 | 0 | 0 | 51400 |
+
+[YR range log](yuri-menu.json). The combined skip build followed the same
+dialog route twice and passed F10, music preference and display mode checks.
+YR needs the pinned 19-byte ConquerMD.dat for its launcher event. Only this
+catalogued data file is allowed from the DAT family. The repeat visit still
+downloaded the Wasm and other static files from the no-store test server.

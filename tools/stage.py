@@ -80,13 +80,13 @@ def build_profile(package, output, release, catalogue, index, include_video):
                 continue
             if spec['candidate_group'] == 'video' and not include_video:
                 continue
-            if Path(name).name != name or Path(name).suffix.lower() not in {
-                    '.mix','.mmx','.yrm','.yro','.fnt','.csf','.txt','.lcf','.tlb'}:
+            if name != 'conquermd.dat' and (Path(name).name != name or Path(name).suffix.lower() not in {
+                    '.mix','.mmx','.yrm','.yro','.fnt','.csf','.txt','.lcf','.tlb'}):
                 raise ValueError('unreviewed file type: '+name)
             digest, size = spec['sha256'], int(spec['bytes'])
             objects[digest] = blob(source,ranges,size,digest,output)
             mounts.append(dict(path=name,size=size,digest=digest))
-    required = {'language.mix','ra2.mix'} | ({'ra2md.mix','langmd.mix'} if game=='yuri' else set())
+    required = {'language.mix','ra2.mix'} | ({'ra2md.mix','langmd.mix','conquermd.dat'} if game=='yuri' else set())
     if not required.issubset(m['path'] for m in mounts):
         raise ValueError('missing core packages')
     if include_video:
