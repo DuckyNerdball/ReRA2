@@ -1,5 +1,6 @@
 """Build the diagnostic guest entirely offline from trusted local translation caches."""
 import argparse
+from hashlib import sha256
 import json
 import re
 import struct
@@ -16,14 +17,52 @@ EXPORTS = ('initGuest guestCapacity run reply stack last attach retval enterGues
            'ddCreate ddInvoke ddPixels ddFill ddCopy ddFlip').split()
 
 
-def generate(cache, src):
-    src.mkdir(parents=True)
+def identity(cache):
+    return {name:sha256((cache/name).read_bytes()).hexdigest()
+            for name in ('meta.json','pe.bin','server.bin')}
+
+
+def save_trace(cache, output):
+    # A trace is generated C++, never a user upload or an untrusted build input.
+    with output.open('x') as destination:
+        json.dump({'identity':identity(cache),'blocks':collect(cache)},destination)
+
+
+def collect(cache, extra=()):
+    # A diagnostic may produce a different set of indirect targets per run.
+    # Merge only traces from the same mapped image and host ABI.
     blocks = {}
-    for part in [cache/'cached', *sorted(cache.glob('*.meta'))]:
-        units, _ = json.loads(part.read_bytes())
+    visited = set()
+    def add(units, part):
         for key, body in units.items():
             if blocks.setdefault(int(key), body) != body:
                 raise ValueError(f'conflicting translation at {int(key):#x} in {part}')
+
+    for folder in (cache, *extra):
+        if folder.is_file():
+            trace = json.loads(folder.read_bytes())
+            if trace['identity'] != identity(cache):
+                raise ValueError(f'incompatible translation in {folder}')
+            add(trace['blocks'], folder)
+            continue
+        if folder != cache:
+            for name in ('meta.json','pe.bin','server.bin'):
+                if (cache/name).read_bytes() != (folder/name).read_bytes():
+                    raise ValueError(f'incompatible trace {folder}: {name}')
+        for part in [folder/'cached', *sorted(folder.glob('*.meta')), *sorted(folder.glob('*.parts'))]:
+            resolved = part.resolve()
+            if resolved in visited:
+                continue
+            visited.add(resolved)
+            payload = json.loads(part.read_bytes())
+            units = payload if part.suffix == '.parts' else payload[0]
+            add(units,part)
+    return blocks
+
+
+def generate(cache, src, extra=()):
+    src.mkdir(parents=True)
+    blocks = collect(cache,extra)
     pcs = sorted(blocks)
     template = (ROOT/'web/startup.cpp.in').read_text()
     cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
@@ -148,10 +187,18 @@ def main():
     mode.add_argument('--cache',type=Path,help='trusted cached translations from a single profile')
     mode.add_argument('--capture', choices=['ra2','yuri'], help='trace a fresh startup in a temporary directory')
     mode.add_argument('--rebuild',action='store_true',help='compile existing generated C++ only')
+    parser.add_argument('--trace-only',action='store_true',
+                        help='write a reusable private main-program translation trace instead of a package')
+    parser.add_argument('--merge',type=Path,action='append',default=[],
+                        help='additional matching trusted main-program trace or cache directory')
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
     args = parser.parse_args()
     out = args.output.resolve()
+    if args.trace_only and (args.rebuild or args.merge):
+        parser.error('--trace-only needs a single --capture or --cache source')
+    if args.merge and args.rebuild:
+        parser.error('--merge requires --cache or --capture')
     if args.capture:
         import os
         if out.exists():
@@ -160,17 +207,21 @@ def main():
         import startup
         with TemporaryDirectory() as scratch:
             startup.main(Path(scratch))
-            prepare(Path(scratch),out)
+            if args.trace_only:
+                return save_trace(Path(scratch),out)
+            prepare(Path(scratch),out,args.merge)
     elif args.cache:
-        prepare(args.cache,out)
+        if args.trace_only:
+            return save_trace(args.cache,out)
+        prepare(args.cache,out,args.merge)
     for sub in ('launcher',''):
         compile_guest(out/sub/'src',out/sub,args.j,args.O)
 
 
-def prepare(cache,out):
+def prepare(cache,out,extra=()):
     out.mkdir(parents=True)
     for sub in ('launcher',''):
-        generate(cache/sub,out/sub/'src')
+        generate(cache/sub,out/sub/'src',() if sub else extra)
     package(cache,out)
 
 

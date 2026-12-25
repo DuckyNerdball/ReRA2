@@ -75,3 +75,33 @@ The optimized RA2 build used a later snapshot with 98,659 main blocks.
 Other jobs ran concurrently. These observations include menu transitions
 and static periods. They cannot isolate the effect of optimization.
 None of these runs sustained 120 changed updates per second.
+
+## Combining private runs
+
+Each probe reaches only a subset of the original code. Use the locked Python
+environment to record additional paths privately and merge their generated
+function bodies. From a clean checkout with the A1 manifests, for example:
+
+```sh
+export PYTHON=../RecompCore/build/venv/bin/python
+MEDIA=skip MISSION=all02s.map "$PYTHON" tools/aot.py build/all02s.trace --capture ra2 --trace-only
+MEDIA=skip SKIRMISH=1 MAP_TEST=builtin "$PYTHON" tools/aot.py build/ra2-package --capture ra2 --merge build/all02s.trace -O2
+python3 tests/translation.py
+```
+
+A matching developer cache can also be used to complete static call, jump
+and continuation targets in main-program code before compiling. Repeat
+`--merge` for more traces. Pass the same source traces to both commands.
+
+```sh
+"$PYTHON" tools/direct.py build/cache build/direct.trace --merge build/map-cache
+python3 tools/aot.py build/combo --cache build/cache --merge build/map-cache --merge build/direct.trace -O2
+```
+
+Only use locally generated, trusted traces. Their generated C++ is compiled.
+The merger rejects conflicting code for the same PC or a different mapped
+program, COM data or import metadata. No dynamic translation is linked in
+the final package. Static traversal does not resolve unseen indirect calls,
+table targets or future file dependencies. The rebuilt guest uses 320 MiB
+for the game, 224 MiB for the launcher. The host still accepts the earlier
+224 MiB modules without a capacity export.
