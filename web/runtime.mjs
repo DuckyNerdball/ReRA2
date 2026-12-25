@@ -1,3 +1,4 @@
+import {expand565} from './rgb565.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
@@ -27,7 +28,7 @@ function display(container,session,signal,settings) {
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
   container.append(canvas)
   const context=canvas.getContext('2d',{alpha:false})
-  let frame
+  let frame,pixels
   function resize() {
     const width=container.clientWidth,height=window.innerHeight
     if (!width || !height) return
@@ -43,18 +44,11 @@ function display(container,session,signal,settings) {
       canvas.width=w
       canvas.height=h
       frame=context.createImageData(w,h)
+      pixels=new Uint32Array(frame.data.buffer,frame.data.byteOffset,w*h)
       resize()
       canvas.focus()
     }
-    const data=frame.data
-    for (let y=0,i=0;y<h;y++) for (let p=y*pitch,end=p+w*2;p<end;p+=2) {
-      const pixel=bytes[p]|bytes[p+1]<<8
-      const r=pixel>>11,g=pixel>>5&63,b=pixel&31
-      data[i++]=r<<3|r>>2
-      data[i++]=g<<2|g>>4
-      data[i++]=b<<3|b>>2
-      data[i++]=255
-    }
+    expand565(bytes,w,h,pitch,pixels)
     context.putImageData(frame,0,0)
   }
   const ui=()=>session.desktops.get(2)
@@ -114,13 +108,17 @@ async function execute({parent,child},session,files,signal) {
     x._initialize?.()
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
-    let deadline=performance.now()+12
+    // Give input and painting an opportunity within a 120 Hz refresh period.
+    // This budget only affects host task boundaries, never guest time or steps.
+    const budgetMs=4
+    let deadline=performance.now()+budgetMs
     for (;;) {
       signal.throwIfAborted()
       if (performance.now()>=deadline) {
-        await new Promise(resolve=>setTimeout(resolve,0))
+        if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
+        else await new Promise(resolve=>setTimeout(resolve,0))
         signal.throwIfAborted()
-        deadline=performance.now()+12
+        deadline=performance.now()+budgetMs
       }
       const pc=x.run(session.now()), name=meta.imports[pc]
       if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
