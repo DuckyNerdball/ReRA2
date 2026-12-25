@@ -14,10 +14,10 @@ def successors(units):
     return {int(pc,16) for body in units.values() for pc in pattern.findall(body)} - units.keys()
 
 
-def complete(cache, extra, output):
+def complete(cache, extra, output, virtual=False):
     meta=json.loads((cache/'meta.json').read_bytes())
     os.environ['GAME']=meta['game']
-    from startup import load, pefile, blocks
+    from startup import load, pefile, blocks, virtual_entries
     _, tr, profile, blob, image = load(meta['game'],False)
     if profile['sha256']!=meta['sha256'] or meta['launcher']:
         raise ValueError('expected a matching game trace')
@@ -26,13 +26,21 @@ def complete(cache, extra, output):
               for s in pe.sections if s.Characteristics & 0x20000000]
     units=collect(cache,extra)
     original=set(units)
+    pending=units
     while True:
-        needed=sorted(p for p in successors(units) if any(a<=p<b for a,b in code))
+        targets=successors(pending)
+        if virtual:
+            # Contiguous function pointers in tables stored by translated
+            # constructors. Stop each table at its first non-code entry.
+            targets.update(virtual_entries(image,code,pending.values(),2048))
+        needed=sorted(p for p in targets-units.keys() if any(a<=p<b for a,b in code))
         if not needed:
             break
         before=len(units)
+        keys=set(units)
         blocks(tr,image,meta['entry'],code,before+200000,units,
                callbacks=needed,edges=set(),incremental=True)
+        pending={p:units[p] for p in units.keys()-keys}
         if len(units)==before:
             raise ValueError(f'unresolved target {needed[0]:#x}')
     fresh={pc:units[pc] for pc in sorted(units.keys()-original)}
@@ -46,5 +54,6 @@ if __name__=='__main__':
     p.add_argument('cache',type=Path)
     p.add_argument('output',type=Path)
     p.add_argument('--merge',type=Path,action='append',default=[])
+    p.add_argument('--virtual',action='store_true',help='include constructor-referenced virtual tables')
     args=p.parse_args()
-    complete(args.cache,args.merge,args.output)
+    complete(args.cache,args.merge,args.output,args.virtual)

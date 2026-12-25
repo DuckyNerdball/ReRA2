@@ -105,3 +105,15 @@ the final package. Static traversal does not resolve unseen indirect calls,
 table targets or future file dependencies. The rebuilt guest uses 320 MiB
 for the game, 224 MiB for the launcher. The host still accepts the earlier
 224 MiB modules without a capacity export.
+
+### Constructor tables
+
+Use `tools/direct.py --virtual` with the same trusted cache and merge list
+as the package builder. The pass follows contiguous executable pointers
+from constructor stores in the profile's table region, up to 512 slots per
+table. It follows direct successors and newly discovered tables to a fixed
+point. This is static coverage, not proof of runtime reachability or
+correctness. For the two gameplay caches the first pass added 19,253 RA2
+and 22,546 YR blocks. Repeating with the campaign misses and latest score
+traces added zero further direct or table targets (229,535 and 249,464
+total blocks). Other callbacks and computed jumps still need runtime tests.
