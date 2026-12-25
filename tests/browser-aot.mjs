@@ -71,10 +71,10 @@ try {
       const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
       const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height)
       return [c.width,c.height,new Set(new Uint32Array(pixels.data.buffer)).size,
-        [r.left+${x??0}*r.width/c.width,r.top+${y??0}*r.height/c.height]]
+        [r.left+(${x??0}+(c.width-800)/2)*r.width/c.width,r.top+(${y??0}+(c.height-600)/2)*r.height/c.height]]
     })()`)
     console.log({profile,dialog,w,h,colors})
-    assert(w===800 && h===600 && colors>1)
+    assert((profile==="ra2" ? w===1024 && h===768 : w===800 && h===600) && colors>1)
     if(x) await click(point)
   }
   socket.close()

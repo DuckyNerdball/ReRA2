@@ -18,3 +18,7 @@ node tests/browser-aot.mjs yuri 8921
 当前只验证本地菜单路径。沿用跳过片头的测试方式，缺失电影归档时提供内存中的 10 字节占位文件。支持画面缩放和基本键鼠输入，Web Audio 接入独立上下文，未核验实际听感、热键映射、全屏、游戏分辨率与速度设置、电影、完整对局、联网或外部托管。原始 web/versions.json 保持未部署状态。
 
 本机使用 build/c6yu 的 174630 个主程序块、3822 个启动器块所生成的 C++ 编译为 -O0 Wasm，主模块约 112 MiB。服务使用 --mount 直接读取原镜像。Chrome 测试通过，五次采样的对话框编号为 226 → 256 → 258 → 256 → 226，均为 800×600，分别有 454、453、1169、454、453 种颜色。采样值随时间变化，不能据此判断与原版逐像素一致。另通过 node tests/launcher.mjs、python3 tests/launcher.py 与 node tests/media.mjs。
+
+## RA2 干净构建复测
+
+通过 `MEDIA=skip ../RecompCore/build/venv/bin/python tools/aot.py build/verify-capture --capture ra2 -O2 -j2` 构建，临时译码目录已自动清除。使用同一服务脚本启动包内资源，运行 `node tests/browser-aot.mjs ra2 8937`。本地 Chrome 全新配置下，226 → 256 → 258 → 256 → 226 均为 1024×768，画布分别采得 452、452、863、453、452 种颜色。RA2 的 800×600 菜单在主表面居中，点击位置按两侧各 112、上下各 84 像素修正。该测试止于主菜单。
