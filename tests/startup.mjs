@@ -1,6 +1,7 @@
 import {campaignRequest,installCampaign} from '../web/campaign.mjs'
 import {trackFrames} from "../web/frame-times.mjs"
 import {skirmishReplay} from './skirmish.mjs'
+import {saveReplay} from './save-replay.mjs'
 import {ra2Replay} from './ra2-skirmish.mjs'
 import {checkDialogs} from './dialog.mjs'
 import {extensions} from './extend.mjs'
@@ -50,7 +51,9 @@ let tick = 0
 const events = [], screens=new Set()
 let frames = 0, nonzero = false, action=0, pendingClick
 const skirmish=!scripted && process.env.SKIRMISH==='1'
-const saveProbe=skirmish && process.env.PROBE_SAVE==='1'
+const portable=skirmish && process.env.PROBE_SAVE==='portable'
+const saveProbe=portable || skirmish && process.env.PROBE_SAVE==='1'
+const frameAddress=ra2?0xa40d2c:0xa8ed84
 const actions=[[226,1667],[256,1401],...(skirmish?[[258,1559]]:[[258,1472],[256,1670]])]
 let pauseSample,loadFrame,restored=false
 if (reload) actions.splice(1,2,[256,1673],[183,1039])
@@ -80,10 +83,10 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
     if (button.id===1559) assert.equal(button.title,'GUI:StartGame')
     const ready=tick+(startCommand?2000:6000)
     pendingClick=(host,x)=>{
-      if (saveProbe && button.id===1311) pauseSample??=host.get(0xa8ed84)
+      if (saveProbe && button.id===1311) pauseSample??=host.get(frameAddress)
       if (tick<ready) return
       if (saveProbe && button.id===1311) {
-        const end=host.get(0xa8ed84)
+        const end=host.get(frameAddress)
         console.log('Paused frame range',pauseSample,end)
         assert.equal(end,pauseSample)
       }
@@ -154,21 +157,29 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission}))
-if (loadSave) {
+if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
   // verified portable package in the launcher.
   const hash=path=>createHash('sha256').update(readFileSync(root+'/'+path)).digest('hex')
   const profile={release:'probe',saves:{build:hash('meta.json'),content:hash('mount.json')}}
-  const source=new Saves(await localStore(root+'/export'),game,profile)
-  await source.commit('save0001.sav',new Uint8Array(readFileSync(loadSave)))
   files.saves=new Saves(files.store,game,profile)
-  const save=await files.saves.import((await source.read('save0001.sav')).file)
-  await installCampaign(files,session,campaignRequest(game,{save}))
+  if (loadSave) {
+    let file
+    if (loadSave.endsWith('.r2save')) file=await openAsBlob(loadSave)
+    else {
+      const source=new Saves(await localStore(root+'/export'),game,profile)
+      await source.commit('save0001.sav',new Uint8Array(readFileSync(loadSave)))
+      file=(await source.read('save0001.sav')).file
+    }
+    const save=await files.saves.import(file)
+    await installCampaign(files,session,campaignRequest(game,{save}))
+  }
 }
 if (process.env.FRAME_TIMES) trackFrames(session, sample=>console.log("FRAME_TIMES",JSON.stringify(sample)))
 const mapTest=process.env.MAP_TEST
 if (mapTest) assert(skirmish && !saveProbe && !reload,'MAP_TEST requires SKIRMISH=1 without other probes')
-const replay=mapTest ? await (await import('./map-replay.mjs')).mapReplay(mapTest,game,files,session) :
+const replay=portable || ra2 && saveProbe ? saveReplay(session,game) :
+  mapTest ? await (await import('./map-replay.mjs')).mapReplay(mapTest,game,files,session) :
   skirmish && (ra2 && !saveProbe && !reload ? ra2Replay(session) : skirmishReplay(session,root,saveProbe))
 let resume,childRun,roundTrip=false
 session.idle=async (threads,deadline)=>{
@@ -269,7 +280,7 @@ async function execute(dir) {
           scenarioProbe=true
         }
       }
-      const sim=host.get(ra2?0xa40d2c:0xa8ed84)
+      const sim=host.get(frameAddress)
       if (sim>0 && sim<100000 && firstTick===undefined) firstTick=sim
       if (sim>=firstTick+10 && sim<100000) {
         lastTick=sim
@@ -341,7 +352,7 @@ async function execute(dir) {
     assert.deepEqual(events.slice(8,14),['dialog:226','press:1667','dialog:256','press:1673',
       'dialog:183','press:1039'])
     assert(restored && seen.has('ole32.dll!OleLoadFromStream'),'missing restored battlefield')
-    console.log('Reloaded simulation frame',host.get(0xa8ed84))
+    console.log('Reloaded simulation frame',host.get(frameAddress))
     writeFileSync(root+'/events.json',JSON.stringify(events))
     return
   }
