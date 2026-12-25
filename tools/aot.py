@@ -1,0 +1,164 @@
+"""Build the diagnostic guest entirely offline from trusted local translation caches."""
+import argparse
+import json
+import re
+import struct
+import shutil
+import subprocess
+from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT.parent / 'RecompCore'
+EXPORTS = ('initGuest run reply stack last attach retval enterGuest selectThread spawnThread '
+           'ddCreate ddInvoke ddPixels ddFill ddCopy ddFlip').split()
+
+
+def generate(cache, src):
+    src.mkdir(parents=True)
+    blocks = {}
+    for part in [cache/'cached', *sorted(cache.glob('*.meta'))]:
+        units, _ = json.loads(part.read_bytes())
+        for key, body in units.items():
+            if blocks.setdefault(int(key), body) != body:
+                raise ValueError(f'conflicting translation at {int(key):#x} in {part}')
+    pcs = sorted(blocks)
+    template = (ROOT/'web/startup.cpp.in').read_text()
+    cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
+    declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
+    main = template.replace('@BLOCKS@', '\n'.join(declarations)).replace('@CASES@', '\n'.join(cases))
+    main += '\nbool extend_block(X86*,uint32_t) { return false; }\n'
+    for name in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
+                 'recomp_module_is_call_return'):
+        main += f'int {name}(uint32_t) {{ __builtin_trap(); }}\n'
+    (src/'main.cpp').write_text(main)
+    header = '#include "x86.h"\n#include "intrinsics.h"\n#define TAIL_FN(addr) recomp_jump(c,0x##addr)\n'
+    header += ("#include <setjmp.h>\njmp_buf *recomp_seh_frame_enter(X86*);\n"
+               "void recomp_seh_land(X86*);\nvoid recomp_seh_frame_leave(X86*);\n")
+    parts = {}
+    for start in range(0,len(pcs),4096):
+        chunk = pcs[start:start+4096]
+        name = f'blocks_{chunk[0]:08x}.cpp'
+        (src/name).write_text(header + '\n'.join(blocks[pc] for pc in chunk))
+        parts[name] = chunk
+    (src/'manifest.json').write_text(json.dumps(parts))
+    print(cache, len(pcs), 'unique blocks', flush=True)
+
+
+def compile_guest(src, dest, jobs, optimize):
+    flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
+    parts = json.loads((src/'manifest.json').read_bytes())
+    with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
+        def compile_one(path):
+            obj = Path(tmp)/(path.stem+'.o')
+            subprocess.run([*flags,'-c',path,'-o',obj],check=True)
+            return obj
+        paths = [src/'main.cpp', ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
+        objects = list(pool.map(compile_one, paths))
+        subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
+                        '-sINITIAL_HEAP=240MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in EXPORTS),
+                        '-o',Path(tmp)/'debug.wasm'],check=True)
+        (Path(tmp)/'debug.wasm').replace(dest/'debug.wasm')
+
+
+def guest_data(path, src, base):
+    image = path.read_bytes()
+    data = bytearray(len(image))
+    pe = struct.unpack_from('<I',image,60)[0]
+    # Keep the directory RVA used by web/dialog.mjs, without PE headers.
+    data[136:140] = image[pe+136:pe+140]
+    table = pe+24+struct.unpack_from('<H',image,pe+20)[0]
+    parts = json.loads((src/'manifest.json').read_bytes())
+    pcs = sorted(p for chunk in parts.values() for p in chunk)
+    targets = set(pcs)
+    # Indexed jump tables and literal pools can share sections with instructions.
+    # Preserve referenced data up to the next block boundary.
+    refs = set()
+    for name in parts:
+        refs.update(int(v,16) for v in re.findall(rb'\[[^\]\n]*?0x([0-9a-f]{6,8})[^\]\n]*?\]',
+                                                 (src/name).read_bytes()))
+    for i in range(struct.unpack_from('<H', image,pe+6)[0]):
+        section = table+40*i
+        size,start,raw = struct.unpack_from('<III',image,section+8)
+        end = min(len(image), start+max(size,raw))
+        if not struct.unpack_from('<I',image,section+36)[0] & 0x20000000:
+            data[start:end] = image[start:end]
+            continue
+        for addr in refs:
+            offset = addr-base
+            if start <= offset < end:
+                j = bisect_right(pcs,addr)
+                stop = min(end,offset+4096,pcs[j]-base if j<len(pcs) else end)
+                # Backward CRT copy indexes a switch table from its final slot.
+                while offset >= start+4 and struct.unpack_from('<I',image,offset-4)[0] in targets:
+                    offset -= 4
+                data[offset:stop] = image[offset:stop]
+    return data
+
+
+def assets(cache, out):
+    mount = json.loads((cache/'mount.json').read_bytes())
+    entries = {}
+    with open(mount['image'],'rb') as disk, (out/'assets.bin').open('wb') as pack:
+        disk.seek(454)
+        disk.seek(int.from_bytes(disk.read(4),'little')*512)
+        boot = disk.read(512)
+        # The startup harness reads only the volume identity and cluster size.
+        volume = bytearray(512)
+        volume[13] = boot[13]
+        volume[39:54] = boot[39:54]
+        pack.write(bytes(512)+volume)
+        pack.seek(454)
+        pack.write((1).to_bytes(4,'little'))
+        pack.seek(1024)
+        for name,ranges in mount['entries'].items():
+            if name.lower().endswith(('.exe','.dll')):
+                continue
+            start = pack.tell()
+            for a,b in ranges:
+                disk.seek(a)
+                chunk = disk.read(b-a)
+                if len(chunk)!=b-a:
+                    raise ValueError(name)
+                pack.write(chunk)
+            entries[name] = [[start,pack.tell()]]
+    manifest = dict(game=mount['game'],image='assets.bin',entries=entries)
+    (out/'mount.json').write_text(json.dumps(manifest))
+
+
+def package(cache,out):
+    assets(cache,out)
+    for sub in ('launcher',''):
+        dest = out/sub
+        shutil.copyfile(cache/sub/'meta.json',dest/'meta.json')
+        meta = json.loads((dest/'meta.json').read_bytes())
+        data = guest_data(cache/sub/'pe.bin',dest/'src',meta['base'])
+        (dest/'pe.bin').write_bytes(data)
+        if not sub:
+            server = guest_data(cache/'server.bin',dest/'src',meta['server']['base'])
+            (out/'server.bin').write_bytes(server)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output',type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--cache',type=Path,help='trusted cached translations from a single profile')
+    mode.add_argument('--rebuild',action='store_true',help='compile existing generated C++ only')
+    parser.add_argument('-j',type=int,default=4)
+    parser.add_argument('-O',type=int,choices=range(4),default=0)
+    args = parser.parse_args()
+    out = args.output.resolve()
+    if args.cache:
+        out.mkdir(parents=True)
+        for sub in ('launcher',''):
+            generate(args.cache/sub,out/sub/'src')
+        package(args.cache,out)
+    for sub in ('launcher',''):
+        compile_guest(out/sub/'src',out/sub,args.j,args.O)
+
+
+if __name__ == '__main__':
+    main()

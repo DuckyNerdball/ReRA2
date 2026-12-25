@@ -1,3 +1,4 @@
+import {trackFrames} from "../web/frame-times.mjs"
 import {skirmishReplay} from './skirmish.mjs'
 import {checkDialogs} from './dialog.mjs'
 import {extensions} from './extend.mjs'
@@ -140,6 +141,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
+if (process.env.FRAME_TIMES) trackFrames(session, sample=>console.log("FRAME_TIMES",JSON.stringify(sample)))
 const replay=skirmish && skirmishReplay(session,root,saveProbe)
 let resume,childRun,roundTrip=false
 session.idle=async (threads,deadline)=>{
