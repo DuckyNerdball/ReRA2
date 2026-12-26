@@ -156,6 +156,23 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
                 write(profile/path, data)
 
 
+def offline_index(output, index):
+    """Pin the web shell and runtime files separately from the range store."""
+    shell = [p for p in output.iterdir() if p.suffix in ('.mjs','.png','.html')]
+    for game, profile in index.items():
+        config = output/profile['config']
+        data = json.loads(config.read_bytes())
+        code = (output/data['wasm']).parent
+        paths = [*shell, config, *config.parent.glob('campaign/*.json'),
+                 *(code/name for name in json.loads((code/'checksums.json').read_bytes())),
+                 code/'checksums.json']
+        files = {p.relative_to(output).as_posix():sha256(p.read_bytes()).hexdigest() for p in paths}
+        size = sum(p.stat().st_size for p in paths) + sum(o['size'] for o in data['menu']['objects'].values())
+        path = output/('offline-'+game+'.json')
+        write(path, dict(game=game, profile=profile, files=files))
+        profile['offline'] = dict(digest=sha256(path.read_bytes()).hexdigest(), size=size)
+
+
 def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
@@ -173,6 +190,7 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
+        offline_index(output,index)
         write(output/'versions.json',index)
         write(output/'releases'/release/'index.json',index)
         output.rename(dest)

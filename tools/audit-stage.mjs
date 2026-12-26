@@ -32,6 +32,25 @@ for (const game of ['ra2','yuri']) {
   assert.deepEqual(json(join(dirname(config),'mounts.json')),menu)
   const base=dirname(wasm)
   const checks=json(join(base,'checksums.json'))
+  const {offline,...snapshot}=versions[game]
+  if(offline || process.argv.includes('--offline')) {
+    const manifest='offline-'+game+'.json'
+    assert.equal(hash(read(manifest)),offline.digest)
+    const pack=json(manifest)
+    assert.equal(pack.game,game)
+    assert.deepEqual(pack.profile,snapshot)
+    const required=[...readdirSync(root).filter(f=>/\.(mjs|png|html)$/.test(f)),
+      join(dirname(config),'config.json'),join(base,'checksums.json'),
+      ...Object.keys(checks).map(file=>join(base,file))]
+    for(const name of required) assert(Object.hasOwn(pack.files,name),name)
+    let size=Object.values(menu.objects).reduce((n,obj)=>n+obj.size,0)
+    for(const [name,digest] of Object.entries(pack.files)) {
+      const bytes=read(name)
+      assert.equal(hash(bytes),digest,name)
+      size+=bytes.length
+    }
+    assert.equal(size,offline.size)
+  }
   for (const file of [game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
     const bytes=read(join(base,file))
     assert.equal(hash(bytes),checks[file],file)

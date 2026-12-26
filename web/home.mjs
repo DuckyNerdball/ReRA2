@@ -189,7 +189,12 @@ export async function home({index,store,run,chooseDirectory}) {
       img.src='./cover-'+id+'.png'
       img.alt=title
       cover.append(img)
-      cover.onclick=()=>showGame(id)
+      cover.onclick=()=>{
+        const snapshot=index[id]?.snapshot
+        if(snapshot && /^[a-f0-9]{64}$/.test(snapshot) && Object.values(index).some(v=>v.installed))
+          location.assign(new URL('../../'+id+'/'+snapshot+'/',document.baseURI))
+        else showGame(id)
+      }
       const card=element('section','game')
       card.dataset.game=id
       const art=element('div','poster')
@@ -243,6 +248,12 @@ export async function home({index,store,run,chooseDirectory}) {
         } catch(e) { if(e.name!=='AbortError') status.textContent=e.message }
       },false)
       panel.append(extras)
+      if(!local && index[id]?.offline && !error)
+        import('./offline.mjs').then(m=>m.offlineControl(panel,id,index[id],store,settings.language))
+          .catch(e=>{
+            if(panel.isConnected) panel.append(element('small','',e.message))
+          })
+      if(index[id]?.installed) panel.append(element('small','',text('正在使用离线版本','Playing offline')))
       card.append(art,panel)
       nav.append(cover,card)
     }

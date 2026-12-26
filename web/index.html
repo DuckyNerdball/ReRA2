@@ -39,7 +39,10 @@ h2{font-size:clamp(1.65rem,3.2vw,3.5rem);letter-spacing:-.045em;line-height:1.08
 .missions select{min-width:0}
 .extras,footer,label,.language{display:flex;gap:.7rem;align-items:center;justify-content:space-between}
 .extras{justify-content:flex-start;flex-wrap:wrap}
-.extras button{font-size:.9rem}
+.extras button,.offline{font-size:.9rem}
+.offline{display:flex;gap:12px;flex-wrap:wrap;align-items:center;border-top:1px solid #ffffff20;padding-top:12px}
+.offline a{color:#ffe1af;text-underline-offset:4px}
+.offline span{overflow-wrap:anywhere}
 dialog{background:#161a21;color:inherit;padding:1.5rem;border:1px solid #ffffff30;border-radius:9px;width:min(29rem,94vw);box-shadow:0 20px 80px #000b;max-height:92dvh}
 dialog::backdrop{background:#04060bba;backdrop-filter:blur(6px)}
 dialog h2{font-size:1.6rem}

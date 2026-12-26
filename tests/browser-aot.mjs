@@ -12,10 +12,11 @@ const mission=process.env.MISSION
 const foreground=process.env.FOREGROUND==='1'
 const redraw=process.env.REDRAW==='1'
 const url='http://127.0.0.1:'+port+'/'+(mission || process.env.SKIRMISH==='1'?(redraw?'#redraw':'#measure'):'')
-const dir=await mkdtemp(join(tmpdir(),'aot-'))
+const dir=process.env.OFFLINE_TEST_DIR ?? await mkdtemp(join(tmpdir(),'aot-'))
+const bootOffline=process.env.OFFLINE_TEST_DIR && process.env.INSTALL_ONLY!=='1'
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   [...(foreground?['--window-position=0,0']:['--headless=new']),'--no-first-run','--disable-background-networking','--remote-debugging-port=0',
-   foreground?'--window-size=1200,960':'--window-size=1200,1100','--user-data-dir='+dir,url],{stdio:'ignore'})
+   foreground?'--window-size=1200,960':'--window-size=1200,1100','--user-data-dir='+dir,bootOffline?'about:blank':url],{stdio:'ignore'})
 const exited=new Promise(resolve=>browser.once('close',resolve))
 async function until(test,seconds=30) {
   for (let i=0;i<seconds*2;i++) {
@@ -30,7 +31,7 @@ try {
     const info=await readFile(join(dir,'DevToolsActivePort'),'utf8').catch(()=>null)
     if (!info) return
     const list=await (await fetch('http://127.0.0.1:'+info.split('\n')[0]+'/json')).json()
-    return list.find(p=>p.url===url.split('#')[0] || p.url===url)?.webSocketDebuggerUrl
+    return list.find(p=>bootOffline && p.type==='page' || p.url===url.split('#')[0] || p.url===url || process.env.OFFLINE_TEST_DIR && p.type==='page' && p.url.startsWith(url.split('#')[0]+'offline/'))?.webSocketDebuggerUrl
   })
   const socket=new WebSocket(endpoint)
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject})
@@ -57,6 +58,52 @@ try {
       await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
   }
   assert(['800x600','1024x768','1280x720','1920x1080'].includes(resolution))
+  if(bootOffline) {
+    const navigation=await call('Page.navigate',{url})
+    if(navigation.errorText) throw Error(navigation.errorText)
+  }
+  if(process.env.OFFLINE_TEST_DIR) {
+    await until(()=>evaluate("document.querySelector('#options')?.onclick!=null"),10).catch(async e=>{
+      console.log(await evaluate("[location.href,document.body.innerText.slice(0,300),performance.getEntriesByType('resource').map(r=>[r.name.split('/').at(-1),r.responseStatus]).filter(r=>r[1]!==200)]"))
+      throw e
+    })
+    if(process.env.INSTALL_ONLY==='1') {
+      await evaluate(`document.querySelector('nav > button[data-game="${profile}"]').click()`)
+      await until(()=>evaluate("!!document.querySelector('section:not([hidden]) .offline button')"))
+      await evaluate("document.querySelector('section:not([hidden]) .offline button').click()")
+      let previous
+      await until(async()=>{
+        const [ready,label]=await evaluate(`(()=>{
+          const row=document.querySelector('section:not([hidden]) .offline')
+          return [!!row?.querySelector('a'),row?.querySelector('span').textContent]
+        })()`)
+        if(label && label!==previous) {
+          if(!/^(Preparing|[0-9]+%)/.test(label)) throw Error(label)
+          if(parseInt(label)%10===0) console.log(label)
+          previous=label
+        }
+        return ready
+      },300)
+      console.log('Offline installation complete')
+      await call('Browser.close').catch(()=>{})
+      await exited
+    } else {
+      assert(await evaluate("location.pathname.startsWith('/offline/"+profile+"/') && !!navigator.serviceWorker.controller"))
+      console.log('Offline restart',await evaluate('location.pathname'))
+      if(process.env.TEST_SWITCH==='1') {
+        for(const id of [profile==='ra2'?'yuri':'ra2',profile]) {
+          await evaluate(`document.querySelector('nav > button[data-game="${id}"]').click()`)
+          await until(async()=>{
+            try {return await evaluate(`location.pathname.startsWith('/offline/${id}/') && !!document.querySelector('#options')?.onclick`)}
+            catch{return false}
+          })
+        }
+        await evaluate("location.hash='measure'")
+        console.log('Offline switch OK')
+      }
+    }
+  }
+  if(process.env.INSTALL_ONLY!=='1') {
   if(process.env.LANGUAGE) {
     const language=process.env.LANGUAGE
     assert(['en','zh-CN'].includes(language))
@@ -365,9 +412,10 @@ try {
     if(enabled) console.log(await evaluate("document.fullscreenElement?'native fullscreen':'window fallback'"))
   }
   console.log('F10, music preference and display mode OK')
+  }
   socket.close()
 } finally {
   browser.kill()
   await exited
-  await rm(dir,{recursive:true,force:true,maxRetries:3})
+  if(!process.env.OFFLINE_TEST_DIR) await rm(dir,{recursive:true,force:true,maxRetries:3})
 }
