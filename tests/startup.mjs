@@ -251,7 +251,7 @@ async function execute(dir) {
   const tracePath = !meta.launcher && process.env.SIM_TRACE
   const record=!meta.launcher && process.env.FRAME_LOG &&
     (await import('./frame-input.mjs')).frameInput(game,host,process.env.FRAME_LOG,source,seeds)
-  const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds)
+  const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds,pair.local)
   const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick

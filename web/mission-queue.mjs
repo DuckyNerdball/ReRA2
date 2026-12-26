@@ -39,10 +39,16 @@ export function missionQueue(game,{mem,get,put},house) {
     return orders
   }
   function apply(frame,orders) {
+    write(frame,orders.map(({op,unit,target})=>({op,unit,target,house})))
+  }
+  function applyBatch(frame,inputs,control,validTarget) {
+    write(frame,control.orders(inputs,validTarget))
+  }
+  function write(frame,orders) {
     check(Number.isInteger(frame) && frame>0 && frame<=0xffffffff)
     check(!get(q) && get(q+4)===cursor && get(q+8)===cursor && orders.length<=capacity)
     for(const order of orders)validate(order)
-    for(const {op,unit,target} of orders){
+    for(const {op,unit,target,house} of orders){
       const p=slot(cursor)
       mem.fill(0,p,p+length)
       mem[p]=4
@@ -61,5 +67,5 @@ export function missionQueue(game,{mem,get,put},house) {
     put(q+8,cursor)
     put(q,orders.length)
   }
-  return {take,apply}
+  return {take,apply,applyBatch}
 }
