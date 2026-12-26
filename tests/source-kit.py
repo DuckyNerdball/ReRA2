@@ -79,6 +79,18 @@ class SourceKit(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             assemble(self.data, self.site, self.wasm)
 
+    def test_limit_inlining(self):
+        for names,dev in [(['ra2'],False),(['yuri'],True)]:
+            with self.assertRaisesRegex(ValueError, 'development build of ra2'):
+                build(self.root/'invalid', names, 1, development=dev, limit_inlining=True)
+        kit = self.root/'kit'
+        export(kit, self.packages, self.data)
+        def compile_guest(src, dest, jobs, optimize, **kwargs):
+            self.assertEqual(kwargs['limit_inlining'], kwargs.get('fast_army', False))
+            (dest/'debug.wasm').write_bytes(b'dev')
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
+            build(self.root/'compiled', TARGETS, 1, development=True, limit_inlining=True)
+
     def test_profile_names(self):
         with self.assertRaisesRegex(ValueError, 'function names require'):
             build(self.root/'invalid', TARGETS, 1, profile_names=True)
@@ -112,6 +124,7 @@ class SourceKit(unittest.TestCase):
             self.assertFalse(kwargs['render_probe'])
             self.assertFalse(kwargs['audio'])
             self.assertFalse(kwargs['profile_names'])
+            self.assertFalse(kwargs['limit_inlining'])
             name = game + ('-launcher' if launcher else '') + '.wasm'
             (dest/'debug.wasm').write_bytes((self.wasm/name).read_bytes())
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest) as compiler:

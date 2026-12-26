@@ -16,12 +16,12 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False):
+def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False):
     if profile_names and not development:
         raise ValueError('Wasm function names require a development build')
     if render_probe and (not development or not set(names).intersection({"ra2","yuri"})):
         raise ValueError("display experiments require a development build with a main module")
-    if (path_queries or scans or audio) and (not development or 'ra2' not in names):
+    if (path_queries or scans or audio or limit_inlining) and (not development or 'ra2' not in names):
         raise ValueError('experimental optimizations require a development build of ra2')
     if jobs < 1:
         raise ValueError('jobs must be positive')
@@ -40,7 +40,8 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
             aot.compile_guest(src, tmp, jobs, 1 if omega else 2, core=ROOT / 'core',
                               render_probe=render_probe and not launcher, simd_display=not launcher and not omega,
                               path_queries=path_queries and name=='ra2', scans=scans and name=='ra2',
-                              audio=audio and name=='ra2', profile_names=profile_names, **flags)
+                              audio=audio and name=='ra2', profile_names=profile_names,
+                              limit_inlining=limit_inlining and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -58,6 +59,8 @@ if __name__ == '__main__':
                         help='allow changed source to produce non-release modules')
     parser.add_argument('--path-queries', action='store_true',
                         help='try the guarded infantry getter and neighbor lookup optimizations in a development build')
+    parser.add_argument('--limit-inlining', action='store_true',
+                        help='limit Binaryen single-caller inlining in RA2 development builds')
     parser.add_argument('--profile-names', action='store_true',
                         help='retain Wasm function names for CPU sampling in a private development build')
     parser.add_argument('--audio-loops', action='store_true',
@@ -68,4 +71,4 @@ if __name__ == '__main__':
                         help='export native redraw for isolated main-module diagnostics')
     args = parser.parse_args()
     build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries, args.reference_scans, args.render_probe,
-          args.audio_loops, args.profile_names)
+          args.audio_loops, args.profile_names, args.limit_inlining)

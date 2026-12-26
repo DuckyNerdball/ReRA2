@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False, limit_inlining=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -202,6 +202,10 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
         objects = list(pool.map(compile_one, paths))
         if profile_names:
             flags.append('--profiling-funcs')
+        if limit_inlining:
+            # Binaryen otherwise folds even large single-caller helpers back
+            # into run after clang has respected the C++ noinline attribute.
+            flags.append('-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=128')
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
                         '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=656MB' if omega else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
                         '-o',Path(tmp)/'debug.wasm'],check=True)

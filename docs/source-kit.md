@@ -93,3 +93,8 @@ node tests/briefing-browser.mjs 1024x768 8940 all02umd.map
 
 开发构建可加 `--profile-names` 保留 Wasm 函数名，供 Chrome CPU 采样使用。
 函数名包含内部实现信息，采样模块只在本机使用。发布构建不接受该选项。
+
+若要区分步兵通行判断和主循环的采样，RA2 开发版可同时使用
+`--profile-names --limit-inlining --path-queries`。
+`--limit-inlining` 将 Binaryen 对单一调用者函数的内联阈值设为 128。
+它会改变生成的指令和耗时，仅在 RA2 主模块生效。比较时应保持两侧使用相同的内联设置。

@@ -1121,3 +1121,33 @@ Chrome 从指令队列排空后采样到回放结束，实际 162.30 秒得到 5
 1,608 个在 now。内联路径也归入 run，无法单凭这个比例确定分派本身的耗时。
 本轮移动 0.672 步/秒，Wasm 调用 143.71 秒，像素转换与绘制合计 99.2 毫秒。
 采样后段与独立 MO 测试重叠，结果仅用于定位热点。
+
+### 在 CPU 采样中分离大型函数
+
+Binaryen 默认把只有一个调用者的函数内联，导致前一轮的采样模块中找不到两个
+`infantry_` 函数。新增开发开关只对 RA2 主程序设置单调用者内联阈值 128。
+从独立包编译，复测时使用新输出目录。
+
+```sh
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/limit --target ra2 --development --path-queries --audio-loops --profile-names --limit-inlining -j 8
+printf '{"game":"ra2"}\n' >build/benchmarks/limit/meta.json
+ARMY_CPU_OUT="$PWD/build/benchmarks/limit/cpu.json" ARMY_SAVE="$PWD/build/benchmarks/sov01t-zone.r2save" TEST_STAGE=build/cloudflare/site ARMY_FIXED_CLOCK=1 ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_CENSUS=1 ARMY_GROUND=1 ARMY_ROSTER=1 FOREGROUND=0 MISSION=sov01t.map python3.11 -B tests/render-stage.py build/benchmarks/limit/ra2.wasm 1024x768 >build/benchmarks/limit/cost.log 2>&1
+python3.11 -B tests/army-compare.py --logs build/benchmarks/audio-reverse/base.log build/benchmarks/limit/cost.log
+```
+
+在 777dd925 实验模块中，Wasm code 段的 run 函数体从 258,423 字节减少到 234,698 字节。
+Chrome 固定时钟回放 110 步存活动员兵编号和位置摘要与对照一致。
+峰值第 18 步 4,094 人，排空后 0.515 步/秒。移动阶段 Wasm 调用 172.47 秒，
+像素转换和绘制共 102.4 毫秒。两次回放的采样和并发条件不同，不计算加速比。
+
+| 采样位置 | 样本数 | 占 71,507 个样本的比例 |
+| --- | ---: | ---: |
+| run，包括仍被内联的块 | 41,995 | 58.73% |
+| infantry_00503190 | 5,463 | 7.64% |
+| infantry_00503453 | 489 | 0.68% |
+| audio_0040aa97 | 2,484 | 3.47% |
+| audio_0040ab4c | 789 | 1.10% |
+| processGuest | 4,592 | 6.42% |
+
+这里的两个步兵函数只覆盖特定执行路径。早退和切片边界会重新进入 run。
+应进一步区分 run 内直接执行的热块与走函数表的普通块。发布配置保持原样。
