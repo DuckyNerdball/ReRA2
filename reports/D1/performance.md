@@ -1151,3 +1151,48 @@ Chrome 固定时钟回放 110 步存活动员兵编号和位置摘要与对照�
 
 这里的两个步兵函数只覆盖特定执行路径。早退和切片边界会重新进入 run。
 应进一步区分 run 内直接执行的热块与走函数表的普通块。发布配置保持原样。
+
+### 分离 RA2 热点调度
+
+`tests/dispatch-groups.py` 在临时编译目录内把 761 个热点入口按直接跳转关系分组。
+每个组生成独立 Wasm 函数，入口地址对应的 16 位编号由组编号和组内序号组成。
+额外的 8 MiB 地址表只用于实验。普通块、导入、未覆盖地址仍经过原版调度路径。
+分组改变了指令布局、分支和函数调用次数，样本比例只描述对应的实验模块。
+
+```sh
+python3.11 -B tests/dispatch-groups-check.py
+python3.11 -B tests/dispatch-groups.py build/standalone-src build/benchmarks/grouped -j 8
+python3.11 -B tests/dispatch-groups.py build/standalone-src build/benchmarks/separate -j 8 --separate
+for name in grouped separate; do
+  dir="build/benchmarks/$name"
+  ARMY_CPU_OUT="$dir/cpu.json" ARMY_SAVE="$PWD/build/benchmarks/sov01t-zone.r2save" \
+    TEST_STAGE=build/cloudflare/site ARMY_FIXED_CLOCK=1 ARMY_BURST=1 ARMY_STREAM=1 \
+    ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_CENSUS=1 ARMY_GROUND=1 ARMY_ROSTER=1 \
+    FOREGROUND=0 MISSION=sov01t.map python3.11 -B tests/render-stage.py \
+    "$dir/ra2.wasm" 1024x768 >"$dir/cost.log" 2>&1 || break
+  python3.11 -B tests/army-compare.py --logs build/benchmarks/limit/cost.log "$dir/cost.log" || break
+done
+```
+
+第一版 be29c02d 保留组内所有直接跳转。596 个入口相互连通，所在函数 group_0040dc20
+占 21,915 / 72,495 个样本（30.23%）。run 还有 12,627 个样本（17.42%），
+包含热点路由、普通块查表、切片循环和导入退出，无法视为纯查表时间。
+排空后 0.504 步/秒，对照 0.515。110 步存活动员兵编号和位置摘要一致。
+
+第二版 68814979 按能否从 0x427814 和 0x6ecc17 沿已链接的跳转到达进一步分组。
+跨组时保留原目标 EIP，避免调用者重复递增切片计数。
+独立测试在普通版和两个分组版分别验证非热点地址、反向跳转、嵌套循环、共用入口和切片边界。
+
+第二版 110 步编号和位置摘要与对照一致。排空后 0.502 步/秒，峰值为第 18 步的
+4,094 人。移动阶段 72,492 个 CPU 样本中，部分函数分布如下。
+
+| 函数 | 覆盖范围 | 样本数 | 占比 |
+| --- | --- | ---: | ---: |
+| group_0040dc20 | 寻路可达的 255 个入口 | 16,516 | 22.78% |
+| run | 分组入口、普通分派与切片控制 | 13,152 | 18.14% |
+| infantry_00503190 | 单独编译的步兵通行判断 | 5,865 | 8.09% |
+| group_0041b410 | 引用清理可达的 176 个入口 | 1,256 | 1.73% |
+| group_00548070 | 两组共用的 4 个入口 | 518 | 0.71% |
+
+可达性按已链接的直接边统计，同一入口也可能从普通调度进入。
+两次实验都没有显示移动提速，不纳入发布构建。后续优先分析搜索循环自身与通行判断之间的开销。
