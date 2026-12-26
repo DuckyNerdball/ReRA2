@@ -97,6 +97,7 @@ MOVEMENT_HOT = {
 # calls each base implementation. Guard every virtual call and return by
 # the EIP computed by the translated block, including uncommon receivers.
 ARMY_RANGES = (
+    (0x41ba10,0x41ba32), (0x781d68,0x781f00),  # Object sorting on load.
     (0x674ea0,0x674fef),  # Common to fresh and resumed SOV01 loading.
     (0x4c8460,0x4c86c9), (0x501cb0,0x501cd8), (0x636ba0,0x636be9),
     (0x6d2d10,0x6d3038), (0x468a70,0x468a8a),
@@ -153,6 +154,11 @@ def chained_targets(body, pc, army):
 # Common straight-line portions of the SOV01 infantry removal path.
 # Keep the variable-length reference scan between them in the dispatcher.
 ARMY_TRACES = (
+    # The sort calls a comparator indirectly. Guard its identity before
+    # entering it, and its return address before resuming either scan.
+    (0x781ddc,0x781de9,0x41ba10,0x41ba23,0x781dee),
+    (0x781df4,0x781dfb,0x41ba10,0x41ba23,0x781e00),
+    (0x781eb8,0x781ebc,0x41ba10,0x41ba23,0x781ec1),
     (
         0x6ecc07,0x501cb0,0x4c8460,0x6d2d10,0x636ba0,0x5d3bd0,0x5d3bef,
         0x5d3bf7,0x5d3c08,0x636bb4,0x636bc0,0x636bda,0x636be5,0x6d2d28,

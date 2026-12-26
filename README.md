@@ -20,7 +20,7 @@ node tools/audit-stage.mjs ../source-site --offline --all-choices
 
 ## 本地独立 Wasm 验证包
 
-本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 主程序启用绘制和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
+本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 主程序启用绘制、读档排序和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
 
 ```sh
 node tools/audit-stage.mjs build/local-standalone --all-choices --offline
