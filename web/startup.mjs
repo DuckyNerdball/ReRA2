@@ -75,8 +75,10 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     if (length > highLimit-addr) {
       const tail=Math.ceil(afterDLL/alignment)*alignment
       if (length>0x4000000-tail) {
-        if (session.trace) console.log('Out of guest memory',size)
-        return 0
+        const reused=reuseHeap(free,length,alignment)
+        if(reused)mem.fill(0,reused,reused+length)
+        else if(session.trace)console.log('Out of guest memory',size)
+        return reused
       }
       afterDLL=tail+length
       return tail
@@ -802,4 +804,42 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     await invoke(name)
     await pool.schedule(name==='host!slice')
   }}
+}
+
+// Only on heap exhaustion. Preserve normal allocation order and never
+// coalesce across live allocations, virtual reservations or guest stacks.
+export function reuseHeap(free,size,alignment=16) {
+  function take() {
+    let best=Infinity
+    for(const [length,addresses] of free)
+      if(addresses.length && length>=size && length<best &&
+         (alignment===16 || addresses.some(p=>aligned(p)+size<=p+length)))best=length
+    if(best===Infinity)return 0
+    const addresses=free.get(best)
+    const address=alignment===16?addresses.pop():
+      addresses.splice(addresses.findIndex(p=>aligned(p)+size<=p+best),1)[0]
+    const start=aligned(address)
+    add(address,start-address)
+    add(start+size,address+best-start-size)
+    return start
+  }
+  function aligned(p){return Math.ceil(p/alignment)*alignment}
+  function add(address,length) {
+    if(!length)return
+    if(!free.has(length))free.set(length,[])
+    free.get(length).push(address)
+  }
+  const fit=take()
+  if(fit)return fit
+  const spans=[]
+  for(const [length,addresses] of free)
+    for(const address of addresses)spans.push({address,length})
+  spans.sort((a,b)=>a.address-b.address)
+  free.clear()
+  for(let i=0;i<spans.length;i++){
+    let {address,length}=spans[i]
+    while(spans[i+1]?.address===address+length)length+=spans[++i].length
+    add(address,length)
+  }
+  return take()
 }

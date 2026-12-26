@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {startup} from '../web/startup.mjs'
+import {startup,reuseHeap} from '../web/startup.mjs'
 
 // Reproduce the low-heap gap observed while loading RA2's sidebar.
 const mb=1<<20
@@ -30,3 +30,19 @@ const newer=startup(large,{base:0x400000,executable:'gamemd.exe',launcher:false,
 assert.equal(newer.mem.length,320*mb)
 assert.equal(newer.alloc(160*mb),128*mb)
 assert.equal(newer.alloc(33*mb),0)
+
+// Only adjacent released blocks can form a larger allocation.
+const bins=new Map([[16,[96,16,48]],[32,[128,64]]])
+assert.equal(reuseHeap(bins,80),0)
+assert.equal(reuseHeap(bins,48),48)
+assert.equal(reuseHeap(bins,32),128)
+assert.equal(reuseHeap(bins,16),96)
+assert.equal(reuseHeap(bins,16),16)
+assert.equal(reuseHeap(bins,16),0)
+
+const alignedBins=new Map([[128,[16,176]]])
+assert.equal(reuseHeap(alignedBins,96,64),192)
+assert.equal(reuseHeap(alignedBins,128),16)
+assert.equal(reuseHeap(alignedBins,16),288)
+assert.equal(reuseHeap(alignedBins,16),176)
+assert.equal(reuseHeap(alignedBins,16),0)
