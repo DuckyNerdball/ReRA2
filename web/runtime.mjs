@@ -55,6 +55,7 @@ function display(container,session,signal,settings) {
     const fit=settings.scale==='stretch'?{width,height}:viewport(width,height,canvas.width,canvas.height,settings.scale==='integer')
     canvas.style.width=fit.width+'px'
     canvas.style.height=fit.height+'px'
+    if(!arrow.hidden)syncCursor()
   }
   container.addEventListener('volume',e=>session.setVolumes(e.detail),{signal})
   container.addEventListener('settings',e=>{
@@ -107,6 +108,25 @@ function display(container,session,signal,settings) {
   }
   let position,free=false,unsupported=false
   const locked=()=>document.pointerLockElement===canvas
+  // Native briefing and pause screens stop drawing the battlefield cursor.
+  // Pointer lock also hides the OS cursor, so use the same hotspot as hit testing.
+  const arrow=document.createElement('span')
+  arrow.className='dialog-cursor'
+  arrow.hidden=true
+  arrow.setAttribute('aria-hidden','true')
+  arrow.style.cssText='position:fixed;left:0;top:0;pointer-events:none;z-index:2;filter:drop-shadow(1px 1px 1px black)'
+  arrow.innerHTML='<svg width="22" height="24" viewBox="0 0 22 24"><path fill="#a2d7de" stroke="#11242c" d="M1 1L20 10L12 12L19 20L15 23L8 15L5 21Z"/><path fill="white" d="M2 2L18 10L10 10L6 17Z"/></svg>'
+  container.append(arrow)
+  function syncCursor(box=ui() && target(),rect){
+    arrow.hidden=free || ![268,181].includes(box?.resourceId)
+    if(arrow.hidden)return
+    rect??=canvas.getBoundingClientRect()
+    const x=rect.left+(session.mouseX??canvas.width/2)*rect.width/canvas.width
+    const y=rect.top+(session.mouseY??canvas.height/2)*rect.height/canvas.height
+    arrow.style.transform='translate('+x+'px,'+y+'px)'
+  }
+  session.dialogChanged=()=>syncCursor()
+  signal.addEventListener('abort',()=>arrow.remove(),{once:true})
   function release(){
     if(locked())document.exitPointerLock()
     stopScroll()
@@ -115,6 +135,7 @@ function display(container,session,signal,settings) {
     unsupported=true
     free=false
     canvas.style.cursor=''
+    syncCursor()
   }
   document.addEventListener('pointerlockerror',fallback,{signal})
   document.addEventListener('pointerlockchange',()=>{
@@ -129,6 +150,7 @@ function display(container,session,signal,settings) {
       mouseState(session.keys,{buttons:0})
       stopScroll()
     }
+    syncCursor()
   },{signal})
   signal.addEventListener('abort',()=>{if(locked())document.exitPointerLock()},{once:true})
   function pointer(e) {
@@ -152,6 +174,7 @@ function display(container,session,signal,settings) {
     const [x,y]=locked() && position?position.map(Math.floor):absolute
     session.mouseX=x
     session.mouseY=y
+    if(box.items || !arrow.hidden)syncCursor(box,rect)
     const dx=x-box.x,dy=y-box.y
     const control=box.items?.find(w=>w.visible && !(w.style&0x8000000) &&
       dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)

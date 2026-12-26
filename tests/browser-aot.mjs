@@ -349,6 +349,58 @@ try {
         throw Error('Focus lost during foreground campaign benchmark')
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
+      if(process.env.SIDEBAR_CURSOR==='1') {
+        // Fixture: MISSION=all02s.map SIDEBAR_CURSOR=1, RA2 1024x768.
+        if(samples.at(-1)[0]<100)return
+        const [x,y,w,h,W,H]=await evaluate(`(()=>{
+          const c=document.querySelector('main canvas'),r=c.getBoundingClientRect()
+          return [r.left,r.top,r.width,r.height,c.width,c.height]
+        })()`)
+        const state=()=>evaluate(`(()=>{
+          const a=document.querySelector('.dialog-cursor'),r=a.getBoundingClientRect()
+          return [!!document.pointerLockElement,r.width>0,r.left,r.top]
+        })()`)
+        async function click(px,py) {
+          for(const [type,buttons] of [['mouseMoved',0],['mousePressed',1],['mouseReleased',0]]){
+            await call('Input.dispatchMouseEvent',{type,x:px,y:py,button:buttons || type==='mouseReleased'?'left':'none',buttons,clickCount:1})
+            await delay(130)
+          }
+        }
+        const bx=x+w-100*w/W,by=y+29*h/H
+        // Headless Chrome rejects pointer lock. Emulate only the browser lock
+        // transition, leaving the native menu and all input handlers intact.
+        await evaluate(`(()=>{
+          const c=document.querySelector('main canvas')
+          c.requestPointerLock=()=>{
+            Object.defineProperty(document,'pointerLockElement',{configurable:true,value:c})
+            document.dispatchEvent(new Event('pointerlockchange'))
+          }
+          document.exitPointerLock=()=>{
+            delete document.pointerLockElement
+            document.dispatchEvent(new Event('pointerlockchange'))
+          }
+        })()`)
+        await click(bx,by)
+        await delay(800)
+        if(!(await state())[1])await click(bx,by)
+        await until(async()=>(await state())[1],6)
+        const [lock,visible,cx,cy]=await state()
+        assert(lock && visible)
+        assert(Math.abs(cx-bx)<4 && Math.abs(cy-by)<4)
+        const rx=x+w-85*w/W,ry=y+h-54*h/H
+        await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:rx,y:ry,button:'none',buttons:0})
+        await delay(150)
+        const [,,mx,my]=await state()
+        assert(Math.abs(mx-rx)<4 && Math.abs(my-ry)<4)
+        await click(rx,ry)
+        await delay(800)
+        await until(async()=>(await state())[1]===false,5)
+        assert((await state())[0])
+        const tick=await evaluate('framesSeen.at(-1)[0]')
+        await until(()=>evaluate('framesSeen.at(-1)[0]>'+tick),5)
+        console.log('Briefing cursor and Resume OK')
+        return samples
+      }
       if(process.env.RIGHT_DRAG==='1') {
         const [tick,,stats]=samples.at(-1)
         if(!positioned) {

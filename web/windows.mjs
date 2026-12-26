@@ -33,6 +33,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
   function destroy(w) {
     for (const c of w.children??[]) windows.delete(c.hwnd)
     windows.delete(w.hwnd)
+    if(w.items)session.dialogChanged?.()
     for (const [key,t] of timers) if (!windows.has(t.hwnd) && t.hwnd) timers.delete(key)
     if (active===w.hwnd) active=w.parent
     if (!windows.has(focus)) focus=active
@@ -177,6 +178,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
       if (resourceId) session.event?.('dialog:'+resourceId)
       invalidate(box)
       for (const w of box.items) invalidate(w)
+      session.dialogChanged?.()
       session.onDialog?.(box,post)
       pump()
     })
