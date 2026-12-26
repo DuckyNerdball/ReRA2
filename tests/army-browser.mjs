@@ -67,9 +67,9 @@ export async function restoreArmy(files,session) {
         edges[pair]=(edges[pair]||0)+1
       }
     }
-    if(frame===results.frame)return
+    if(frame===results.frame){move?.pump?.(frame,x);return}
     results.frame=frame
-    move??=movement(host,frame,10000,record)
+    move??=movement(host,frame,10000,record,session.armyBurst)
     if(move(frame)){
       results.done=true
       results.timings={...session.timings}

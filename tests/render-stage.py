@@ -56,8 +56,13 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         shutil.copyfile(os.environ['ARMY_SAVE'],stage/'army.bin')
         shutil.copyfile('tests/army-browser.mjs',stage/'army-browser.mjs')
         (stage/'conscript-move.mjs').write_text(Path('tests/conscript-move.mjs').read_text().replace('../web/','./'))
+        queue=stage/'mission-queue.mjs'
+        queue.unlink()
+        shutil.copyfile('web/mission-queue.mjs',queue)
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
+        if os.environ.get('ARMY_BURST')=='1':
+            text=text.replace('  if (campaign) await installCampaign','  session.armyBurst=true\n  if (campaign) await installCampaign')
         for marker,hook in [
             ('  if (campaign) await installCampaign', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session)"),
             ('      if(pc===0x20504 && stats)', '      if(!meta.launcher && !session.campaignPoll)session.measureArmy(host,x,pc,host.get(address))')

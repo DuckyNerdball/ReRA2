@@ -44,9 +44,17 @@ export function missionQueue(game,{mem,get,put},house) {
   function applyBatch(frame,inputs,control,validTarget) {
     write(frame,control.orders(inputs,validTarget))
   }
-  function write(frame,orders) {
+  // Refill behind the last item while the local event pump is copying it.
+  // Never move the consumer cursor or overwrite the outstanding event.
+  function refill(frame,orders) {
+    const head=get(q+4)
+    check(game==='ra2' && get(q)===1 && head<capacity &&
+      (head+1)%capacity===cursor && get(slot(head)+3)===frame && mem[slot(head)+2]===house)
+    write(frame,orders.map(({op,unit,target})=>({op,unit,target,house})),1)
+  }
+  function write(frame,orders,pending=0) {
     check(Number.isInteger(frame) && frame>0 && frame<=0xffffffff)
-    check(!get(q) && get(q+4)===cursor && get(q+8)===cursor && orders.length<=capacity)
+    check(get(q)===pending && (get(q+4)+pending)%capacity===cursor && get(q+4)<capacity && get(q+8)===cursor && orders.length<=capacity-pending)
     for(const order of orders)validate(order)
     for(const {op,unit,target,house} of orders){
       const p=slot(cursor)
@@ -65,7 +73,7 @@ export function missionQueue(game,{mem,get,put},house) {
       cursor=(cursor+1)%capacity
     }
     put(q+8,cursor)
-    put(q,orders.length)
+    put(q,pending+orders.length)
   }
-  return {take,apply,applyBatch}
+  return {take,apply,applyBatch,refill}
 }

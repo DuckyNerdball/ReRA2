@@ -466,3 +466,31 @@ RAF 采到大幅变化分别为 28.66、28.04 次/秒。尤里遭遇战、RA2 SO
 | 现有调度 | 27.68 | 47.80 | 16.94 | 1.63 |
 
 各测一次，现有调度末段与下一次测试启动重叠。无提速证据，撤回统一索引。
+
+### SOV01T 万人同一步提交
+
+原先每步发 128 条，至第 86 步才排空。新增独立压测模式，在 RA2 引擎从
+128 项本地队列复制到 16,384 项执行队列时，检查返回点 0x623a57 和已复制的事件，
+剩余一项时从队尾补入最多 127 条。保留引擎的复制、计时和执行过程。原有分批测试仍可用。
+只在隔离存档测试中启用，普通游戏和联网不会自动补入命令。
+
+在项目根目录使用已导出的独立模块和匹配的本地测试存档运行：
+
+```sh
+(
+  set -e
+  d=$(mktemp -d build/army-test.XXXXXX)
+  trap 'unlink "$d/ra2.wasm"; unlink "$d/meta.json"; rmdir "$d"' EXIT
+  ln build/source-wasm/ra2.wasm "$d/ra2.wasm"
+  echo '{"game":"ra2","launcher":false}' > "$d/meta.json"
+  TEST_STAGE=build/source-site ARMY_SAVE=build/benchmarks/sov01t-10000.r2save \
+    ARMY_BURST=1 MISSION=sov01t.map SAMPLE_MS=0 \
+    python3 -B tests/render-stage.py "$d/ra2.wasm" 1024x768
+)
+```
+
+Chrome 无头、速度 4。第 7 步从 10,016 名动员兵中取 10,000 人，逐项核对复制后
+的类型、步号、单位 ID 和目的地。第 8 步观测到两个队列均为空，耗时 804 毫秒。
+之后 30 步为 4.02 步/秒，延长至第 116 步，排空后 108 步平均 1.61 步/秒。
+第 15 步单步位移峰值 640 人。第 116 步存活 9,987 人，当步 130 人位移，累计
+751 人位移。队列清空不能证明全部单位成功寻路。尚未达到万人同时移动和 30 步/秒。
