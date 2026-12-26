@@ -370,6 +370,46 @@ NEIGHBOR = tuple(sorted(pc for pc in MOVEMENT_HOT if 0x42769f <= pc <= 0x427757)
 ) + tuple(sorted(pc for pc in MOVEMENT_HOT if 0x427767 <= pc <= 0x427814))
 
 
+# Straight-line portions of the infantry passability check. Keep the two
+# invocations of the same helper distinct, including their return addresses.
+INFANTRY_PREFIX = (
+    0x503190,0x5031cd,0x47a130,0x47a153,0x5031f7,0x503239,0x503267,
+    0x476ac0,0x476acc,0x548070,0x548084,0x54808b,0x5480a5,0x476b12,
+    0x503277,0x47a130,0x47a153,0x50327e,0x5032ae,0x5032d0,
+    0x4c8730,0x4c878c,0x4c8795,0x4c879d,0x4c87a5,0x4c87de,0x4c87ff,
+    0x4c88d8,0x4c88f6,0x4c88fe,0x4c892e,0x5032ec,0x5032fb,0x503304,
+    0x50333a,0x503344,0x50334d,0x55a740,0x55a75a,0x55a785,0x55a79d,
+    0x55a7b8,0x55a7d2,0x55a7dd,0x50335a,0x50337c,0x503425,0x503441,
+)
+INFANTRY_OCCUPANT = ARMY_TRACES[0] + (
+    0x50363e,0x509800,0x503645,0x50370f,0x594770,0x594781,0x50371a,
+    0x503735,0x4e5580,0x4e558b,0x6c7430,0x4e5590,0x4e5594,0x4e5598,
+    0x503741,0x50380c,0x509800,0x503813,0x50381d,0x5038a3,0x5038b7,
+    0x71dea0,0x5038c3,
+)
+
+# These translations use only GPRs, EIP and arithmetic flags. Recheck the
+# bodies before using a partial register file. Guest stores remain immediate.
+INFANTRY_PCS = set(INFANTRY_PREFIX + INFANTRY_OCCUPANT)
+INFANTRY_DIGEST = '638aa257d06a9c2d1792e17cd446ed775aeceb2de681e684d0099c17eaeddc88'
+
+
+def register_trace(trace):
+    # A separate function gives LLVM a non-escaping local register file
+    # and a single exit. Never reuse state from a previous cell or call.
+    name = f'infantry_{trace[0]:08x}'
+    lines = [f'static __attribute__((noinline)) int {name}(X86 *state, uint32_t &last) {{',
+             'X86 local;', 'constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
+             '__builtin_memcpy(&local,state,bytes);', 'int count;']
+    for i, pc in enumerate(trace):
+        lines.append(f'hot_{pc:08x}(&local); last={pc}; count={i+1};')
+        if i+1 < len(trace):
+            lines.append(f'if(local.eip!={trace[i+1]}) goto done;')
+    lines.extend(['done:', '__builtin_memcpy(state,&local,bytes);', 'return count;', '}'])
+    case = f'if(i<={8192-len(trace)}) {{i+={name}(&cpu,previous)-1; continue;}}'
+    return '\n'.join(lines), case
+
+
 def region_cases(region, outgoing):
     # Reserve the longest reachable path once. Even for an unexpected
     # callee, an omitted branch or a backedge, charge only executed blocks.
@@ -450,7 +490,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
+            if pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -499,6 +539,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.insert(index, f'if(i<={8192-budget}) {{uint32_t last; int n=path_check(&cpu,last); if(n) {{previous=last; i+=n-1; continue;}}}}')
             continue
         cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
+    if path_queries and hot.issuperset(INFANTRY_PCS):
+        source = ''.join(guarded[pc] for pc in sorted(INFANTRY_PCS))
+        if sha256(source.encode()).hexdigest() != INFANTRY_DIGEST:
+            raise ValueError('changed infantry register trace')
+        for trace in (INFANTRY_PREFIX, INFANTRY_OCCUPANT):
+            function, case = register_trace(trace)
+            functions.append(function)
+            cases.insert(cases.index(f'case {trace[0]}: L{trace[0]}:')+1, case)
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')

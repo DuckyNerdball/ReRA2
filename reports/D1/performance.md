@@ -922,3 +922,30 @@ recomp_watch 记录写入范围，忽略入口 ESP 以下 512 字节内的临时
 251,394 对执行块数不同。未观察到 EAX 或标志位差异。不能只按搜索编号和地格缓存
 返回值。后续应先限定无外部写入的分支，验证全部输入和栈副作用，并保持执行块计数。
 排空后诊断版 0.367 步/秒，对照 0.396 步/秒。计数器只在临时构建中启用。
+
+### SOV01T 步兵通行检查的局部寄存器
+
+开发开关 `--path-queries` 在 0x503190 和 0x503453 入口分别尝试连续执行
+48 和 58 个块。两条路径分别编译为独立函数，复制通用寄存器、EIP 和算术标志，
+让编译器消除中间状态的重复读写。按源码摘要限定适用块，逐条执行客机内存写入，
+逐块核对下一地址。分支偏离时写回当前状态、上一块地址与实际消耗的预算。
+没有缓存地格的通行结果。剩余切片不足时沿用原调度。
+
+在独立源码包内更新 `tools/hot_blocks.py` 后执行以下命令。额外运行
+`tests/path-traces.py`、`tests/hot_blocks.py` 和 `tests/detach-miss.py` 均通过。
+路径测试用合成寄存器和存储验证每个退出位置与切片边界。
+
+```sh
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/infantry-reg \
+  --target ra2 --development --path-queries -j 6
+ARMY_GROUND=1 ARMY_FORMATION=1 ARMY_CENSUS=1 python3.11 -B tests/army-compare.py \
+  build/source-wasm/ra2.wasm build/benchmarks/infantry-reg/ra2.wasm \
+  --save build/benchmarks/sov01t-zone.r2save
+```
+
+Node 固定时钟单独运行实验版为 0.436 步/秒。另用两个独立目录同期启动同样的
+两份回放，以 `tests/army-compare.py --logs` 核对。排空后正式版 0.370、开发版
+0.416 步/秒，本轮吞吐高 12.3%。两者 110 步 E2 编号和位置摘要均匹配，
+第 18 步位移峰值 4,094 人，累计移动 6,309 人，末步位移 2,616 人，待发命令为零。
+对照包含开发开关下其他优化，单次并行采样受 CPU 调度影响，无法独立归因。
+未验证浏览器增益，未达到 30 步/秒或万人同时移动，未更改发布模块。

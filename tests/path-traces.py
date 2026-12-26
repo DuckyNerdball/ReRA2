@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
-from hot_blocks import HOT, PATH_TRACES, army_blocks, trace_cases, region_cases
+from hot_blocks import (HOT, PATH_TRACES, army_blocks, trace_cases, region_cases,
+                        INFANTRY_PREFIX, INFANTRY_OCCUPANT, register_trace)
 
 parts = {'path.cpp':sorted({pc for trace in PATH_TRACES for pc in trace})}
 hot = HOT | army_blocks(parts)
@@ -80,7 +81,55 @@ void test(){
     }
 }
 }""")
-source.append('int main(){region::test();'+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+# Force a deviation at every position, including each distinct occurrence
+# of a repeated helper. Model stores outside the local register file too.
+source.append('#include <cstdint>')
+for index, trace in enumerate((INFANTRY_PREFIX, INFANTRY_OCCUPANT)):
+    function, case = register_trace(trace)
+    source.append(f'namespace infantry{index} {{')
+    source.append('constexpr uint32_t path[]={' + ','.join(map(str,trace)) + ',0};')
+    source.append("""
+    struct X86 { uint32_t r[8], eip, flags[6], eflags_df, sentinel; };
+    unsigned calls, stop, memory;
+    void run(X86 *c,uint32_t pc) {
+        assert(c->eip==pc && path[calls]==pc);
+        c->r[7]+=pc;
+        c->flags[5]^=pc;
+        memory+=++calls;
+        c->eip=calls==stop ? 1 : path[calls];
+    }
+    """)
+    for pc in sorted(set(trace)):
+        source.append(f'void hot_{pc:08x}(X86 *c) {{run(c,{pc});}}')
+    source.append(function)
+    source.append(f'constexpr unsigned n={len(trace)};')
+    source.append("""
+    void test(){
+        for(unsigned budget=1;budget<=n+1;budget++)for(stop=1;stop<=n+1;stop++){
+            X86 cpu{};
+            cpu.eip=path[0]; cpu.r[7]=47; cpu.flags[5]=5;
+            cpu.eflags_df=1; cpu.sentinel=123;
+            calls=memory=0;
+            uint32_t previous=0;
+            int i=8192-budget;
+            for(;i<8192;++i){
+                if(calls)break;
+    """ + case + """
+                previous=cpu.eip;
+                run(&cpu,previous);
+            }
+            const unsigned count=budget<n ? 1 : stop>n ? n : stop;
+            assert(calls==count && i==8192-budget+count);
+            assert(previous==path[count-1] && cpu.eip==(count==stop?1:path[count]));
+            assert(memory==count*(count+1)/2);
+            unsigned sum=47, flags=5;
+            for(unsigned j=0;j<count;++j){ sum+=path[j]; flags^=path[j]; }
+            assert(cpu.r[7]==sum && cpu.flags[5]==flags);
+            assert(cpu.eflags_df==1 && cpu.sentinel==123);
+        }
+    }
+    }""")
+source.append('int main(){region::test();infantry0::test();infantry1::test();'+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))
