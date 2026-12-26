@@ -7,14 +7,15 @@ const file=path=>new URL('..'+path,import.meta.url)
 const types={'.mjs':'text/javascript','.wasm':'application/wasm','.json':'application/json',
   '.png':'image/png','.html':'text/html'}
 
-function serve(req) {
+function serve(req,peer) {
   const path=new URL(req.url).pathname
   if(path==='/')return new Response('<!doctype html><title>RTC</title>',{headers:{'Content-Type':'text/html'}})
   if(!/^\/[\w./-]+$/.test(path))return new Response(null,{status:404})
   let source=file('/build/local-standalone'+path)
+  if(peer && path===peer.path)source=peer.source
   if(/^\/[\w-]+\.mjs$/.test(path)&&existsSync(file('/web'+path)))source=file('/web'+path)
   if(['/observe.mjs','/sim-rng.mjs'].includes(path))source=file('/tools'+path)
-  if(path==='/rtc-game.mjs')source=file('/tests'+path)
+  if(['/rtc-game.mjs','/pointer-route.mjs'].includes(path))source=file('/tests'+path)
   const stat=statSync(source,{throwIfNoEntry:false})
   if(!stat?.isFile())return new Response(null,{status:404})
   const headers={'Content-Type':types[extname(path)]||'application/octet-stream','Cache-Control':'no-store'}
@@ -32,10 +33,10 @@ function serve(req) {
   return new Response(body,{headers,status:range?206:200})
 }
 
-export async function rtcStage() {
+export async function rtcStage(peer) {
   const mf=new Miniflare({
     cf:false,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
-    durableObjects:{DIRECTORY:'Directory',ROOM:'Room'},serviceBindings:{STAGE:serve},
+    durableObjects:{DIRECTORY:'Directory',ROOM:'Room'},serviceBindings:{STAGE:req=>serve(req,peer)},
     outboundService:()=>{throw Error('unexpected external request')},
     script:readFileSync(file('/worker/online.mjs'),'utf8').replace('export default {','const worker={')+`
       export default {fetch(req,env) {

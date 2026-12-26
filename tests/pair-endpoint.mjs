@@ -1,3 +1,4 @@
+import {pointerRoute} from './pointer-route.mjs'
 import {frameSample} from './frame-input.mjs'
 import {missionQueue} from '../web/mission-queue.mjs'
 import {bindAtSpawn} from '../web/seat-control.mjs'
@@ -10,13 +11,14 @@ export function directBattle(game) {
     speed:4,credits:10000,units:10,shortGame:true,crates:false,superWeapons:false,redeploy:true,
     players:[{country:0,color:2},{country:3,color:1,ai:1}]}
 }
-export function splitFixture(game) {
+export function splitFixture(game,pointer=false) {
+  if(pointer)return game==='yuri'?{deploy:346,end:480,target:30068}:{deploy:74,end:240}
   return game==='yuri'?{deploy:350,end:480,target:30068}:{deploy:40,end:240}
 }
 
-export function endpoint(game,host,seeds,local) {
+export function endpoint(game,host,seeds,local,session) {
   const sample=frameSample(game,host,seeds)
-  const fixture=local===undefined?undefined:splitFixture(game)
+  const fixture=local===undefined?undefined:splitFixture(game,!!session)
   let control,actors,queue,frame=0,pending=[]
   return ()=>{
     if(local!==undefined&&!control&&seeds.length===2)
@@ -28,6 +30,7 @@ export function endpoint(game,host,seeds,local) {
       return
     }
     frame=row.frame
+    if(session)row.nextId=host.get(host.get(game==='yuri'?0xa8b230:0xa3d290)+0x214)
     queue??=missionQueue(game,host,local??0)
     if(local!==undefined) {
       assert(control,'missed spawn')
@@ -44,14 +47,29 @@ export function endpoint(game,host,seeds,local) {
             row.bases.push({seat,id:get(p+16),x:get(pos),y:get(pos+4),health:get(p+108)})
         }
       }
-      if(game==='yuri'&&frame===5&&local===0)pending.push({op:'move',unit:actors[0],target:fixture.target})
+      if(session) {
+        const event=pointerRoute(game,local,frame)
+        if(event) {
+          const [type,x,y]=event
+          const win=[...host.ui.windows.values()].find(w=>w.w===1024 && w.h===768)
+          session.mouseX=x
+          session.mouseY=y
+          session.keys=type==='down'?new Set([1]):new Set()
+          host.ui.post(win.hwnd,{move:0x200,down:0x201,up:0x202}[type],Number(type==='down'),y<<16|x)
+        }
+      }
+      if(!session&&game==='yuri'&&frame===5&&local===0)pending.push({op:'move',unit:actors[0],target:fixture.target})
       if(frame===fixture.deploy) {
         if(fixture.target){
           const {x,y}=row.actors[0]
           assert.equal(Math.floor(y/256)*1000+Math.floor(x/256),fixture.target)
         }
-        assert.equal(pending.length,0)
-        pending.push({op:'deploy',unit:actors[local],target:0})
+        const deploy={op:'deploy',unit:actors[local],target:0}
+        if(session)assert.deepEqual(pending,[deploy])
+        else {
+          assert.equal(pending.length,0)
+          pending.push(deploy)
+        }
       }
     }
     const response=once(process,'message')

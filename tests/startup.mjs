@@ -243,6 +243,7 @@ async function execute(dir) {
     _emscripten_throw_longjmp() { throw Error('longjmp unsupported') }}
   const x = new WebAssembly.Instance(new WebAssembly.Module(file('debug.wasm')),{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}}).exports
   x._initialize?.()
+  if(pair?.pointer && !meta.launcher)x.enablePeerFeedback()
   const host = startup(x,meta,file('pe.bin'),files,session)
   if (!meta.launcher) events.push('imports','entry:'+'0x'+meta.entry.toString(16))
   if (!meta.launcher) extra=extensions(dir,x.memory,host.mem.byteOffset,meta.imports,host.ui.callbacks)
@@ -252,7 +253,7 @@ async function execute(dir) {
   const tracePath = !meta.launcher && process.env.SIM_TRACE
   const record=!meta.launcher && process.env.FRAME_LOG &&
     (await import('./frame-input.mjs')).frameInput(game,host,process.env.FRAME_LOG,source,seeds)
-  const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds,pair.local)
+  const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds,pair.local,pair.pointer?session:undefined)
   const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick

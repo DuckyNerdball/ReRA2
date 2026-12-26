@@ -214,6 +214,7 @@ async function execute({parent,child},session,files,signal) {
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
     const sync=!meta.launcher && session.sync
+    if(sync)x.enablePeerFeedback?.()
     const stats=!meta.launcher && session.timings
     const budgetMs=4
     let deadline=performance.now()+budgetMs

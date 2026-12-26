@@ -26,3 +26,9 @@ Chrome 本机两端均为 host/host。RA2 的 240 帧、Yuri 的 480 帧分别�
 ### 出生时绑定本地玩家
 
 Yuri 在生成单位之前销毁并重建第一组阵营。双实例改为在两次随机初始化之后、第一个车辆出现且模拟帧为 0 时绑定最终阵营。两款游戏在 Node direct 与 Chrome WebRTC 重跑后逐帧一致，部署结果不变，新的模拟摘要见 [spawn.jsonl](spawn.jsonl)。第 30 帧两端画布不同，仍需用实际选中和部署操作确认视角。上面的 direct.jsonl 仅记录旧版首帧绑定。
+
+### 鼠标选中和展开
+
+从 build/drag-{ra2,yuri} 分别运行 python3 tools/peer_build.py build/drag-GAME build/peer-GAME，再运行 node tests/pair.mjs build/peer-GAME pointer 和 node tests/rtc-pair.mjs GAME pointer（GAME 替换为 ra2 或 yuri）。[记录](pointer.jsonl) 来自 Node，Chrome 同机 WebRTC 两端通过合成指针事件生成相同指令、基地和逐帧摘要。RA2 第 74 帧双方展开，Yuri 第一辆车先移动，两端第 346 帧展开。检查包含场景下一对象编号。
+
+遭遇战里的移动提示动画会占用全局编号，导致两端后续建筑编号不同。测试构建仅在同步时对该动画的创建和清理使用联机分支。尚未验证真人跨机、结算或 TURN，未发布测试构建。

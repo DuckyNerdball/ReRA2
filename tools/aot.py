@@ -103,7 +103,27 @@ def generate(cache, src, extra=()):
     print(cache, len(pcs), 'unique blocks', flush=True)
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False):
+def move_feedback(src, parts, game, tmp):
+    # Direct matches use a skirmish session. Only the local MoveFlash
+    # constructor and cleanup must see multiplayer semantics: the marker
+    # goes to the local animation list without spending a scenario ID.
+    mode, sites = {
+        'ra2': (0xa3d298, (0x4c6b8f, 0x4c6c06)),
+        'yuri': (0xa8b238, (0x4d7f2e, 0x4d7fa6)),
+    }[game]
+    owner, = [name for name, pcs in parts.items() if sites[1] in pcs]
+    text = (src/owner).read_text()
+    for pc in sites:
+        read = f'rd32(0x{mode:x}u);  /* {pc:08x} MOV EAX,'
+        if text.count(read) != 2:
+            raise ValueError(f'unexpected MoveFlash translation at {pc:x}')
+        text = text.replace(read, 'peerFeedback ? 1u : '+read)
+    patched = Path(tmp)/owner
+    patched.write_text('extern bool peerFeedback;\n'+text)
+    return patched
+
+
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
     exports = EXPORTS
     if render_probe:
@@ -133,6 +153,15 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False)
             specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp))
             src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
+        if peer:
+            meta = json.loads((dest/'meta.json').read_bytes())
+            if meta['launcher'] or fast_ra2:
+                raise ValueError('expected an unmodified main translation')
+            patched = move_feedback(src, parts, meta['game'], tmp)
+            paths[paths.index(src/patched.name)] = patched
+            with main.open('a') as output:
+                output.write('\nbool peerFeedback = false;\nextern "C" void enablePeerFeedback() { peerFeedback = true; }\n')
+            exports = exports + ['enablePeerFeedback']
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
                         '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),

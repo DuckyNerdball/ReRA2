@@ -1,3 +1,4 @@
+import {pointerRoute} from './pointer-route.mjs'
 import {onlineRoom} from './online-room.mjs'
 import {matchSession} from './match-session.mjs'
 import {lockstep} from './lockstep.mjs'
@@ -7,16 +8,28 @@ import {browserStore,preferences} from './files.mjs'
 import {observer} from './observe.mjs'
 import {rngState} from './sim-rng.mjs'
 
+function pointer(box,type,x,y) {
+  const canvas=box.querySelector('canvas')
+  const r=canvas.getBoundingClientRect()
+  canvas.dispatchEvent(new PointerEvent('pointer'+type,{
+    clientX:r.left+(x+.5)*r.width/canvas.width,
+    clientY:r.top+(y+.5)*r.height/canvas.height,
+    pointerType:'mouse',pointerId:1,isPrimary:true,bubbles:true,
+    button:type==='move'?-1:0,buttons:type==='down'?1:0
+  }))
+}
+
 async function hash(value) {
   const bytes=new TextEncoder().encode(JSON.stringify(value))
   return new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)).toHex()
 }
 export async function verify(game,seeds,fixture,campaign) {
   const index=await (await fetch('/versions.json')).json()
-  const build=index[game].workingSet,map=await hash([index[game].saves.content,campaign.map])
+  const build=fixture.peerBuild??index[game].workingSet,map=await hash([index[game].saves.content,campaign.map])
   const config={game,build,map,rules:await hash([campaign,seeds]),mods:[],players:['host','guest'],
     seed:seeds[1],first:1,delay:1}
   const rooms=[],clients=[],sessions=[],history=[[],[]],signals=[],boxes=[],syncs=[]
+  const inputs=[]
   let failure,phase='init'
   const fail=e=>{failure??=e.message??e}
   async function until(label,test) {
@@ -60,7 +73,9 @@ export async function verify(game,seeds,fixture,campaign) {
         if(!actors.every(Boolean))throw Error('missing MCV '+JSON.stringify([...roster.values()].slice(0,4)))
         const rng=rngState(game,get)
         const objects=groups.map((list,k)=>list.map(v=>k===3?[v[1],v[3]]:v.slice(1,5)))
-        const row={frame,hash:hash([objects,rng]),actors:actors.map(id=>roster.get(id))}
+        const row={frame,hash:hash([objects,rng])}
+        if(fixture.pointer)row.nextId=get(get(game==='yuri'?0xa8b230:0xa3d290)+0x214)
+        row.actors=actors.map(id=>roster.get(id))
         if(frame===fixture.deploy||frame===fixture.end) {
           row.bases=[]
           for(const [p,health,x,y] of groups[2]) {
@@ -69,8 +84,12 @@ export async function verify(game,seeds,fixture,campaign) {
           }
         }
         history[i].push(row)
-        if(i===0&&fixture.target&&frame===5)pending.push({op:'move',unit:actors[0],target:fixture.target})
-        if(frame===fixture.deploy)pending.push({op:'deploy',unit:actors[i],target:0})
+        if(!fixture.pointer&&i===0&&fixture.target&&frame===5)pending.push({op:'move',unit:actors[0],target:fixture.target})
+        if(fixture.pointer) {
+          const event=pointerRoute(game,i,frame)
+          if(event)pointer(box,...event)
+          if(pending.length)inputs.push({frame,seat:i,commands:structuredClone(pending)})
+        } else if(frame===fixture.deploy)pending.push({op:'deploy',unit:actors[i],target:0})
       }})
     const play=Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio})
     await launch({id:game,index,store,signal,run:play,container:box,campaign,options(){}})
@@ -90,8 +109,12 @@ export async function verify(game,seeds,fixture,campaign) {
     const rows=history.map(h=>h.slice(0,fixture.end))
     for(const row of rows.flat())row.hash=await row.hash
     const diff=rows[0].findIndex((r,i)=>JSON.stringify(r)!==JSON.stringify(rows[1][i]))
-    if(diff!==-1)throw Error('divergence '+(diff+1)+' '+JSON.stringify(rows.map(h=>h[diff])))
-    return {game,build,frames:fixture.end,initial:rows[0][0].actors,bases:rows[0].at(-1).bases,
+    if(diff!==-1)throw Error('divergence '+(diff+1)+' '+JSON.stringify(rows.map(h=>{
+      const {hash,nextId,bases}=h[diff]
+      return [hash.slice(0,8),nextId,bases?.map(b=>[b.id,b.x,b.y,b.health])]
+    })))
+    inputs.sort((a,b)=>a.frame-b.frame||a.seat-b.seat)
+    return {inputs,game,build,frames:fixture.end,initial:rows[0][0].actors,bases:rows[0].at(-1).bases,
       simulation:await hash(rows[0]),paths:stats.map(s=>[s.localType,s.remoteType])}
   } finally {signals.forEach(c=>c.abort());clients.forEach(c=>c.close())}
 }
