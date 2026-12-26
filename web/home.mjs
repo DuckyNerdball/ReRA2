@@ -146,7 +146,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     get('main').replaceChildren(session.container)
     if (campaign?.kind==='new' || campaign?.kind==='skirmish') {
       session.container.dataset.game=id
-      session.container.dataset.loading=text('正在载入战场','Loading battlefield')+' · '+names[id]
+      session.container.dataset.loading=campaign.kind==='new'
+        ? text('正在载入战役','Loading campaign')+' · '+campaign.mission.replace(/\.map$/i,'').toUpperCase()
+        : text('正在载入遭遇战','Loading skirmish')+' · '+names[id]
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       const sync=bind?.(signal)

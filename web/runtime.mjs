@@ -27,7 +27,22 @@ async function packageData(id,config,module,signal) {
   return {parent,child,server:new Uint8Array(server)}
 }
 
+// The splash and empty shell both paint non-black frames. Direct starts
+// first request load[md].mix after the shell, then paint the actual map art.
+// A few intermediate frames contain only a cursor or a short status line.
+export function loadingArt(bytes,w,h,pitch) {
+  let lit=0
+  for(let y=8;y<h;y+=16){
+    for(let x=8;x<w;x+=16){
+      const offset=y*pitch+2*x
+      if((bytes[offset] || bytes[offset+1]) && ++lit>=32)return true
+    }
+  }
+  return false
+}
+
 function display(container,session,signal,settings) {
+  session.waitForMap=!!container.dataset.loading
   const canvas=document.createElement('canvas')
   canvas.tabIndex=0
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
@@ -62,15 +77,19 @@ function display(container,session,signal,settings) {
       resize()
       canvas.focus()
     }
+    if(session.waitForMap){
+      if(!session.inBattle?.() && !(session.mapArt && loadingArt(bytes,w,h,pitch)))return
+      // Fill every pixel on the first visible present even for partial blits.
+      session.waitForMap=false
+      area=undefined
+    }
     const stats=session.timings
     const before=stats?performance.now():0
     const dirty=update(bytes,pitch,area)
     const converted=stats?performance.now():0
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
-      // Initial primary clears are black. Reveal the guest's own splash
-      // and scenario progress as soon as it paints, before simulation starts.
-      if (container.dataset.loading && bytes.some(b=>b!==0)) delete container.dataset.loading
+      if (container.dataset.loading) delete container.dataset.loading
     }
     if (stats) {
       if(accelerated)stats.simdPresents++
@@ -340,6 +359,10 @@ async function execute({parent,child},session,files,signal) {
       }
       const begin=stats?performance.now():0
       const pc=x.run(session.now()), name=meta.imports[pc]
+      if (session.waitForMap && !session.mapArt && !meta.launcher &&
+          (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA')){
+        session.mapArt=/(?:^|[\\/])load(?:md)?\.mix$/i.test(host.str(host.arg(0)))
+      }
       if (stats) stats.wasmMs+=performance.now()-begin
       if(pc===0x20504 && stats)session.drawSlice?.()
       if(sync) {

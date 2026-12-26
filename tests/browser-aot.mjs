@@ -527,6 +527,17 @@ try {
     console.log({profile,mission,first:frames[0][0],last:frames.at(-1)[0],updates:frames.length,
       elapsed,updatesPerSecond:1000*(frames.length-1)/elapsed})
   }
+  if(process.env.FIRST_PAINT)await evaluate(`(()=>{
+    const proto=CanvasRenderingContext2D.prototype,put=proto.putImageData
+    proto.putImageData=function(...args){
+      const result=put.apply(this,args)
+      if(this.canvas.closest('main [data-loading]')){
+        window.firstBattlePaint=this.canvas.toDataURL()
+        proto.putImageData=put
+      }
+      return result
+    }
+  })()`)
   if (process.env.SKIRMISH==='1') {
     await openGame()
     await click(await evaluate(`(()=>{
@@ -569,6 +580,11 @@ try {
   } else if (mission) await campaign()
   else await roundTrip()
   assert(await evaluate("!document.querySelector('main [data-loading]')"))
+  if(process.env.FIRST_PAINT){
+    const png=await evaluate('window.firstBattlePaint')
+    assert(png,'No loading frame captured')
+    await writeFile(process.env.FIRST_PAINT,Buffer.from(png.split(',')[1],'base64'))
+  }
   const fit=await evaluate(`(()=>{
     const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
     return [c.width,c.height,r.x,r.y,r.width,r.height,innerWidth,innerHeight]
