@@ -1,4 +1,12 @@
-// Two-house diagnostic for the pinned skirmish builds. Bind once at tick 1.
+// Yuri discards a preliminary house list during loading. The first vehicle
+// identifies the final list, before the engine centers the tactical view.
+export function bindAtSpawn(game,host,local) {
+  const yr=game==='yuri'
+  if(host.get((yr?0x8b4108:0x866198)+16)===0)return
+  if(host.get(yr?0xa8ed84:0xa40d2c)!==0)throw Error('Missed spawn window')
+  return seatControl(game,host,local)
+}
+
 export function seatControl(game,{get,put,mem},local) {
   const yr=game==='yuri'
   const houses=yr?0xa80228:0xa32298,units=yr?0x8b4108:0x866198
@@ -6,7 +14,7 @@ export function seatControl(game,{get,put,mem},local) {
   const owner=yr?0x21c:0x1b4,xyz=yr?0x9c:0x88
   function require(ok) {if(!ok)throw Error('Invalid house or unit ownership')}
   require((yr||game==='ra2')&&(local===0||local===1))
-  require(get(yr?0xa8ed84:0xa40d2c)===1&&get(houses+16)===4)
+  require(get(yr?0xa8ed84:0xa40d2c)<=1&&get(houses+16)===4)
   const house=i=>get(get(houses+4)+4*i)
   const seats=[house(0),house(1)]
   function verify(){

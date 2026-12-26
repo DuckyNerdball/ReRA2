@@ -1,6 +1,6 @@
 import {frameSample} from './frame-input.mjs'
 import {missionQueue} from '../web/mission-queue.mjs'
-import {seatControl} from '../web/seat-control.mjs'
+import {bindAtSpawn} from '../web/seat-control.mjs'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
 
@@ -19,6 +19,8 @@ export function endpoint(game,host,seeds,local) {
   const fixture=local===undefined?undefined:splitFixture(game)
   let control,actors,queue,frame=0,pending=[]
   return ()=>{
+    if(local!==undefined&&!control&&seeds.length===2)
+      control=bindAtSpawn(game,host,local)
     const row=sample()
     if(!row) {
       const orders=queue?.take(frame)
@@ -28,7 +30,7 @@ export function endpoint(game,host,seeds,local) {
     frame=row.frame
     queue??=missionQueue(game,host,local??0)
     if(local!==undefined) {
-      control??=seatControl(game,host,local)
+      assert(control,'missed spawn')
       const roster=control.roster()
       actors??=[0,1].map(seat=>[...roster.values()].find(u=>u.seat===seat&&u.health===1000).id)
       row.actors=actors.map(id=>roster.get(id))

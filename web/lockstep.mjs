@@ -1,5 +1,5 @@
 import {missionQueue} from './mission-queue.mjs'
-import {seatControl} from './seat-control.mjs'
+import {bindAtSpawn} from './seat-control.mjs'
 
 // One barrier per guest. The host must process a local batch synchronously
 // when the other player's input arrived first, so arm the waiter before submit.
@@ -23,7 +23,7 @@ export function lockstep({game,seat,seeds,submit,validTarget,inspect,signal,time
   async function barrier(host,next) {
     if(next!==frame+1||seed!==2)throw Error('Unexpected simulation step or seed')
     frame=next
-    control??=seatControl(game,host,seat)
+    if(!control)throw Error('Missing local house')
     ring??=missionQueue(game,host,seat)
     inspect?.({frame,control,host,pending})
     if(closed)throw closed
@@ -52,6 +52,7 @@ export function lockstep({game,seat,seeds,submit,validTarget,inspect,signal,time
       return true
     }
     if(seed<2)return
+    control??=bindAtSpawn(game,host,seat)
     const next=host.get(tick)
     if(!frame&&next!==1)return
     if(next!==frame)return barrier(host,next)

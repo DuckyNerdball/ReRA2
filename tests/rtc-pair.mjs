@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 const game=process.argv[2]
 const report=path=>readFileSync(new URL('../reports/'+path,import.meta.url),'utf8').trim().split('\n').map(JSON.parse).find(r=>r.game===game)
 const {seeds}=report('F1/results.jsonl')
-const expected=report('F4/direct.jsonl')
+const expected=report('F4/spawn.jsonl')
 const {url,dispose}=await rtcStage()
 try {
   const args=JSON.stringify([game,seeds,splitFixture(game),directBattle(game)])
