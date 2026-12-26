@@ -299,6 +299,35 @@ static inline bool detach_miss(X86 *c) {
 """
 
 
+SCAN_BLOCKS = (0x6d2ed0,0x6d2ed4,0x6d2ed6,0x4ce273,0x4ce277)
+SCAN_DIGEST = 'f66fcf55aefa6495967c2ae75c3808b0ec68a52effc5eaf412f5f13b39eb45a8'
+
+
+def reference_scans(bodies):
+    if not set(SCAN_BLOCKS) <= bodies.keys():
+        return {}
+    source = ''.join(bodies[pc] for pc in SCAN_BLOCKS)
+    if sha256(source.encode()).hexdigest() != SCAN_DIGEST:
+        return {}
+    # Consume only complete pairs whose successor is the same comparison.
+    # Always leave at least one block for the original CMP so it overwrites
+    # all flags, selects the exit and records the correct yielding PC.
+    return {
+        0x6d2ed0: """
+        while(i<=8189 && cpu.r[1]>1 && cpu.r[1]<=8){
+            if(rd32(cpu.r[0])==cpu.r[5])wr32(cpu.r[0],cpu.r[7]);
+            cpu.r[0]+=4; --cpu.r[1]; i+=2;
+        }
+""",
+        0x4ce273: """
+        while(i<=8189 && cpu.r[0]+1u<cpu.r[2] && cpu.r[0]<0x7fffffffu &&
+              cpu.r[2]<=0x7fffffffu && rd32(cpu.r[1])!=cpu.r[6]){
+            ++cpu.r[0]; cpu.r[1]+=4; i+=2;
+        }
+"""
+    }
+
+
 def trace_cases(trace):
     # Enter only with space for the entire trace. Each unexpected exit
     # re-enters dispatch after charging exactly the executed prefix.
@@ -332,7 +361,7 @@ def pixel_cases(loop, outgoing):
     return lines + [f'}} while(i <= {8192-len(loop)});', '--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False):
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -355,7 +384,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in DETACH_MISS or pc in PATH_CHECK:
+            if pc in DETACH_MISS or pc in PATH_CHECK or pc in SCAN_BLOCKS:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -379,6 +408,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False):
         (work/'main.cpp').write_text(main)
         return
     cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
+    if scans:
+        for pc, prefix in reference_scans(guarded).items():
+            cases.insert(cases.index(f'case {pc}: L{pc}:')+1, prefix)
     guards = [(DETACH_MISS, detach_miss)]
     if path_queries:
         guards.append((PATH_CHECK, path_check))

@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
-from hot_blocks import DETACH_MISS, PATH_CHECK, detach_miss, path_check
+from hot_blocks import DETACH_MISS, PATH_CHECK, SCAN_BLOCKS, detach_miss, path_check, reference_scans
 
 src = ROOT/'build/standalone-src/src/ra2/main'
 bodies = {}
 for file, pcs in json.loads((src/'manifest.json').read_text()).items():
-    selected = set(pcs).intersection(DETACH_MISS + PATH_CHECK)
+    selected = set(pcs).intersection(DETACH_MISS + PATH_CHECK + SCAN_BLOCKS)
     if not selected:
         continue
     text = (src/file).read_text()
@@ -25,6 +25,12 @@ assert fast and not detach_miss({}) and not detach_miss({**bodies, DETACH_MISS[0
 path = path_check(bodies)
 assert path and not path_check({}) and not path_check({**bodies, PATH_CHECK[0]: 'changed'})
 fast += path
+scans = reference_scans(bodies)
+assert len(scans)==2 and not reference_scans({**bodies, SCAN_BLOCKS[1]: 'changed'})
+fast += 'void scan(X86& cpu, int& i){ switch(cpu.eip){' + ''.join(
+    f'case {pc}: {code} break;' for pc, code in scans.items()) + '}}'
+fast += 'bool dispatch(X86& cpu){ switch(cpu.eip){' + ''.join(
+    f'case {pc}: fn_{pc:08x}(&cpu); return true;' for pc in SCAN_BLOCKS) + '}return false;}'
 
 prefix = r'''
 #include <cassert>
@@ -58,6 +64,39 @@ reference += '\nvoid path_original(X86*c){\n' + '\n'.join(
 checks = r'''
 int main(){
     const uint32_t sp=0xc00000, obj=0x840000, table=0x810000, target=0x920000;
+    // Stop at every partial budget, including a yield between CMP and its
+    // successor. Compare all 256 slot masks, vector hits and signed limits.
+    for(int mode=0;mode<2;mode++)for(int mask=0;mask<256;mask++){
+        for(int budget=1;budget<=22;budget++){
+            uint32_t orig[16],expected[16];
+            for(int k=0;k<16;k++)orig[k]=(mask&(1<<k))?target:42;
+            X86 a={{obj,8,0,0,sp,target,target,123},0x6d2ed0,1,0,1,0,1,0};
+            if(mode){
+                a.eip=0x4ce273; a.r[0]=1; a.r[1]=obj;
+                a.r[2]=mask==0?0x80000000u:10u;
+            }
+            X86 b=a;
+            uint32_t previous[2]={};
+            int end[2]={};
+            for(int pass=0;pass<2;pass++){
+                memcpy(RECOMP_GUEST_BASE+obj,orig,sizeof(orig));
+                auto& cpu=pass?b:a;
+                int i=8192-budget;
+                for(;i<8192;i++){
+                    if(pass)scan(cpu,i);
+                    uint32_t pc=cpu.eip;
+                    if(!dispatch(cpu))break;
+                    previous[pass]=pc;
+                }
+                end[pass]=i;
+                if(!pass)memcpy(expected,RECOMP_GUEST_BASE+obj,sizeof(orig));
+            }
+            assert(previous[0]==previous[1] && end[0]==end[1]);
+            assert(!memcmp(expected,RECOMP_GUEST_BASE+obj,sizeof(orig)));
+            assert(!memcmp(&a,&b,sizeof(X86)));
+        }
+    }
+    memset(RECOMP_GUEST_BASE+obj,0,64);
     wr32(obj,table);
     wr32(table+0x16c,0x594770);
     wr32(obj+0x5a8,target);
@@ -142,4 +181,4 @@ with TemporaryDirectory() as tmp:
     exe = file.with_suffix('')
     subprocess.run(['c++','-std=c++17','-O2',file,'-o',exe],check=True)
     subprocess.run([exe],check=True)
-print('Path and detach: original registers, flags, stack bytes, branch and alias fallbacks OK')
+print('Scans, path and detach: original registers, flags, stack bytes, branch and alias fallbacks OK')

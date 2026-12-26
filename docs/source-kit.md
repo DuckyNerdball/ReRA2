@@ -44,7 +44,7 @@ node tools/audit-stage.mjs ../dev-site --offline --all-choices
 python3 tools/serve-stage.py ../dev-site --port 8945
 ```
 
-需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。默认构建仍按原发布摘要验证。
+需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。复测单位引用扫描时加 `--reference-scans`。这两个开关可独立使用，均要求开发模式和 RA2 主程序。默认构建仍按原发布摘要验证。
 
 只对自己编译的模块使用开发模式。它允许四个指定模块的哈希变化，仍校验其余输入。
 主程序或启动器发生变化时，对应游戏会获得新的构建目录、存档标识及离线索引。

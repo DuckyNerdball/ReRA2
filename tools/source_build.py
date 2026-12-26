@@ -16,9 +16,9 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=False):
-    if path_queries and (not development or 'ra2' not in names):
-        raise ValueError('path queries require a development build of ra2')
+def build(output, names, jobs, development=False, path_queries=False, scans=False):
+    if (path_queries or scans) and (not development or 'ra2' not in names):
+        raise ValueError('experimental optimizations require a development build of ra2')
     if jobs < 1:
         raise ValueError('jobs must be positive')
     expected = json.loads((ROOT / 'targets.json').read_text())
@@ -31,7 +31,7 @@ def build(output, names, jobs, development=False, path_queries=False):
             tmp = Path(tmp)
             (tmp / 'meta.json').write_text(json.dumps(dict(game=game, launcher=launcher)))
             aot.compile_guest(src, tmp, jobs, 2, core=ROOT / 'core',
-                              path_queries=path_queries and name=='ra2', **flags)
+                              path_queries=path_queries and name=='ra2', scans=scans and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -49,5 +49,7 @@ if __name__ == '__main__':
                         help='allow changed source to produce non-release modules')
     parser.add_argument('--path-queries', action='store_true',
                         help='try the guarded infantry getter optimization in a development build')
+    parser.add_argument('--reference-scans', action='store_true',
+                        help='batch RA2 reference scans in a development build')
     args = parser.parse_args()
-    build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries)
+    build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries, args.reference_scans)
