@@ -1866,3 +1866,20 @@ python3.11 -B tests/army-compare.py --logs build/benchmarks/node-insert-pair/bas
 含对象的表命中 8,486,920 次，未见 EAX 差异，但有 117,841,627 次槽冲突。
 这只证明约 6.23% 的调用可观察到同对象重复，尚不能保证占位、寄存器、栈写入等价。
 后续应优先拆分同格共享读取和单位相关判断，并测量占位列表及地形属性变化。
+
+### 同一格内混合移动、静止和自身步兵
+
+在独立构建中让 0x503453 的自身分支直接进入 0x5038cb，让静止分支在局部寄存器中
+执行 0x5038c7 的原始计数写入与链表读取。每个节点仍预留 59 块，自身分支只扣两块。
+逐个节点检查实际地址，不跨单位复用判断。针对混合顺序测试全部提前退出与切片预算。
+
+```sh
+python3.11 -B tests/path-traces.py --mixed
+python3.11 -B tests/mixed-occupants.py build/standalone-src build/benchmarks/mixed-occupants
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/mixed-occupants/ra2.wasm --chrome build/benchmarks/mixed-occupants-pair --fixed-clock
+```
+
+SOV01T 万人存档同机双 Chrome 固定时钟，4b89ba02 与 ad979b1d 连续 110 步的名单和位置
+摘要相同，未观测到目标格抵达。移动窗口 202.883 和 203.521 秒，Wasm 172.651 和
+173.082 秒，最慢一步 6368 和 6391 毫秒。排空后 0.532 和 0.531 步/秒，单轮差异
+约 0.3%，未见提速，不启用。下一步优先检查周期慢步中相同路径搜索被重新发起的原因。

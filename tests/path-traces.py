@@ -102,9 +102,22 @@ for n in (1, 3, 5):
 import hot_blocks
 fuse = runpy.run_path(str(root/'tests/trace-getter.py'))['fuse']
 variants = [(segments, False) for segments in routes] + [(segments, True) for segments in routes[1:]]
+mixed_start=len(variants)
+if '--mixed' in sys.argv:
+    runpy.run_path(str(root/'tests/mixed-occupants.py'))['install'](hot_blocks, root/'build/standalone-src')
+    stationary=INFANTRY_CELL[:-1]+(0x5038c7,)
+    self_cell=(0x503453,0x5038cb)
+    for cells in ((stationary,), (self_cell,), (self_cell,stationary,INFANTRY_CELL),
+                  (stationary,self_cell,stationary)):
+        path=(INFANTRY_PREFIX,)
+        for cell in cells:
+            path+=(cell,INFANTRY_NEXT)
+        variants.append((path[:-1]+(INFANTRY_END,),False))
 for index, (segments, fused) in enumerate(variants):
     trace = sum(segments, ())
-    function, case = register_trace(segments[0], occupants=len(segments)>1)
+    mixed=index>=mixed_start
+    emit=hot_blocks.register_trace if mixed else register_trace
+    function, case = emit(segments[0], occupants=len(segments)>1)
     source.append(f'namespace infantry{index} {{')
     source.append('constexpr uint32_t path[]={' + ','.join(map(str,trace)) + ',0};')
     source.append("""
@@ -118,7 +131,8 @@ for index, (segments, fused) in enumerate(variants):
         c->eip=calls==stop ? 1 : path[calls];
     }
     """)
-    for pc in sorted(set(trace + INFANTRY_NEXT)):
+    extra=INFANTRY_CELL+(0x5038c7,) if mixed else ()
+    for pc in sorted(set(trace + INFANTRY_NEXT + extra)):
         source.append(f'void hot_{pc:08x}(X86 *c) {{run(c,{pc});}}')
     if fused:
         function = fuse(hot_blocks, function)
@@ -155,7 +169,8 @@ for index, (segments, fused) in enumerate(variants):
     else:
         source.append('void fallback(){}')
     sizes = ','.join(str(len(segment)) for segment in segments)
-    source.append('constexpr unsigned sizes[]={' + sizes + '};')
+    reservations=','.join(str(len(INFANTRY_CELL) if mixed and seg[0]==0x503453 else len(seg)) for seg in segments)
+    source.append('constexpr unsigned sizes[]={' + sizes + '}, reserves[]={' + reservations + '};')
     source.append(f'constexpr unsigned n={len(trace)};')
     source.append("""
     void test(){
@@ -173,9 +188,9 @@ for index, (segments, fused) in enumerate(variants):
                 previous=cpu.eip;
                 run(&cpu,previous);
             }
-            unsigned count=0;
+            unsigned count=0, index=0;
             for(unsigned size:sizes){
-                if(count+size>budget)break;
+                if(count+reserves[index++]>budget)break;
                 count+=size;
             }
             if(!count)count=1;
