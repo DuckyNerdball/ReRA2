@@ -1720,3 +1720,19 @@ tests/outside-summary.py 将返回地址与翻译源码中 CALL 0x548070 的压�
 这是切片结束位置的分布，不能直接当成耗时占比。
 与 flat-cell-pair/base.log 逐步比较，110 步存活名单与位置摘要全等，排空后均为 0.522 步/秒。
 本次仅增加测试观测，未改发布模块。
+
+### SOV01T 八邻格掩码合并
+
+```sh
+python3.11 -B tests/cell-ring-check.py
+python3.11 -B tests/cell-ring.py build/standalone-src build/benchmarks/cell-ring
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/cell-ring/ra2.wasm --chrome build/benchmarks/cell-ring-pair --fixed-clock
+```
+
+在 0x6a8d80 和 0x6a8f50 合并前七次查询，末次保留翻译出的查询逻辑，按原先的 47 个块扣除预算。
+两个平面的 512 种掩码对照寄存器、标志和栈字节相同。越界、缺失指针及可能的栈重叠回退。
+同机双 Chrome、速度 4、1024×768 固定时钟，b53a31bc 与 81d0b533 逐步比较 110 次，存活名单与位置摘要一致。
+两组都有 6318 人移动过，末步 9990 人存活，尚无人到达指定格。
+排空后 108 步耗时 208.184 和 206.427 秒，分别为 0.519 和 0.523 步/秒。
+Wasm 时间 177.304 和 175.591 秒，第 2 步峰值从 6862 毫秒增至 7098 毫秒。
+单次耗时差 0.84%，无法确认稳定收益。之前的切片命中数不足以预测耗时，未启用到正式构建。
