@@ -173,7 +173,7 @@ def offline_index(output, index):
         profile['offline'] = dict(digest=sha256(path.read_bytes()).hexdigest(), size=size)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -191,6 +191,19 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
         offline_index(output,index)
+        if mo_dirs:
+            from mental_omega import audit
+            base_dir, patch_dir = mo_dirs
+            summary = audit(patch_dir, base_dir)['summary']
+            if (summary['base_version'] != '3.3.0' or
+                    summary['resources']['status'] != 'listed_non_audio_checked' or
+                    summary['counts'] != {'match':1445, 'unchecked_audio':4} or
+                    set(summary['unlisted_base_mix_bytes']) != {'expandmo95.mix','expandmo96.mix'} or
+                    any(v != 'match' for v in summary['extensions']['files'].values())):
+                raise ValueError('Unexpected MO inventory. Check tools/mental_omega.py results.')
+            # Diagnostic only. No guest config, native executable or resource paths.
+            index['mental-omega'] = dict(inspection=dict(version=summary['version'],
+                verified=summary['counts']['match'], sizeOnly=summary['counts']['unchecked_audio']))
         write(output/'versions.json',index)
         write(output/'releases'/release/'index.json',index)
         output.rename(dest)
@@ -207,6 +220,8 @@ if __name__ == '__main__':
     p.add_argument('--traces',type=Path,help='directory of cold staged campaign traces')
     p.add_argument('--ra2-callback-base',type=Path,help='retain earlier menu choices after adding callback blocks')
     p.add_argument('--yuri-base',type=Path,help='earlier openings with identical Yuri blocks')
+    p.add_argument('--mo-dirs', nargs=2, type=Path, metavar=('BASE','PATCH'),
+                   help='inspect local 3.3.0 and 3.3.6 directories for a non-playable status card')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs)

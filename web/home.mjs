@@ -215,7 +215,11 @@ export async function home({index,store,run,chooseDirectory}) {
       const panel=element('div','panel')
       panel.append(element('h2','',title))
       const missing=local?.missing(id)
-      const error=index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
+      const mo=id==='mental-omega' && index[id]?.inspection
+      const diagnosis=mo && text(
+        `已检测到 ${mo.version}。已校验 ${mo.verified} 项，另有 ${mo.sizeOnly} 项仅核对大小。网页版暂不支持 Ares，无法启动对局。`,
+        `${mo.version} detected. ${mo.verified} files verified, ${mo.sizeOnly} checked by size only. Matches require Ares, which is unavailable in the web player.`)
+      const error=diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
         missing?.length?text('缺少 ','Missing ')+missing.join(text('、',', ')):!run?text('缺少启动模块','Launch module unavailable'):'')
       const info=element('p','',error)
       if(error) panel.append(info)

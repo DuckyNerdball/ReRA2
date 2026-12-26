@@ -9,7 +9,8 @@ script = b"""
 const check = ok=>{if(!ok)throw Error('failed '+new Error().stack)}
 const sessions=[], requests=[]
 window.reRA2={
-  index:Object.fromEntries(['ra2','yuri','mental-omega'].map(id=>[id,{config:id,release:1}])),
+  index:{ra2:{config:'ra2',release:1},yuri:{config:'yuri',release:1},
+    'mental-omega':{inspection:{version:'3.3.6',verified:1445,sizeOnly:4}}},
   store:await browserStore(),
   run(session) {
     sessions.push(session)
@@ -31,6 +32,11 @@ test = """
 const one=s=>document.querySelector(s)
 check(document.documentElement.lang==='en')
 check(document.querySelectorAll('nav > button.poster').length===3 && !one('nav section:not([hidden])'))
+one('nav > button[data-game=mental-omega]').click()
+const mo=one('section:not([hidden])')
+check(mo.textContent.includes('3.3.6') && mo.textContent.includes('Ares'))
+check(mo.querySelector('.campaign').disabled && mo.querySelector('.skirmish').disabled && !mo.querySelector('.play'))
+one('#back').click()
 one('nav > button[data-game=ra2]').click()
 check(one('section:not([hidden]) .campaign').textContent==='Campaign')
 check(one('section:not([hidden]) .skirmish').textContent==='Skirmish')
@@ -48,6 +54,7 @@ one('#defaults').click()
 one('[data-lang=zh-CN]').click()
 one('form').requestSubmit()
 await until(()=>!one('dialog').open)
+check(one('section[data-game=mental-omega]').textContent.includes('网页版暂不支持 Ares'))
 one('nav > button[data-game=ra2]').click()
 one('section:not([hidden]) .campaign').click()
 const buttons=document.querySelectorAll('nav section .play')
@@ -59,7 +66,7 @@ async function until(f){
   }
   throw Error('timeout '+one('output').textContent+one('[role=status]').textContent)
 }
-check(requests.length===0 && buttons.length===3 && !one('input[type=file]'))
+check(requests.length===0 && buttons.length===2 && !one('input[type=file]'))
 const campaign=one('nav select')
 check(campaign.options.length===1 && one('nav [name=difficulty]').value==='1')
 campaign.value='all02s.map'
@@ -127,7 +134,7 @@ form.music.value=0
 form.resolution.value='1920x1080'
 form.requestSubmit()
 await until(()=>!one('dialog').open)
-for(const i of [0,1,2,0]){
+for(const i of [0,1,0]){
   const old=sessions.at(-1)
   const n=requests.length
   buttons[i].click()
