@@ -332,7 +332,7 @@ def pixel_cases(loop, outgoing):
     return lines + [f'}} while(i <= {8192-len(loop)});', '--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT):
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -379,7 +379,10 @@ def specialize(src, parts, main, kit, work, hot=HOT):
         (work/'main.cpp').write_text(main)
         return
     cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
-    for trace, emit in ((DETACH_MISS, detach_miss), (PATH_CHECK, path_check)):
+    guards = [(DETACH_MISS, detach_miss)]
+    if path_queries:
+        guards.append((PATH_CHECK, path_check))
+    for trace, emit in guards:
         fast = emit(guarded)
         if not fast:
             continue

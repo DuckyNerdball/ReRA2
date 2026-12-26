@@ -15,7 +15,7 @@ python3 tools/source_build.py ../source-wasm -j 5
 默认生成 ra2.wasm、yuri.wasm、ra2-launcher.wasm 和 yuri-launcher.wasm。每款游戏的战役、读档和遭遇战共用一个主程序。
 可用 `--target ra2` 单独编译，重复传入该参数可选多个目标。
 每个模块与 targets.json 的 SHA-256 一致才会替换输出文件。
-修改源码后可用 `--development` 将不同版本编译至单独目录。下方组装命令只接受与资源包匹配的版本。
+修改源码后可用 `--development` 将不同版本编译至单独目录。默认组装只接受与资源包匹配的版本。
 
 ## 组装并启动
 
@@ -31,3 +31,22 @@ python3 tools/serve-stage.py ../source-site --port 8941
 在 Chrome 打开 [本机站点](http://127.0.0.1:8941/)。浏览器存档按来源隔离，换端口后不会自动显示其他端口的存档。
 资源包中的 pe.bin、server.bin 是原始输入派生的初始化数据。重新生成这些数据及翻译未覆盖的执行路径仍需要原始输入。
 源码包只覆盖当前已翻译的模块，未包含心灵终结 Ares 运行时。
+
+## 独立开发构建
+
+修改已翻译的 C++ 或构建优化后，可用同一份游戏数据生成独立的本机开发站点。
+下例从源码编译四个模块。目录名可自行指定，站点输出目录必须尚不存在。
+
+```sh
+python3 tools/source_build.py ../dev-wasm --development -j 5
+python3 tools/source_site.py ../game-data ../dev-site --wasm ../dev-wasm --development
+node tools/audit-stage.mjs ../dev-site --offline --all-choices
+python3 tools/serve-stage.py ../dev-site --port 8945
+```
+
+需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。默认构建仍按原发布摘要验证。
+
+只对自己编译的模块使用开发模式。它允许四个指定模块的哈希变化，仍校验其余输入。
+主程序或启动器发生变化时，对应游戏会获得新的构建目录、存档标识及离线索引。
+原游戏数据、旧存档和正式站点保持不变。开发版移除原构建的预取记录，保留任务选择，
+不能用旧版开局记录通过 `--all-openings` 验收。启动前运行上述 Node 审计检查模块接口。

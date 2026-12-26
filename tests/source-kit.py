@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from source_site import TARGETS, assemble, relative
+from source_site import TARGETS, assemble, relative, layout
+from site_index import write, refresh_offline
 from source_kit import export
 
 
@@ -82,6 +83,47 @@ class SourceKit(unittest.TestCase):
         with self.assertRaises(ValueError):
             assemble(self.data, self.site, self.wasm)
         self.assertFalse(self.site.exists())
+
+    def test_development(self):
+        # Only changed modules may diverge. Re-key the changed game alone,
+        # even if the launcher is the only file that changed.
+        versions = {}
+        module = b'\0asm\1\0\0\0'
+        for game in ('ra2', 'yuri'):
+            build = ('1' if game == 'ra2' else '2') * 64
+            cfg = f'profiles/{game}/{build}/config.json'
+            code = self.data/'builds'/build
+            checks = {name: sha256(module).hexdigest()
+                      for name in (game+'.wasm', 'launcher/debug.wasm')}
+            write(code/'checksums.json', checks)
+            for name in checks:
+                path = code/name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(module)
+            for suffix in ('', '-launcher'):
+                (self.wasm/(game+suffix+'.wasm')).write_bytes(module)
+            saves = dict(content='c'*64, build='d'*64)
+            write(self.data/cfg, dict(wasm=f'./builds/{build}/{game}.wasm',
+                                     menu=dict(objects={}), saves=saves))
+            versions[game] = dict(config=cfg, release='local', saves=saves, workingSet=checks[game+'.wasm'])
+        write(self.data/'versions.json', versions)
+        refresh_offline(self.data)
+        before = json.loads((self.data/'versions.json').read_bytes())
+        launcher = self.wasm/'ra2-launcher.wasm'
+        launcher.write_bytes(b'bad')
+        with self.assertRaisesRegex(ValueError, 'Wasm header'):
+            assemble(self.data, self.site, self.wasm, development=True)
+        launcher.write_bytes(module+b'\0\1\0')
+        assemble(self.data, self.site, self.wasm, development=True)
+        after = json.loads((self.site/'versions.json').read_bytes())
+        self.assertEqual(before['yuri'], after['yuri'])
+        self.assertNotIn('workingSet', after['ra2'])
+        self.assertNotEqual(before['ra2']['saves'], after['ra2']['saves'])
+        self.assertFalse((self.site/before['ra2']['config']).exists())
+        self.assertEqual(len(layout(self.site)[1]), 4)
+        (self.data/before['ra2']['config']).write_bytes(b'{}')
+        with self.assertRaises(ValueError):
+            assemble(self.data, self.root/'invalid', self.wasm, development=True)
 
     def test_paths(self):
         for bad in ('../a', '/a', 'x/../../a', ''):

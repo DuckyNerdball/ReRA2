@@ -28,7 +28,7 @@ def export(out, packages, stage):
                      'vendor/recomp-kit/runtime/intrinsics.h'):
             copy(CORE / item, Path('core') / item)
 
-        for item in ('tools/source_site.py', 'tools/serve-stage.py', 'tools/audit-stage.mjs',
+        for item in ('tools/source_site.py', 'tools/site_index.py', 'tools/serve-stage.py', 'tools/audit-stage.mjs',
                      'web/campaign.mjs', 'web/skirmish.mjs', 'web/battle-maps.mjs', 'web/random-map.mjs'):
             copy(ROOT / item, item)
         copy(ROOT / 'docs/source-kit.md', 'README.md')

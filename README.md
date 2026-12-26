@@ -18,6 +18,8 @@ python3 tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
 node tools/audit-stage.mjs ../source-site --offline --all-choices
 ```
 
+修改源码后，可以在编译和组装时均指定 `--development`，生成带独立构建标识的本机站点。详见[独立开发构建](docs/source-kit.md#独立开发构建)。
+
 ## 本机网际大厅预览
 
 在安装了全局 Wrangler 和其依赖 Miniflare 的开发机运行

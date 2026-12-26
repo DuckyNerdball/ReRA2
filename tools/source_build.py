@@ -16,7 +16,9 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False):
+def build(output, names, jobs, development=False, path_queries=False):
+    if path_queries and (not development or 'ra2' not in names):
+        raise ValueError('path queries require a development build of ra2')
     if jobs < 1:
         raise ValueError('jobs must be positive')
     expected = json.loads((ROOT / 'targets.json').read_text())
@@ -28,7 +30,8 @@ def build(output, names, jobs, development=False):
         with TemporaryDirectory(dir=output) as tmp:
             tmp = Path(tmp)
             (tmp / 'meta.json').write_text(json.dumps(dict(game=game, launcher=launcher)))
-            aot.compile_guest(src, tmp, jobs, 2, core=ROOT / 'core', **flags)
+            aot.compile_guest(src, tmp, jobs, 2, core=ROOT / 'core',
+                              path_queries=path_queries and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -44,5 +47,7 @@ if __name__ == '__main__':
     parser.add_argument('-j', type=int, default=5)
     parser.add_argument('--development', action='store_true',
                         help='allow changed source to produce non-release modules')
+    parser.add_argument('--path-queries', action='store_true',
+                        help='try the guarded infantry getter optimization in a development build')
     args = parser.parse_args()
-    build(args.output.resolve(), args.target or TARGETS, args.j, args.development)
+    build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries)

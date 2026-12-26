@@ -98,6 +98,11 @@ for (const game of ['ra2','yuri']) {
   }
   assert.equal(new Set(campaign).size,campaign.length)
   assert(campaign.every(m=>campaigns[game].includes(m)))
+  if (versions[game].development) {
+    assert.notEqual(versions[game].development.baseBuild,build)
+    assert(!versions[game].workingSet)
+    assert(!process.argv.includes('--all-openings'),'development modules need fresh campaign verification')
+  }
   if (process.argv.includes('--all-openings')) {
     if(versions[game].workingSet)assert.equal(versions[game].workingSet,checks[game+'.wasm'])
     assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())

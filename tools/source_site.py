@@ -1,12 +1,13 @@
 """Separate the active private release's data, then assemble it with rebuilt modules."""
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
 from source_build import TARGETS
+from site_index import refresh_offline, write
 
 
 def digest(path):
@@ -65,7 +66,50 @@ def layout(stage):
     return files, modules
 
 
-def assemble(data, output, wasm=None):
+def reindex(site, versions, game):
+    """Bind a developer's changed modules to a fresh profile and save namespace."""
+    entry = versions[game]
+    cfg = site / relative(entry['config'])
+    config = json.loads(cfg.read_bytes())
+    main = site / relative(config['wasm'])
+    code = main.parent
+    if code.parent != site/'builds' or cfg.parent != site/'profiles'/game/code.name:
+        raise ValueError('unexpected build layout')
+    checks = json.loads((code/'checksums.json').read_bytes())
+    original = checks[main.name]
+    for path in (main, code/'launcher/debug.wasm'):
+        with path.open('rb') as f:
+            if f.read(8) != b'\0asm\1\0\0\0':
+                raise ValueError(f'invalid Wasm header: {path}')
+        checks[path.relative_to(code).as_posix()] = digest(path)
+    # Match stage.build_profile, which names the main module debug.wasm
+    # before publishing it under the game-specific filename.
+    inputs = checks.copy()
+    inputs['debug.wasm'] = inputs.pop(main.name)
+    build = sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    if build == code.name:
+        raise ValueError('changed module retained its old identity')
+    saves = config['saves']
+    signature = '/'.join([game, entry['release'], build, saves['content']])
+    saves['build'] = sha256(signature.encode()).hexdigest()
+    entry.update(config=f'./profiles/{game}/{build}/config.json', saves=saves,
+                 development=dict(baseBuild=code.name, baseMain=original))
+    config['wasm'] = f'./builds/{build}/{game}.wasm'
+    # Preserve selectable missions, without stale prefetch hints or a claim
+    # that these campaigns have been verified on the developer's module.
+    entry.pop('workingSet', None)
+    hints = cfg.parent/'campaign'
+    if hints.is_dir():
+        shutil.rmtree(hints)
+    write(code/'checksums.json', checks)
+    write(cfg, config)
+    code.rename(code.with_name(build))
+    cfg.parent.rename(cfg.parent.with_name(build))
+
+
+def assemble(data, output, wasm=None, development=False):
+    if development and wasm is None:
+        raise ValueError('development assembly requires --wasm')
     if output.exists():
         raise FileExistsError(output)
     files, modules = layout(data)
@@ -75,12 +119,16 @@ def assemble(data, output, wasm=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
         site = Path(tmp) / 'site'
+        changed = set()
+        owners = {path: TARGETS[key][0] for key, path in modules.items()}
         for path, src in sources.items():
             dest = site / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
             if digest(dest) != files[path]:
-                raise ValueError(f'release mismatch: {src}')
+                if not development or path not in owners:
+                    raise ValueError(f'release mismatch: {src}')
+                changed.add(owners[path])
         # Offline config embeds the mount table. The standalone audit also
         # consumes a separate copy alongside each versioned config.
         if wasm is not None:
@@ -91,6 +139,12 @@ def assemble(data, output, wasm=None):
                 cfg.with_name('mounts.json').write_text(
                     json.dumps(menu, sort_keys=True, ensure_ascii=False, separators=(',', ':')) + '\n',
                     encoding='utf-8')
+            if changed:
+                for game in sorted(changed):
+                    reindex(site, versions, game)
+                write(site/'versions.json', versions)
+                refresh_offline(site)
+                print('Development profiles:', ', '.join(sorted(changed)))
         site.rename(output)
     print(len(sources), 'verified inputs,', len(modules) if wasm else 0, 'Wasm modules')
 
@@ -102,5 +156,7 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--extract-data', action='store_true')
     mode.add_argument('--wasm', type=Path)
+    parser.add_argument('--development', action='store_true',
+                        help='reindex changed Wasm modules in a separate development site')
     args = parser.parse_args()
-    assemble(args.data, args.output, args.wasm)
+    assemble(args.data, args.output, args.wasm, args.development)
