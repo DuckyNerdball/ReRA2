@@ -60,10 +60,7 @@ def collect(cache, extra=()):
     return blocks
 
 
-def generate(cache, src, extra=()):
-    src.mkdir(parents=True)
-    blocks = collect(cache,extra)
-    pcs = sorted(blocks)
+def dispatcher(pcs):
     template = (ROOT/'web/startup.cpp.in').read_text()
     cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
     declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
@@ -72,7 +69,14 @@ def generate(cache, src, extra=()):
     for name in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
                  'recomp_module_is_call_return'):
         main += f'int {name}(uint32_t) {{ __builtin_trap(); }}\n'
-    (src/'main.cpp').write_text(main)
+    return main
+
+
+def generate(cache, src, extra=()):
+    src.mkdir(parents=True)
+    blocks = collect(cache,extra)
+    pcs = sorted(blocks)
+    (src/'main.cpp').write_text(dispatcher(pcs))
     header = '#include "x86.h"\n#include "intrinsics.h"\n#define TAIL_FN(addr) recomp_jump(c,0x##addr)\n'
     header += ("#include <setjmp.h>\njmp_buf *recomp_seh_frame_enter(X86*);\n"
                "void recomp_seh_land(X86*);\nvoid recomp_seh_frame_leave(X86*);\n")
@@ -90,8 +94,6 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
     exports = EXPORTS
     if render_probe:
-        if 'RECOMP_RENDER_PROBE' not in (src/'main.cpp').read_text():
-            raise ValueError('regenerate main.cpp before enabling the redraw probe')
         flags.append('-DRECOMP_RENDER_PROBE')
         exports = EXPORTS + ['redraw']
     parts = json.loads((src/'manifest.json').read_bytes())
@@ -100,7 +102,16 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False):
             obj = Path(tmp)/(path.stem+'.o')
             subprocess.run([*flags,'-c',path,'-o',obj],check=True)
             return obj
-        paths = [src/'main.cpp', ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
+        main = src/'main.cpp'
+        if render_probe:
+            # Reuse existing translation units without modifying the original
+            # source package. Only the diagnostic dispatcher needs refreshing.
+            pcs = sorted(pc for chunk in parts.values() for pc in chunk)
+            if not pcs or len(set(pcs)) != len(pcs):
+                raise ValueError('missing or duplicate translated blocks')
+            main = Path(tmp)/'main.cpp'
+            main.write_text(dispatcher(pcs))
+        paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
                         '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
