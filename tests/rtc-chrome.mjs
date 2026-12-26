@@ -3,7 +3,7 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-export async function runChrome(expression,url,timeout=45000) {
+export async function runChrome(expression,url,timeout=45000,after) {
 const profile=await mkdtemp(join(tmpdir(),'w1-'))
 const chrome=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ['--headless=new','--disable-background-networking','--no-first-run','--remote-debugging-pipe',
@@ -44,7 +44,7 @@ try {
     expression,awaitPromise:true,returnByValue:true
   },sessionId)
   if (exceptionDetails) throw Error(exceptionDetails.exception?.description?.slice(0,220) ?? exceptionDetails.text)
-  return result.value
+  return after ? await after(result.value,(method,params)=>call(method,params,sessionId)) : result.value
 } finally {
   clearTimeout(timer)
   chrome.kill()

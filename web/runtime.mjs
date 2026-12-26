@@ -1,5 +1,5 @@
 import {translate} from './hotkeys.mjs'
-import {mouseState,mouseMessage,mousePoint} from './input.mjs'
+import {mouseState,mouseMessage,mousePoint,relativePoint} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates} from './rgb565.mjs'
@@ -82,16 +82,51 @@ function display(container,session,signal,settings) {
     return windows.reverse().find(w=>w.visible && w.items) ??
       windows.find(w=>w.w===canvas.width && w.h===canvas.height)
   }
+  let position,free=false,unsupported=false
+  const locked=()=>document.pointerLockElement===canvas
+  function release(){
+    if(locked())document.exitPointerLock()
+    stopScroll()
+  }
+  function fallback(){
+    unsupported=true
+    free=false
+    canvas.style.cursor=''
+  }
+  document.addEventListener('pointerlockerror',fallback,{signal})
+  document.addEventListener('pointerlockchange',()=>{
+    if(locked()){
+      position=[session.mouseX??canvas.width/2,session.mouseY??canvas.height/2]
+      free=false
+      canvas.style.cursor=''
+    }else if(position){
+      position=null
+      free=true
+      canvas.style.cursor='default'
+      mouseState(session.keys,{buttons:0})
+      stopScroll()
+    }
+  },{signal})
+  signal.addEventListener('abort',()=>{if(locked())document.exitPointerLock()},{once:true})
   function pointer(e) {
     if (!ui()) return
-    const flags=mouseState(session.keys,e)
     const msg=mouseMessage(e)
     if (msg===undefined) return
     const box=target()
     if (!box) return
     const rect=canvas.getBoundingClientRect()
     if(!rect.width || !rect.height)return
-    const [x,y]=mousePoint(e,rect,canvas.width,canvas.height,!box.items)
+    const absolute=mousePoint(e,rect,canvas.width,canvas.height,!box.items)
+    if(!locked() && !unsupported && !box.items && e.pointerType==='mouse' &&
+       e.isTrusted && canvas.requestPointerLock && session.inBattle?.()){
+      if(e.type==='pointerdown' && e.button===0){
+        canvas.focus()
+        try { canvas.requestPointerLock()?.catch(fallback) } catch { fallback() }
+      }
+      if(free)return
+    }
+    const flags=mouseState(session.keys,e)
+    const [x,y]=locked() && position?position.map(Math.floor):absolute
     session.mouseX=x
     session.mouseY=y
     const dx=x-box.x,dy=y-box.y
@@ -99,16 +134,27 @@ function display(container,session,signal,settings) {
       dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)
     if (e.type==='pointerdown') {
       canvas.focus()
-      canvas.setPointerCapture(e.pointerId)
+      if(!locked())canvas.setPointerCapture(e.pointerId)
     }
     if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,flags,y<<16|x)
     ui().post((control??box).hwnd,msg,flags,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
   }
-  for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
+  for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,e=>{
+    if(locked() && e.type==='pointermove')return
+    pointer(e)
+  },{signal})
+  canvas.addEventListener('mousemove',e=>{
+    if(!locked())return
+    const rect=canvas.getBoundingClientRect()
+    if(!rect.width || !rect.height)return
+    position=relativePoint(position??[session.mouseX,session.mouseY],e,rect,canvas.width,canvas.height)
+    pointer({type:'pointermove',pointerType:'mouse',buttons:e.buttons,
+      ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,clientX:e.clientX,clientY:e.clientY})
+  },{signal})
   // Letterbox bars belong to this instance too. A fast movement can
   // cross the edge without delivering a move on the last canvas row.
   container.addEventListener('pointermove',e=>{
-    if(e.target===container && !e.buttons && ui() && !target()?.items)pointer(e)
+    if(!free && !locked() && e.target===container && !e.buttons && ui() && !target()?.items)pointer(e)
   },{signal})
   function stopScroll(){
     const box=ui() && target()
@@ -123,6 +169,7 @@ function display(container,session,signal,settings) {
   // A fast exit may skip the final pointermove. Preserve the edge while
   // the game has focus, but never feed another instance or a dialog.
   container.addEventListener('pointerleave',e=>{
+    if(locked() || free)return
     if(e.pointerType!=='mouse' || e.buttons || session.sync || !document.hasFocus() ||
        document.querySelector('dialog[open]'))return stopScroll()
     const rect=container.getBoundingClientRect()
@@ -131,9 +178,16 @@ function display(container,session,signal,settings) {
     if(ui() && !target()?.items)pointer({type:'pointermove',pointerType:'mouse',
       clientX:e.clientX,clientY:e.clientY,buttons:0,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey})
   },{signal})
-  window.addEventListener('keydown',e=>{if(e.key==='Escape')stopScroll()},{signal})
+  window.addEventListener('keydown',e=>{
+    if(e.key==='F10')release()
+    if(e.key!=='Escape')return
+    if(locked()){
+      e.stopImmediatePropagation()
+      release()
+    }else stopScroll()
+  },{signal,capture:true})
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScroll()},{signal})
-  window.addEventListener('blur',stopScroll,{signal})
+  window.addEventListener('blur',release,{signal})
   canvas.addEventListener('blur',stopScroll,{signal})
   canvas.addEventListener('pointercancel',()=>mouseState(session.keys,{buttons:0}),{signal})
   canvas.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
@@ -173,9 +227,13 @@ async function execute({parent,child},session,files,signal) {
     x._initialize?.()
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
+    const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
+    if(!meta.launcher)session.inBattle=()=>{
+      const tick=host.get(address)
+      return tick>0 && tick<100000000
+    }
     if (!meta.launcher && session.report) {
       session.timings={rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
-      const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
       // Attribute only waits from the single-player frame pacer. Other
       // threads also call Sleep, and requested delay is not elapsed time.
       const returns=meta.game==='ra2'?[0x540b32,0x540b39]:[0x55e332,0x55e339]

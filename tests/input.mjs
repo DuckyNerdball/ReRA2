@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {mouseState,mouseMessage,mousePoint} from '../web/input.mjs'
+import {mouseState,mouseMessage,mousePoint,relativePoint} from '../web/input.mjs'
 
 const keys=new Set([17,65])
 assert.equal(mouseState(keys,{buttons:1,ctrlKey:true}),9)
@@ -28,3 +28,10 @@ assert.deepEqual(point({type:'pointerdown'}),exact)
 assert.deepEqual(point({type:'pointerup'}),exact)
 assert.deepEqual(point({buttons:1}),exact)
 assert.deepEqual(point({pointerType:'touch'}),exact)
+
+const motion=(point,movementX,movementY)=>relativePoint(point,{movementX,movementY},{width:1600,height:1200},800,600)
+assert.deepEqual(motion([50,30],-900,0),[0,30])
+assert.deepEqual(motion([50,30],1900,0),[799,30])
+assert.deepEqual(motion([50,30],0,-800),[50,0])
+assert.deepEqual(motion([50,30],0,1400),[50,599])
+assert.deepEqual(motion(motion([0,599],1,-1),1,-1),[1,598])

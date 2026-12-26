@@ -26,3 +26,12 @@ export function mousePoint(e,rect,width,height,battlefield) {
   }
   return [axis(e.clientX-rect.left,rect.width,width),axis(e.clientY-rect.top,rect.height,height)]
 }
+
+// Keep subpixel motion across events. Clamp the virtual pointer, not the
+// movement delta, so one pixel in the opposite direction leaves the edge.
+export function relativePoint(point,event,rect,width,height) {
+  const axis=(position,delta,size,pixels)=>
+    Math.max(0,Math.min(pixels-1,position+delta*pixels/size))
+  return [axis(point[0],event.movementX,rect.width,width),
+          axis(point[1],event.movementY,rect.height,height)]
+}
