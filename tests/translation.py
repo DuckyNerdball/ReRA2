@@ -39,3 +39,8 @@ with TemporaryDirectory() as tmp:
         else:
             raise AssertionError('cross-version trace accepted')
 print('direct targets and trace compatibility OK')
+
+from direct import array_constructors
+call=' '.join('/* 004b191f PUSH '+x+' */' for x in ('0x4b25e0','0x3','0xc','ESI'))+' /* 004b1929 CALL 0x40aed0 */'
+assert list(array_constructors([call]))==[0x4b25e0]
+assert not list(array_constructors([call.replace('0x40aed0','0x40aee0'),call.replace('0x4b25e0','EBX')]))

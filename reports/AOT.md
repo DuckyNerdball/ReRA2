@@ -117,3 +117,9 @@ correctness. For the two gameplay caches the first pass added 19,253 RA2
 and 22,546 YR blocks. Repeating with the campaign misses and latest score
 traces added zero further direct or table targets (229,535 and 249,464
 total blocks). Other callbacks and computed jumps still need runtime tests.
+
+A clean staged profile also exercised a fourth-argument constructor passed
+to RA2 0x40aed0 (call via EBX at 0x40aeec) and a known dialog callback.
+The RA2 virtual pass now recognizes the four pushes in one translated
+block and explicit pushes of known RA2 callbacks. This added nine blocks
+including 0x4b25e0 (Soviet 5) and 0x4f0290 (skirmish), total 229,544.

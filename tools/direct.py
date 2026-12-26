@@ -14,10 +14,22 @@ def successors(units):
     return {int(pc,16) for body in units.values() for pc in pattern.findall(body)} - units.keys()
 
 
+def array_constructors(bodies):
+    # RA2's vector constructor loads its fourth argument into EBX at
+    # 0x40aed8 and calls it at 0x40aeec. Require all pushes in one block.
+    for body in bodies:
+        if 'CALL 0x40aed0 ' not in body:
+            continue
+        before = body.split('CALL 0x40aed0 ',1)[0]
+        pushes = re.findall(r'/\* [0-9a-f]+ PUSH ([^*]+?) \*/',before)
+        if len(pushes)>=4 and re.fullmatch(r'0x[0-9a-f]+',pushes[-4]):
+            yield int(pushes[-4],16)
+
+
 def complete(cache, extra, output, virtual=False):
     meta=json.loads((cache/'meta.json').read_bytes())
     os.environ['GAME']=meta['game']
-    from startup import load, pefile, blocks, virtual_entries
+    from startup import load, pefile, blocks, virtual_entries, RA2_CALLBACKS
     _, tr, profile, blob, image = load(meta['game'],False)
     if profile['sha256']!=meta['sha256'] or meta['launcher']:
         raise ValueError('expected a matching game trace')
@@ -33,6 +45,12 @@ def complete(cache, extra, output, virtual=False):
             # Contiguous function pointers in tables stored by translated
             # constructors. Stop each table at its first non-code entry.
             targets.update(virtual_entries(image,code,pending.values(),2048))
+            if meta['game']=='ra2':
+                targets.update(array_constructors(pending.values()))
+                for body in pending.values():
+                    if 'PUSH 0x' in body:
+                        targets.update(int(p,16) for p in re.findall(r'PUSH 0x([0-9a-f]+) ',body)
+                                       if int(p,16) in RA2_CALLBACKS)
         needed=sorted(p for p in targets-units.keys() if any(a<=p<b for a,b in code))
         if not needed:
             break
