@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from contextlib import redirect_stdout
 import tempfile
 
-source = Path('build/local-standalone')
+source = Path(os.environ.get('TEST_STAGE','build/local-standalone'))
 module = Path(sys.argv[1])
 size = sys.argv[2]
 game = os.environ.get('GAME','ra2')
