@@ -26,7 +26,7 @@ export function expand565(bytes,w,h,pitch,out) {
 export function surfaceUpdates(w,h,out) {
   const previous=new Uint32Array(w*h/2)
   let valid=false
-  return (bytes,pitch)=>{
+  return (bytes,pitch,area)=>{
     if (!little || (bytes.byteOffset|pitch)&3 || w&1) {
       valid=false
       expand565(bytes,w,h,pitch,out)
@@ -36,10 +36,16 @@ export function surfaceUpdates(w,h,out) {
       throw RangeError('RGB565 size')
     const current=new Uint32Array(bytes.buffer,bytes.byteOffset,pitch*h/4)
     const width=w/2
+    const limited=valid && area
+    const x0=limited?Math.max(0,Math.floor(area[0]/2)):0
+    const x1=limited?Math.min(width,Math.ceil(area[2]/2)):width
+    const y0=limited?Math.max(0,area[1]):0
+    const y1=limited?Math.min(h,area[3]):h
+    if (x0>=x1 || y0>=y1) return
     let left=width,top=h,right=0,bottom=0
-    for (let y=0;y<h;y++) {
+    for (let y=y0;y<y1;y++) {
       const a=y*pitch/4,b=y*width
-      let x=0,end=width
+      let x=x0,end=x1
       if (valid) {
         while (x<end && current[a+x]===previous[b+x]) x++
         if (x===end) continue

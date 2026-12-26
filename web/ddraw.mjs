@@ -114,14 +114,43 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
     default: throw Error('unresolved DD!'+slot)
     }
   }
+  function copy(id,dst,x0,y0,source,src,area,key) {
+    const [l,t,r,b]=area
+    // Unkeyed rows are memmoves. Keep clipping, format checks, small spans
+    // and locked surfaces on the original guest blitter path.
+    const width=r-l, rows=b-t
+    if (key===-1 && !dst.locked && !src.locked && dst.bits===src.bits &&
+        width>=32 && rows>0 && l>=0 && r<=src.w && t>=0 && b<=src.h &&
+        x0>=0 && x0+width<=dst.w && y0>=0 && y0+rows<=dst.h) {
+      const bytes=src.bits/8, size=width*bytes
+      const start=x.ddPixels(source)+t*src.pitch+l*bytes
+      const out=x.ddPixels(id)+y0*dst.pitch+x0*bytes
+      if (size===src.pitch && size===dst.pitch) mem.copyWithin(out,start,start+rows*size)
+      else {
+        const reverse=id===source && y0>t
+        for (let i=0;i<rows;i++) {
+          const y=reverse?rows-1-i:i, offset=start+y*src.pitch
+          mem.copyWithin(out+y*dst.pitch,offset,offset+size)
+        }
+      }
+      return 0
+    }
+    return x.ddCopy(id,x0,y0,source,...area,key)
+  }
+  let lastPresented
   async function surface(slot) {
     const id=arg(0), s=surfaces.get(id)
     if (!s) throw Error('invalid IDirectDrawSurface')
-    let hr=0,n=1
+    let hr=0,n=1,damage
     switch(slot) {
     case 0: case 1: case 2: case 25: case 32:
       n=({0:3,1:1,2:1,25:5,32:2})[slot]
       hr=x.ddInvoke(slot,x.stack()+4,n)
+      if (!hr && slot===25) {
+        s.locked=true
+        s.exposed=true
+      }
+      if (!hr && slot===32) s.locked=false
       if (slot===2 && !hr) {
         surfaces.delete(id)
         if (primary===id) primary=0
@@ -129,14 +158,15 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
       break
     case 5: {
       n=6
-      const [l,t,r,b]=rect(arg(1),s)
+      damage=rect(arg(1),s)
+      const [l,t,r,b]=damage
       if (arg(4)&0x400) hr=x.ddFill(id,l,t,r,b,get(arg(5)+80))
       else {
         const src=surfaces.get(arg(2))
         if (!src) return reply(invalid,n)
         const a=rect(arg(3),src)
         const key=arg(4)&0x8000?src.key??-1:-1
-        if (a[2]-a[0]===r-l && a[3]-a[1]===b-t) hr=x.ddCopy(id,l,t,arg(2),...a,key)
+        if (a[2]-a[0]===r-l && a[3]-a[1]===b-t) hr=copy(id,s,l,t,arg(2),src,a,key)
         else {
           // Nearest-neighbour RGB565 scaling for the skirmish preview.
           if (src.bits!==16 || s.bits!==16 || a[0]<0 || a[1]<0 || a[2]>src.w || a[3]>src.h ||
@@ -158,7 +188,9 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
       n=6
       const src=surfaces.get(arg(3))
       if (!src) return reply(invalid,n)
-      hr=x.ddCopy(id,arg(1),arg(2),arg(3),...rect(arg(4),src),arg(5)&1?src.key??-1:-1)
+      const a=rect(arg(4),src), left=arg(1)|0, top=arg(2)|0
+      damage=[left,top,left+a[2]-a[0],top+a[3]-a[1]]
+      hr=copy(id,s,left,top,arg(3),src,a,arg(5)&1?src.key??-1:-1)
       break
     }
     case 13: case 18: return reply(0,2)
@@ -176,7 +208,11 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
     }
     if (!hr && id===primary && [5,7,32].includes(slot) && session.present) {
       const p=x.ddPixels(id)
-      await session.present(mem.subarray(p,p+s.pitch*s.h),s)
+      // A successful Lock exposes writable memory. From that point forward
+      // the blit rectangle alone cannot prove that other pixels are unchanged.
+      const area=s===lastPresented && !s.exposed ? damage : undefined
+      await session.present(mem.subarray(p,p+s.pitch*s.h),s,area)
+      lastPresented=s
     }
     return reply(hr,n)
   }

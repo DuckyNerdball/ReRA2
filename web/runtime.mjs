@@ -47,7 +47,7 @@ function display(container,session,signal,settings) {
     resize()
   },{signal})
   window.addEventListener('resize',resize,{signal})
-  session.present=(bytes,{w,h,pitch,bits})=>{
+  session.present=(bytes,{w,h,pitch,bits},area)=>{
     if (bits!==16 || pitch<w*2) throw Error('需要 RGB565 画面')
     if (!frame || canvas.width!==w || canvas.height!==h) {
       canvas.width=w
@@ -57,7 +57,7 @@ function display(container,session,signal,settings) {
       resize()
       canvas.focus()
     }
-    const dirty=update(bytes,pitch)
+    const dirty=update(bytes,pitch,area)
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
       session.sample?.()
