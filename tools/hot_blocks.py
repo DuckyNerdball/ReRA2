@@ -425,6 +425,54 @@ def register_trace(trace, occupants=False):
     return '\n'.join(lines), case
 
 
+# Each input byte produces two samples. The compiler can eliminate flag
+# stores between adjacent tests. Keep the guest stack and indirect returns.
+AUDIO_LOOPS = ((0x40aa97, 0x40aaab, 0x40aac1), (0x40ab4c, 0x40ab5e, 0x40ab78))
+AUDIO_PCS = {pc for pc in ARMY_HOT if 0x40abf0 <= pc <= 0x40ac7a} | set(sum(AUDIO_LOOPS, ()))
+AUDIO_DIGEST = '8281680bd70c7f95f2d9a9f4f270dcea10a37ee8ff87846e1bcf8aa8371e206e'
+
+
+def audio_loop(loop):
+    # Four nibble tests always execute four blocks. Their arithmetic flags
+    # and EDI are overwritten by 40ac26. Use the real push/pop, accumulator,
+    # index update and RET blocks, including potentially aliased stores.
+    decode = """
+        hot_0040abf0(c);
+        const uint32_t bits=c->r[1], step=c->r[6];
+        uint32_t delta=c->r[0];
+        delta+=(bits&1) ? uint32_t(int32_t(step)>>2) : 0u;
+        delta+=(bits&2) ? uint32_t(int32_t(step)>>1) : 0u;
+        delta+=(bits&4) ? step : 0u;
+        c->r[0]=(bits&8) ? 0u-delta : delta;
+        hot_0040ac26(c);
+        const int32_t sample=int32_t(c->r[0]);
+        if(sample>32767)wr32(c->r[2],32767);
+        if(sample< -32768)wr32(c->r[2],0xffff8000u);
+        hot_0040ac4c(c);
+        n+=7;
+        if(c->eip==0x40ac63){
+            hot_0040ac63(c); last=0x40ac63; ++n;
+        }else{
+            hot_0040ac6e(c);
+            last=c->eip;
+            if(last==0x40ac73)hot_0040ac73(c);
+            else hot_0040ac7a(c);
+            n+=2;
+        }
+    """
+    # One byte costs three caller blocks and two 8- or 9-block decodes.
+    name = f'audio_{loop[0]:08x}'
+    lines = [f'static int {name}(X86 *c, uint32_t &last, int budget) {{',
+             'int n=0;', 'do {']
+    for i, head in enumerate(loop):
+        lines.append(f'hot_{head:08x}(c); last={head}; ++n;')
+        if i < 2:
+            lines.extend(['{', decode, '}', f'if(c->eip!={loop[i+1]}) return n;'])
+    lines.append(f'}} while(c->eip=={loop[0]} && n+21<=budget); return n; }}')
+    case = f'if(i<=8192-21) {{i+={name}(&cpu,previous,8192-i)-1; continue;}}'
+    return '\n'.join(lines), case
+
+
 def region_cases(region, outgoing):
     # Reserve the longest reachable path once. Even for an unexpected
     # callee, an omitted branch or a backedge, charge only executed blocks.
@@ -477,7 +525,7 @@ def pixel_cases(loop, outgoing):
     return lines + [f'}} while(i <= {8192-len(loop)});', '--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False):
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -492,6 +540,10 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             raise ValueError('changed dispatch helper '+name)
         helpers.append(f'#define {name}(c,t) ((c)->eip=(t))')
     functions, cases, outgoing = [], [], {}
+    if audio:
+        if not AUDIO_PCS.issubset(set().union(*parts.values())):
+            raise ValueError('incomplete RA2 audio loop')
+        hot = hot | AUDIO_PCS
     use_region = path_queries and hot.issuperset(NEIGHBOR)
     traces = ARMY_TRACES
     if path_queries:
@@ -505,7 +557,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
+            if pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -562,6 +614,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             function, case = register_trace(trace, occupants=trace == INFANTRY_PREFIX)
             functions.append(function)
             cases.insert(cases.index(f'case {trace[0]}: L{trace[0]}:')+1, case)
+    if audio:
+        source = ''.join(guarded[pc] for pc in sorted(AUDIO_PCS))
+        if sha256(source.encode()).hexdigest() != AUDIO_DIGEST:
+            raise ValueError('changed RA2 audio loop')
+        for loop in AUDIO_LOOPS:
+            function, case = audio_loop(loop)
+            functions.append(function)
+            cases.insert(cases.index(f'case {loop[0]}: L{loop[0]}:')+1, case)
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')

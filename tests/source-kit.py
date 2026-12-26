@@ -79,6 +79,18 @@ class SourceKit(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             assemble(self.data, self.site, self.wasm)
 
+    def test_audio_loops(self):
+        for names, dev in ((['ra2'], False), (['yuri'], True), (['ra2-launcher'], True)):
+            with self.assertRaisesRegex(ValueError, 'development build of ra2'):
+                build(self.root/'invalid', names, 1, development=dev, audio=True)
+        kit = self.root/'kit'
+        export(kit, self.packages, self.data)
+        def compile_guest(src, dest, jobs, optimize, **kwargs):
+            self.assertEqual(kwargs['audio'], src == kit/'src/ra2/main')
+            (dest/'debug.wasm').write_bytes(b'dev')
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
+            build(self.root/'compiled', TARGETS, 1, development=True, audio=True)
+
     def test_default_display(self):
         kit = self.root / 'kit'
         export(kit, self.packages, self.data)
@@ -87,6 +99,7 @@ class SourceKit(unittest.TestCase):
             launcher = src.name == 'launcher'
             self.assertEqual(kwargs['simd_display'], not launcher)
             self.assertFalse(kwargs['render_probe'])
+            self.assertFalse(kwargs['audio'])
             name = game + ('-launcher' if launcher else '') + '.wasm'
             (dest/'debug.wasm').write_bytes((self.wasm/name).read_bytes())
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest) as compiler:

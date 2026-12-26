@@ -1045,3 +1045,40 @@ sov01t-zone 存档。用 tests/army-compare.py --logs 比较 cost.log 和 yield.
 下载版普通战役短样本中，SOV01T、ALL07SMD 每秒分别模拟 31.18、31.70 步，
 按浏览器刷新采样分别为 31.84、30.38 个不同画面/秒（rAF 59.88 Hz）。
 未达到万人移动 30 步/秒或 120 FPS 目标。
+
+### RA2 音频解码循环
+
+在固定时钟万人回放中，0x40abf0 到 0x40ac7a 的解码块频繁命中时间片末端。
+第一版仅拼接分支，在相同环境的两实例测试中从 0.4603 到 0.4577 步/秒，
+未见收益，已移除。第二版合并每个半字节的四次判断，保留原翻译块的入栈、
+出栈、溢出处理所需的加法、索引更新、返回地址及最终标志位。进入循环前
+核对剩余预算，每字节按实际分支收取 19 至 21 个块，意外返回立即退出。
+编译前核对相关翻译块的 SHA-256。仅在开发构建显式启用。
+
+```sh
+python3.11 -B tests/audio-loops.py
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/audio-delta \
+  --target ra2 --development --path-queries --audio-loops -j 8
+python3.11 -B tests/army-compare.py build/benchmarks/route-opt/ra2.wasm \
+  build/benchmarks/audio-delta/ra2.wasm --chrome build/benchmarks/audio-delta-pair --fixed-clock
+python3.11 -B tests/army-compare.py build/benchmarks/audio-delta/ra2.wasm \
+  build/benchmarks/route-opt/ra2.wasm --chrome build/benchmarks/audio-reverse --fixed-clock
+```
+
+合成数据测试覆盖 2 种循环、89 个步长索引、256 个输入字节和 4 种执行条件，
+共 182,272 组，与原翻译逐块执行的 CPU 状态、最后块地址、栈和输出字节核对。
+独立菜单测试中，RA2 实验模块与未改动的尤里模块各有一个循环声源连续补写
+64 次，每次采样均有信号，未报告 AudioWorklet 处理器错误。
+
+| 运行顺序 | 模块 | 排空后墙钟秒 | Wasm 秒 | 步/秒 |
+| --- | --- | ---: | ---: | ---: |
+| 正向 | 原开发版 | 242.70 | 199.87 | 0.4450 |
+| 正向 | 合并解码 | 227.72 | 185.24 | 0.4743 |
+| 反向 | 合并解码 | 224.48 | 182.47 | 0.4811 |
+| 反向 | 原开发版 | 239.66 | 197.22 | 0.4506 |
+
+两次并行对照交换模块位置，原开发版为 673ecb47，合并解码版为 3e45ad14。
+每轮 110 步全部存活动员兵的编号和位置摘要一致，峰值均为第 18 步移动
+4,094 人。两轮吞吐分别增加约 6.6% 和 6.8%。固定时钟按分派次数推进，
+解码负载可能与正常游戏时钟不同。这些数据不能说明发布版或其他场景的收益，
+仍远低于万人每秒 30 步。
