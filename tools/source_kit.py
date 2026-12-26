@@ -21,7 +21,7 @@ def export(out, packages, stage):
             shutil.copyfile(src, path)
 
         for item in ('tools/aot.py', 'tools/source_build.py', 'tools/hot_blocks.py',
-                     'web/ddraw.cpp', 'web/battle.h', 'web/startup.cpp.in'):
+                     'web/ddraw.cpp', 'web/expand565.cpp', 'web/battle.h', 'web/startup.cpp.in'):
             copy(ROOT / item, item)
         for item in ('LICENSE', 'runtime/guest_ddraw.hpp', 'runtime/ddraw_blit.hpp',
                      'vendor/recomp-kit/LICENSE', 'vendor/recomp-kit/runtime/x86.h',
@@ -29,7 +29,7 @@ def export(out, packages, stage):
             copy(CORE / item, Path('core') / item)
 
         for item in ('tools/source_site.py', 'tools/site_index.py', 'tools/serve-stage.py', 'tools/audit-stage.mjs',
-                     'web/campaign.mjs', 'web/skirmish.mjs', 'web/battle-maps.mjs', 'web/random-map.mjs'):
+                     'web/runtime.mjs', 'web/rgb565.mjs', 'web/campaign.mjs', 'web/skirmish.mjs', 'web/battle-maps.mjs', 'web/random-map.mjs'):
             copy(ROOT / item, item)
         copy(ROOT / 'docs/source-kit.md', 'README.md')
         files, modules = layout(stage)

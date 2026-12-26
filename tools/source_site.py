@@ -107,7 +107,9 @@ def reindex(site, versions, game):
     cfg.parent.rename(cfg.parent.with_name(build))
 
 
-def assemble(data, output, wasm=None, development=False):
+def assemble(data, output, wasm=None, development=False, simd_display=False):
+    if simd_display and not development:
+        raise ValueError('SIMD display requires development assembly')
     if development and wasm is None:
         raise ValueError('development assembly requires --wasm')
     if output.exists():
@@ -139,7 +141,12 @@ def assemble(data, output, wasm=None, development=False):
                 cfg.with_name('mounts.json').write_text(
                     json.dumps(menu, sort_keys=True, ensure_ascii=False, separators=(',', ':')) + '\n',
                     encoding='utf-8')
-            if changed:
+            if simd_display:
+                # Verify all original inputs first. Only these two host files
+                # from the same private kit know the optional display ABI.
+                for name in ('runtime.mjs', 'rgb565.mjs'):
+                    shutil.copyfile(Path(__file__).resolve().parents[1]/'web'/name, site/name)
+            if changed or simd_display:
                 for game in sorted(changed):
                     reindex(site, versions, game)
                 write(site/'versions.json', versions)
@@ -158,5 +165,7 @@ if __name__ == '__main__':
     mode.add_argument('--wasm', type=Path)
     parser.add_argument('--development', action='store_true',
                         help='reindex changed Wasm modules in a separate development site')
+    parser.add_argument('--simd-display', action='store_true',
+                        help='install the matching SIMD display host from this kit')
     args = parser.parse_args()
-    assemble(args.data, args.output, args.wasm, args.development)
+    assemble(args.data, args.output, args.wasm, args.development, args.simd_display)

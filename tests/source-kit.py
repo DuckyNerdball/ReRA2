@@ -64,6 +64,10 @@ class SourceKit(unittest.TestCase):
         kit = self.root / 'kit'
         export(kit, self.packages, self.data)
         self.assertEqual(set(json.loads((kit/'targets.json').read_text())), set(TARGETS))
+        for name in ('expand565.cpp', 'runtime.mjs', 'rgb565.mjs'):
+            self.assertTrue((kit/'web'/name).is_file())
+        with self.assertRaisesRegex(ValueError, 'SIMD display'):
+            assemble(self.data, self.site, self.wasm, simd_display=True)
         for folder in (kit, self.data):
             self.assertFalse(any(p.suffix in ('.wasm','.dll','.exe') or p.is_symlink() for p in folder.rglob('*')))
         assemble(self.data, self.site, self.wasm)
@@ -121,6 +125,12 @@ class SourceKit(unittest.TestCase):
         self.assertNotEqual(before['ra2']['saves'], after['ra2']['saves'])
         self.assertFalse((self.site/before['ra2']['config']).exists())
         self.assertEqual(len(layout(self.site)[1]), 4)
+        display = self.root/'display'
+        assemble(self.data, display, self.wasm, development=True, simd_display=True)
+        for game in ('ra2', 'yuri'):
+            files=json.loads((display/f'offline-{game}.json').read_bytes())['files']
+            for name in ('runtime.mjs', 'rgb565.mjs'):
+                self.assertEqual(files[name], sha256((display/name).read_bytes()).hexdigest())
         (self.data/before['ra2']['config']).write_bytes(b'{}')
         with self.assertRaises(ValueError):
             assemble(self.data, self.root/'invalid', self.wasm, development=True)

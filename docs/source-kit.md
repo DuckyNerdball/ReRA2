@@ -46,7 +46,21 @@ python3 tools/serve-stage.py ../dev-site --port 8945
 
 需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。复测单位引用扫描时加 `--reference-scans`。这两个开关可独立使用，均要求开发模式和 RA2 主程序。默认构建仍按原发布摘要验证。
 
-只对自己编译的模块使用开发模式。它允许四个指定模块的哈希变化，仍校验其余输入。
+在支持 Wasm SIMD 的浏览器里，可以用以下命令试用主模块内的 RGB565 像素比较与转换。
+两条命令都要加 `--simd-display`，分别编译主程序和安装对应的网页显示代码。
+这不会新增任何 Wasm 文件。每个启用的主程序预留约 11.9 MiB 画面缓冲。
+像素数超过 1920×1080 或宽度为奇数时使用 JavaScript 转换。
+
+```sh
+python3 tools/source_build.py ../display-wasm --development --simd-display -j 5
+python3 tools/source_site.py ../game-data ../display-site --wasm ../display-wasm --development --simd-display
+node tools/audit-stage.mjs ../display-site --offline --all-choices
+```
+
+单独在开发版编译时增加 `--render-probe` 可导出实验重绘入口。仅供本地诊断，
+正常游戏不会自动启用额外重绘。两个显示开关均跳过启动器。
+
+只对自己编译的模块使用开发模式。它允许四个指定模块的哈希变化，仍校验其余输入。启用 SIMD 显示后，在校验完成后从源码包更新 runtime.mjs、rgb565.mjs 和离线清单。
 主程序或启动器发生变化时，对应游戏会获得新的构建目录、存档标识及离线索引。
 原游戏数据、旧存档和正式站点保持不变。开发版移除原构建的预取记录，保留任务选择，
 不能用旧版开局记录通过 `--all-openings` 验收。启动前运行上述 Node 审计检查模块接口。

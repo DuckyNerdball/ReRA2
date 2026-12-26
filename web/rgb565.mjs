@@ -75,3 +75,32 @@ export function surfaceUpdates(w,h,out) {
     if (bottom) return [left*2,top,(right-left)*2,bottom-top]
   }
 }
+
+// Optional in-module display buffer. Surface ownership, size or alignment
+// changes force a full refresh instead of sharing snapshots across guests.
+export function simdSurface(x,w,h) {
+  if(!little || !x?.rgbaBuffer || w&1 || w<=0 || h<=0 || w*h>1920*1080)return
+  const ptr=x.rgbaBuffer(w*h)
+  if(!ptr)return
+  const data=new Uint8ClampedArray(x.memory.buffer,ptr,w*h*4)
+  const out=new Uint32Array(data.buffer,ptr,w*h)
+  let valid=false
+  function update(bytes,pitch,area) {
+    if(bytes.buffer!==data.buffer || (bytes.byteOffset|pitch)&3) {
+      valid=false
+      expand565(bytes,w,h,pitch,out)
+      return [0,0,w,h]
+    }
+    if(pitch<w*2 || bytes.byteLength<pitch*h)throw RangeError('RGB565 size')
+    const rect=valid && area
+    const x0=rect?Math.max(0,Math.floor(area[0]/2)):0
+    const x1=rect?Math.min(w/2,Math.ceil(area[2]/2)):w/2
+    const y0=rect?Math.max(0,Math.floor(area[1])):0
+    const y1=rect?Math.min(h,Math.ceil(area[3])):h
+    if(!(x0<x1 && y0<y1))return
+    const dirty=x.convertPairs(bytes.byteOffset,pitch/4,w/2,x0,y0,x1,y1,!valid)
+    valid=true
+    if(dirty)return Array.from(new Uint32Array(data.buffer,dirty,4))
+  }
+  return {data,update}
+}

@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -141,7 +141,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
         def compile_one(path):
             obj = Path(tmp)/(path.stem+'.o')
-            subprocess.run([*flags,'-c',path,'-o',obj],check=True)
+            features=['-msimd128'] if path.name=='expand565.cpp' else []
+            subprocess.run([*flags,*features,'-c',path,'-o',obj],check=True)
             return obj
         main = src/'main.cpp'
         if render_probe or fast_ra2 or not json.loads((dest/'meta.json').read_bytes())['launcher']:
@@ -188,6 +189,9 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             with main.open('a') as output:
                 output.write('\nbool peerFeedback = false;\nextern "C" void enablePeerFeedback() { peerFeedback = true; }\n')
             exports = exports + ['enablePeerFeedback']
+        if simd_display:
+            paths.append(ROOT/'web/expand565.cpp')
+            exports = exports + ['rgbaBuffer','convertPairs']
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
                         '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),

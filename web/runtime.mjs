@@ -2,7 +2,7 @@ import {translate} from './hotkeys.mjs'
 import {mouseState,mouseMessage,mousePoint,relativePoint} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
-import {surfaceUpdates} from './rgb565.mjs'
+import {surfaceUpdates,simdSurface} from './rgb565.mjs'
 import {menuDecoder,campaignPlayer} from './bink.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
@@ -33,7 +33,7 @@ function display(container,session,signal,settings) {
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
   container.append(canvas)
   const context=canvas.getContext('2d',{alpha:false})
-  let frame,update,remap=keyMap(settings.keys)
+  let frame,update,owner,accelerated,remap=keyMap(settings.keys)
   function resize() {
     const width=container.clientWidth,height=container.clientHeight || window.innerHeight
     if (!width || !height) return
@@ -51,11 +51,14 @@ function display(container,session,signal,settings) {
   window.addEventListener('resize',resize,{signal})
   session.present=(bytes,{w,h,pitch,bits},area)=>{
     if (bits!==16 || pitch<w*2) throw Error('需要 RGB565 画面')
-    if (!frame || canvas.width!==w || canvas.height!==h) {
+    const module=session.displayModule
+    if (!frame || canvas.width!==w || canvas.height!==h || owner!==module || !frame.data.byteLength) {
       canvas.width=w
       canvas.height=h
-      frame=context.createImageData(w,h)
-      update=surfaceUpdates(w,h,new Uint32Array(frame.data.buffer,frame.data.byteOffset,w*h))
+      owner=module
+      accelerated=simdSurface(module,w,h)
+      frame=accelerated?new ImageData(accelerated.data,w,h):context.createImageData(w,h)
+      update=accelerated?.update??surfaceUpdates(w,h,new Uint32Array(frame.data.buffer,frame.data.byteOffset,w*h))
       resize()
       canvas.focus()
     }
@@ -70,6 +73,7 @@ function display(container,session,signal,settings) {
       if (container.dataset.loading && bytes.some(b=>b!==0)) delete container.dataset.loading
     }
     if (stats) {
+      if(accelerated)stats.simdPresents++
       stats.rgbMs+=converted-before
       stats.paintMs+=performance.now()-converted
       if (dirty && (dirty[2]>64 || dirty[3]>64)) stats.largeUpdates++
@@ -225,6 +229,7 @@ async function execute({parent,child},session,files,signal) {
       _emscripten_throw_longjmp(){throw Error('longjmp unsupported')}}
     const x=(await WebAssembly.instantiate(code,{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}})).exports
     x._initialize?.()
+    if(x.rgbaBuffer)session.displayModule=x
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
     const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
@@ -233,7 +238,7 @@ async function execute({parent,child},session,files,signal) {
       return tick>0 && tick<100000000
     }
     if (!meta.launcher && session.report) {
-      session.timings={rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
+      session.timings={simdPresents:0,rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
       // Attribute only waits from the single-player frame pacer. Other
       // threads also call Sleep, and requested delay is not elapsed time.
       const returns=meta.game==='ra2'?[0x540b32,0x540b39]:[0x55e332,0x55e339]

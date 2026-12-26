@@ -479,7 +479,8 @@ try {
           peakTotal:Math.max(...counts.map(c=>c.reduce((a,b)=>a+b,0)))}))
       }
       const largeAtRaf=new Set(sampled.map(([i])=>frames[i-start-1]?.[2].largeUpdates).filter(n=>n!==undefined))
-      console.log('COST',JSON.stringify({elapsed,wasmMs:delta('wasmMs'),rgbMs:delta('rgbMs'),
+      if(process.env.EXPECT_SIMD==='1')assert(delta('simdPresents')>0,'SIMD display not active')
+      console.log('COST',JSON.stringify({elapsed,simdPresents:delta('simdPresents'),wasmMs:delta('wasmMs'),rgbMs:delta('rgbMs'),
         paintMs:delta('paintMs'),yieldMs:delta('yieldMs'),largeUpdates:delta('largeUpdates'),
         largeChangesAtRafPerSecond:Math.max(0,largeAtRaf.size-1)*1000/elapsed}))
       if (elapsed>=10000) {
