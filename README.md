@@ -105,6 +105,19 @@ NO_CAMPAIGN_MEDIA=1 CHECK_MODULES=1 MISSION=all02umd.map SAMPLE_MS=6000 node tes
 网页文件使用同一导出目录的 site 树，部署网页时排除 objects 子目录。
 仅处理拥有分发授权的资源。请勿将清单、生成代码、个人存档或整个构建目录上传至资源桶。
 
+### 同源资源 Worker
+
+`build/cloudflare/worker/objects.mjs` 为独立入口，和同目录的 `sizes.mjs` 配套。
+仅给此入口分配网页同源的 `/objects/sha256/*` 路由，并使用名为 `GAME_DATA` 的 R2 绑定。
+两个模块均留在资源桶之外。Worker 只处理当前导出清单里的对象和明确的单段 GET 范围。
+资源更新时需同时刷新大小表。入口没有用户身份验证，私有站点还需在外层限制访问。
+
+用本机 Miniflare 的临时 R2 绑定验证当前导出，无需云端凭据。测试结束后释放模拟桶。
+
+```sh
+NODE_PATH="$(npm root -g)/wrangler/node_modules" node tests/cloudflare-worker.mjs build/cloudflare
+```
+
 ## Development baseline
 
 [Plan and acceptance gates](docs/plan/README.md). Development checkouts are siblings listed in sources.lock. Use Python 3.11+ with the locked RecompCore requirements, its clean vendor/recomp-kit checkout, Node 22+ and active Emscripten 7.0.5. Run from this directory.

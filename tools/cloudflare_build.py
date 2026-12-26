@@ -83,6 +83,11 @@ def prepare(source, output):
         manifest = json.loads((export/'inventory.json').read_bytes())
         if {Path(e['key']) for e in manifest['entries']} != objects:
             raise ValueError('R2 inventory does not match non-video mounts')
+        worker = export/'worker'
+        worker.mkdir()
+        sizes = {e['key']: e['size'] for e in manifest['entries']}
+        (worker/'sizes.mjs').write_text('export default '+json.dumps(sizes)+'\n')
+        shutil.copyfile(ROOT/'worker/objects.mjs', worker/'objects.mjs')
         export.rename(output)
 
 
