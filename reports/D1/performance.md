@@ -1443,3 +1443,17 @@ python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/
 
 实验吞吐下降约 4.5%。第 106 步 Wasm 耗时从 5,354 增至 5,885 毫秒。
 无法仅凭命中率判断性能，未修改正式源码包、默认构建或本机站点。
+
+### 浏览器线程调度与万人回放
+
+普通 host!slice 直接调用强制轮转，等待前台或尚未完成本地玩家登记时保留原路径。
+单对象等待直接检查对象，无限等待期间不读取时钟。tests/threads.mjs 覆盖等待全部、
+任一、自动复位及超时。对照时把旧站点目录传给 --baseline-web。
+
+```sh
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/source-wasm/ra2.wasm --chrome build/benchmarks/scheduler-pair --fixed-clock --baseline-web OLD_SITE
+```
+
+同一 Wasm 并行运行一次，110 步的动员兵存活和位置摘要逐步一致，6318 名发生位移，
+尚无人到达目标格。导入处理合计 21.899 → 20.105 秒，移动窗口 230.931 → 228.473 秒，
+命令处理后 0.468 → 0.473 步/秒。单次计时受并发负载影响。新版本 Wasm 仍占 187.741 秒。

@@ -34,9 +34,9 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     wasm = stage/config['wasm']
     wasm.unlink()
     shutil.copyfile(module,wasm)
-    for name in ('runtime.mjs','launcher.mjs','startup.mjs','rgb565.mjs'):
+    for name in ('runtime.mjs','launcher.mjs','startup.mjs','threads.mjs','rgb565.mjs'):
         (stage/name).unlink()
-        shutil.copyfile(Path('web')/name,stage/name)
+        shutil.copyfile(Path(os.environ.get('REPLAY_WEB','web'))/name,stage/name)
     if os.environ.get('LOAD_PROFILE')=='1':
         runtime=stage/'runtime.mjs'
         marker='      if (stats) stats.wasmMs+=performance.now()-begin'

@@ -887,10 +887,15 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       throw Error('unresolved '+name)
     }
   }
-  return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,async invoke(name) {
+  async function dispatch(name) {
     while (session.foreground) await session.foreground
     await invoke(name)
     await pool.schedule(name==='host!slice')
+  }
+  return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {
+    // Slices have no guest reply. Keep the normal path for focus and player registration.
+    if (name==='host!slice' && !session.foreground && !localPlayer) return pool.schedule(true)
+    return dispatch(name)
   }}
 }
 

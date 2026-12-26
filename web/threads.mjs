@@ -38,9 +38,13 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     const t=current
     t.until=until
     t.poll=()=>{
-      const index = all ? (objects.every(o=>ready(o,t))?0:-1) : objects.findIndex(o=>ready(o,t))
-      if (index<0 && now()<until) return false
-      if (index>=0) for (const o of all?objects:[objects[index]]) acquire(o,t)
+      const index = objects.length===1 ? (ready(objects[0],t)?0:-1)
+        : all ? (objects.every(o=>ready(o,t))?0:-1) : objects.findIndex(o=>ready(o,t))
+      if (index<0 && (until===Infinity || now()<until)) return false
+      if (index>=0) {
+        if (all && objects.length>1) for (const o of objects) acquire(o,t)
+        else acquire(objects[index],t)
+      }
       reply(index<0?258:index,n)
       return true
     }

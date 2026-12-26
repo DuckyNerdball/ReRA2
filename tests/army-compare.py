@@ -103,7 +103,7 @@ def replay(module, fixture, launcher, save, log=None):
         return run.stdout.splitlines()
 
 
-def chrome_pair(baseline, candidate, save, output, fixed_clock, window=110):
+def chrome_pair(baseline, candidate, save, output, fixed_clock, window=110, baseline_web=None):
     """Measure concurrent, isolated Chrome profiles on the same local site."""
     output.mkdir(parents=True, exist_ok=False)
     env = {k:v for k,v in os.environ.items() if not k.startswith(('ARMY_', 'OFFLINE_'))}
@@ -117,13 +117,14 @@ def chrome_pair(baseline, candidate, save, output, fixed_clock, window=110):
 
     def measure(item):
         name, module = item
+        run_env = dict(env, REPLAY_WEB=str(baseline_web.resolve(strict=True))) if name=='base' and baseline_web else env
         log = output/(name+'.log')
         with TemporaryDirectory(dir=output) as tmp, log.open('x') as f:
             root = Path(tmp).resolve()
             (root/'meta.json').write_text('{"game":"ra2"}')
             (root/'ra2.wasm').symlink_to(module.resolve(strict=True))
             subprocess.run([sys.executable, '-B', 'tests/render-stage.py', root/'ra2.wasm', '1024x768'],
-                           cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, check=True)
+                           cwd=ROOT, env=run_env, stdout=f, stderr=subprocess.STDOUT, check=True)
         return log.read_text().splitlines()
 
     with ThreadPoolExecutor(2) as pool:
@@ -167,6 +168,7 @@ if __name__ == '__main__':
                       help='retain both Node replays, including optional route samples')
     mode.add_argument('--chrome', type=Path, metavar='NEW_DIR',
                       help='run both modules concurrently in Chrome and retain logs here')
+    parser.add_argument('--baseline-web', type=Path, help='use alternate browser host scripts for the baseline')
     parser.add_argument('--fixed-clock', action='store_true',
                         help='use Node guest timing for Chrome determinism checks only')
     parser.add_argument('--window', type=int, default=110,
@@ -177,6 +179,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.window < 110 or (args.window != 110 and not (args.chrome or args.logs)):
         parser.error('--window requires at least 110 steps, extended lengths require --chrome or --logs')
+    if args.baseline_web and not args.chrome:
+        parser.error('--baseline-web requires --chrome')
     if args.fixed_clock and not args.chrome:
         parser.error('--fixed-clock requires --chrome')
     if not args.save:
@@ -192,6 +196,6 @@ if __name__ == '__main__':
         return replay(path, args.fixture, args.launcher, args.save,
                       args.node_logs/name if args.node_logs else None)
     if args.chrome:
-        compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock, args.window), window=args.window)
+        compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock, args.window, args.baseline_web), window=args.window)
     else:
         compare(collect(args.baseline, 'base.log'), collect(args.candidate, 'candidate.log'), window=args.window)
