@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import sys
-from startup import BRIEFING, GAME, blocks, load, pefile
+from startup import SIDEBAR_CALLBACKS, GAME, blocks, load, pefile
 
 
 def extend(package):
@@ -10,8 +10,8 @@ def extend(package):
     manifest = src/'manifest.json'
     parts = json.loads(manifest.read_bytes())
     known = {pc for pcs in parts.values() for pc in pcs}
-    target = BRIEFING[GAME]
-    if target in known:
+    targets = [pc for pc in SIDEBAR_CALLBACKS[GAME] if pc not in known]
+    if not targets:
         return
     _, tr, profile, blob, image = load(GAME)
     if json.loads((package/'meta.json').read_bytes())['sha256'] != profile['sha256']:
@@ -22,10 +22,10 @@ def extend(package):
     units = dict.fromkeys(known)
     limit = len(known)+4096
     blocks(tr, image, int(profile['entry_va'],16), code, limit, units,
-           callbacks=[target], incremental=True)
+           callbacks=targets, incremental=True)
     fresh = sorted(units.keys()-known)
-    if target not in fresh or len(units)>=limit:
-        raise ValueError('incomplete briefing callback translation')
+    if not set(targets).issubset(fresh) or len(units)>=limit:
+        raise ValueError('incomplete sidebar callback translation')
     name = f'blocks_{fresh[0]:08x}.cpp'
     header = (src/next(iter(parts))).read_text().split('void fn_',1)[0]
     with (src/name).open('x') as out:

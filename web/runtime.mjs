@@ -118,7 +118,7 @@ function display(container,session,signal,settings) {
   arrow.innerHTML='<svg width="22" height="24" viewBox="0 0 22 24"><path fill="#a2d7de" stroke="#11242c" d="M1 1L20 10L12 12L19 20L15 23L8 15L5 21Z"/><path fill="white" d="M2 2L18 10L10 10L6 17Z"/></svg>'
   container.append(arrow)
   function syncCursor(box=ui() && target(),rect){
-    arrow.hidden=free || ![268,181].includes(box?.resourceId)
+    arrow.hidden=free || ![268,181,182,183,184,206,240,288,289,692,693,3003].includes(box?.resourceId)
     if(arrow.hidden)return
     rect??=canvas.getBoundingClientRect()
     const x=rect.left+(session.mouseX??canvas.width/2)*rect.width/canvas.width

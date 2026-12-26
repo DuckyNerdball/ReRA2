@@ -66,3 +66,22 @@ Wasm 摘要逐一匹配 [D2 最终开局](../D2/final.jsonl)。每关在新进�
 导出并在第二个空用户目录导入。测试要求包字节一致、恢复首帧匹配并推进至少
 10 帧。40 项均从 1 到 11。存档测试使用本地包挂载，另行生成自动档，
 与网页冷缓存开局测试分开执行。未验证战役中途手动存档或胜负衔接。
+
+### 战役暂停菜单回归
+
+RA2 ALL02S，在隔离存档目录内加入多个存档后，旧模块在打开保存列表时复现
+`0x781ebc → 0x53c650`。新模块包含列表排序比较函数、删除及控制界面的回调。
+运行库在关闭存档列表、等待与确认窗口前发出 WM_DESTROY，确保父菜单可以再次接收点击。
+
+在挂载包目录内运行 tests/startup.mjs，参数为当前目录，RA2 使用
+`SIDEBAR=1 MISSION=all02s.map`，尤里使用 `SIDEBAR=command MISSION=all01umd.map`。
+分别设置 `PAUSE_TEST=controls|load|save|delete|abort`。RA2 模拟侧栏鼠标消息，
+尤里直接发游戏内部菜单命令。子菜单均通过控件鼠标消息操作。
+两版均验证打开设置、读档、删除界面后返回，取消中止任务，以及保存、确认、继续。
+每次都恢复推进至第 61 步。没有确认删除或中止任务。
+
+保存测试使用隔离的内存存档库，开始时两份存档，保存后能解析三份。
+RA2 指定 `PAUSE_EXPORT` 导出新档至不存在的 .r2save 路径，
+第二个进程以 `LOAD_SAVE` 读取该文件，恢复第 47 步并推进到第 57 步。
+另在本地预览运行 `SIDEBAR_CURSOR=save MISSION=all02s.map SPEED=4 node tests/browser-aot.mjs ra2 8940 1024x768`，
+无头 Chrome 模拟指针锁定，验证第二个按钮、Save Game、Back、Resume Mission 和恢复推进。

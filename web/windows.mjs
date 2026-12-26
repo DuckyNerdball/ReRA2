@@ -150,7 +150,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     const p=indirect?id:resource(view,instance,5,id)
     if (!p) return x.reply(modal?-1:0,5)
     const box=template(view,p), hwnd=alloc(16)
-    const resourceId=indirect?[107,226,256,258,264,268,148,181,182,183,692].find(n=>resource(view,instance,5,n)===p):id
+    const resourceId=indirect?[107,226,256,258,264,268,148,181,182,183,184,206,240,288,289,692,693,3003].find(n=>resource(view,instance,5,n)===p):id
     box.resourceId=resourceId
     if (session.trace) console.log(api,id,arg(3).toString(16),box.items.length)
     Object.assign(box,{hwnd,instance,parent:arg(2),proc:dialogProc,4:arg(3),visible:true,children:box.items})
@@ -195,6 +195,13 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
       if (win) win.result=arg(1)
       return reply(Number(!!win),2)
     case 'DestroyWindow':
+      // The save/load dialogs and their progress and confirmation windows
+      // unwind the parent input hook on WM_DESTROY, while children exist.
+      if(win && [183,206,240,288,289,692,693].includes(win.resourceId)){
+        if(win.destroying)return reply(0,1)
+        win.destroying=true
+        return dispatch(win,2,0,0,()=>{destroy(win);reply(1,1)})
+      }
       if (win) destroy(win)
       return reply(Number(!!win),1)
     case 'GetDlgItem': return reply(child(h,arg(1))?.hwnd??0,2)

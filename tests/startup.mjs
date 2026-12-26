@@ -72,8 +72,21 @@ if (reload) actions.splice(1,2,[256,1673],[183,1039])
 if (saveProbe) actions.push([181,1311],[692,1735])
 let startFrame, startCommand=false
 const afterStart=new Set()
-const sidebar=mission && process.env.SIDEBAR==='1'
+// RA2 drives the sidebar with mouse events. For Yuri the test-only
+// SIDEBAR=command path enters the native dialog via its pending action.
+const sidebarCommand=mission && !ra2 && process.env.SIDEBAR==='command'
+const sidebar=mission && (sidebarCommand || process.env.SIDEBAR==='1')
+const pauseTest=sidebar && process.env.PAUSE_TEST
+const pauseActions={controls:[1313,3003,1670],load:[1310,183,1670],save:[1311,692,1735],
+  delete:[1312,693,1670],abort:[1314,182,1670]}
+if(pauseTest)assert(Object.hasOwn(pauseActions,pauseTest),'unknown pause action')
+const [choice,submenu,back]=pauseTest?pauseActions[pauseTest]:[1670]
+const sidebarSteps=[[268,1059],[181,choice]]
+if(pauseTest)sidebarSteps.push([submenu,back])
+if(pauseTest==='save')sidebarSteps.push([206,1454])
+if(pauseTest && pauseTest!=='abort')sidebarSteps.push([181,1670])
 const sidebarDialogs=[]
+let lastBox,clickedAt,initialSlots
 const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
   onCommand(box,id) {
     if (!startCommand && skirmish && box.resourceId===258 && id===1559) {
@@ -84,12 +97,14 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   },
   onDialog(box,post) {
     if (box.resourceId===258) modCheck?.(box)
-    if(sidebar && [268,181].includes(box.resourceId)){
-      const id=box.resourceId===268?1059:1670
+    if(sidebar && sidebarSteps.some(([dialog])=>dialog===box.resourceId)){
+      const [expected,id]=sidebarSteps[sidebarDialogs.length]??[]
+      assert.equal(box.resourceId,expected)
+      lastBox=box
       const button=box.items.find(w=>w.id===id)
       assert(button)
       sidebarDialogs.push(box.resourceId)
-      const ready=tick+6000
+      const ready=tick+(pauseTest?2500:6000)
       pendingClick=()=>{
         if(tick<ready)return
         assert(button.visible && !(button.style&0x8000000))
@@ -97,6 +112,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
         session.mouseY=box.y+button.y+(button.h>>1)
         for(const msg of [0x200,0x201,0x202])
           post(button.hwnd,msg,Number(msg===0x201),(button.h>>1)<<16|(button.w>>1))
+        clickedAt=tick
         console.log('Return',button.title)
         pendingClick=null
       }
@@ -216,12 +232,17 @@ if(stress) {
     process.env.ARMY_GROUND_FILE && JSON.parse(readFileSync(process.env.ARMY_GROUND_FILE)))
 }
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
-if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
+if (loadSave || pauseTest || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
   // verified portable package in the launcher.
   const hash=path=>createHash('sha256').update(readFileSync(root+'/'+path)).digest('hex')
   const profile={release:'probe',saves:{build:hash('meta.json'),content:hash('mount.json')}}
-  files.saves=new Saves(files.store,game,profile)
+  // Isolate pause tests from the user's library, including deletion probes.
+  const testSlots=new Map()
+  files.saves=new Saves(pauseTest?{
+    keys:()=>Array.from(testSlots.keys()), get:k=>testSlots.get(k),
+    put:(k,v)=>testSlots.set(k,v), remove:k=>testSlots.delete(k)
+  }:files.store,game,profile)
   if (loadSave) {
     let file
     if (loadSave.endsWith('.r2save')) file=await openAsBlob(loadSave)
@@ -355,6 +376,15 @@ async function execute(dir) {
     if (!meta.launcher && name==='user32.dll!PeekMessageA') {
       session.campaignPoll?.()
       if (mapTest) replay.poll(host)
+      // Back may reveal the existing parent instead of creating a new one.
+      if(pauseTest && clickedAt && tick-clickedAt>25000 && host.get(frameAddress)===pauseSample)
+        throw Error('Pause menu stalled after '+sidebarDialogs)
+      if(pauseTest && !pendingClick && lastBox && sidebarSteps[sidebarDialogs.length]){
+        const top=[...host.ui.windows.values()].reverse().find(w=>w.items && w.visible)
+        if(top && top!==lastBox && top.resourceId===sidebarSteps[sidebarDialogs.length][0])
+          session.onDialog(top,host.ui.post)
+      }
+      if(pauseTest && pendingClick)pauseSample=host.get(frameAddress)
       pendingClick?.(host,x)
       if (startCommand) replay.input(host,frames-startFrame)
     }
@@ -371,6 +401,14 @@ async function execute(dir) {
       const sim=host.get(frameAddress)
       if (sim>0 && sim<100000 && firstTick===undefined) {
         firstTick=sim
+        if(pauseTest){
+          const [slot]=await files.saves.list()
+          assert(slot && !slot.error,'expected a campaign autosave')
+          const {raw}=await files.saves.read(slot.name)
+          await files.saves.commit('save0002.sav',new Uint8Array(await raw.arrayBuffer()))
+          initialSlots=new Set((await files.saves.list()).map(row=>row.name))
+          assert.equal(initialSlots.size,2)
+        }
         if(stress){
           if(process.env.ARMY_SURVEY){
             const ground=stress.infantryGround(host)
@@ -414,7 +452,9 @@ async function execute(dir) {
         session.mouseX=x
         session.keys=new Set(phase===1?[1]:[])
         session.mouseY=y
-        host.ui.post(box.hwnd,0x200+phase,phase===1?1:0,y<<16|x)
+        if(sidebarCommand){
+          if(phase===2)host.put(0xa8eda0,clicked<3?9:1)
+        }else host.ui.post(box.hwnd,0x200+phase,phase===1?1:0,y<<16|x)
         console.log('SIDEBAR',box.w,x,y,clicked++)
       }
       if(audit && firstTick!==undefined){
@@ -517,8 +557,19 @@ async function execute(dir) {
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
     if(sidebar){
-      assert.deepEqual(sidebarDialogs,[268,181])
+      assert.deepEqual(sidebarDialogs,sidebarSteps.map(([dialog])=>dialog))
       assert.equal(pendingClick,null)
+      if(pauseTest==='save'){
+        const rows=await files.saves.list()
+        assert.equal(rows.length,3)
+        assert(rows.every(row=>!row.error && row.size>0))
+        const added=rows.filter(row=>!initialSlots.has(row.name))
+        assert.equal(added.length,1)
+        if(process.env.PAUSE_EXPORT){
+          const {file}=await files.saves.read(added[0].name)
+          writeFileSync(process.env.PAUSE_EXPORT,new Uint8Array(await file.arrayBuffer()),{flag:'wx'})
+        }
+      }
     }
     if(audit)audit.finish()
     if(pixels)console.log('PIXELS',JSON.stringify({game,mission,frames,firstTick,lastTick,digest:pixels.digest('hex')}))

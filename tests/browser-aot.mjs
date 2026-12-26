@@ -349,7 +349,8 @@ try {
         throw Error('Focus lost during foreground campaign benchmark')
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
-      if(process.env.SIDEBAR_CURSOR==='1') {
+      if(['1','save'].includes(process.env.SIDEBAR_CURSOR)) {
+        const saveMenu=process.env.SIDEBAR_CURSOR==='save'
         // Fixture: MISSION=all02s.map SIDEBAR_CURSOR=1, RA2 1024x768.
         if(samples.at(-1)[0]<100)return
         const [x,y,w,h,W,H]=await evaluate(`(()=>{
@@ -366,7 +367,7 @@ try {
             await delay(130)
           }
         }
-        const bx=x+w-100*w/W,by=y+29*h/H
+        const bx=x+w-(saveMenu?48:100)*w/W,by=y+29*h/H
         // Headless Chrome rejects pointer lock. Emulate only the browser lock
         // transition, leaving the native menu and all input handlers intact.
         await evaluate(`(()=>{
@@ -388,6 +389,17 @@ try {
         assert(lock && visible)
         assert(Math.abs(cx-bx)<4 && Math.abs(cy-by)<4)
         const rx=x+w-85*w/W,ry=y+h-54*h/H
+        if(saveMenu){
+          const event=()=>evaluate("document.querySelector('main div').dataset.event")
+          assert.equal(await event(),'dialog:181')
+          await click(rx,y+277*h/H)
+          await until(async()=>await event()==='dialog:692',6)
+          await delay(800)
+          assert((await state())[1])
+          await click(rx,ry) // Back, then Resume in the reactivated parent.
+          await delay(800)
+          assert((await state())[1])
+        }
         await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:rx,y:ry,button:'none',buttons:0})
         await delay(150)
         const [,,mx,my]=await state()
@@ -398,7 +410,7 @@ try {
         assert((await state())[0])
         const tick=await evaluate('framesSeen.at(-1)[0]')
         await until(()=>evaluate('framesSeen.at(-1)[0]>'+tick),5)
-        console.log('Briefing cursor and Resume OK')
+        console.log(saveMenu?'Save Game, Back and Resume OK':'Briefing cursor and Resume OK')
         return samples
       }
       if(process.env.RIGHT_DRAG==='1') {
