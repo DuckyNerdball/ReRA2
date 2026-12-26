@@ -47,8 +47,16 @@ export function surfaceUpdates(w,h,out) {
       const a=y*pitch/4,b=y*width
       let x=x0,end=x1
       if (valid) {
+        // Most presents touch only small sprites. Skip eight unchanged
+        // pixels per comparison before locating the exact dirty pair.
+        while (x+4<=end &&
+          ((current[a+x]^previous[b+x]) | (current[a+x+1]^previous[b+x+1]) |
+           (current[a+x+2]^previous[b+x+2]) | (current[a+x+3]^previous[b+x+3]))===0) x+=4
         while (x<end && current[a+x]===previous[b+x]) x++
         if (x===end) continue
+        while (end>=x+4 &&
+          ((current[a+end-1]^previous[b+end-1]) | (current[a+end-2]^previous[b+end-2]) |
+           (current[a+end-3]^previous[b+end-3]) | (current[a+end-4]^previous[b+end-4]))===0) end-=4
         while (end>x && current[a+end-1]===previous[b+end-1]) end--
       }
       top=Math.min(top,y)
@@ -57,6 +65,7 @@ export function surfaceUpdates(w,h,out) {
       right=Math.max(right,end)
       for (;x<end;x++) {
         const word=current[a+x]
+        if (valid && word===previous[b+x]) continue
         previous[b+x]=word
         out[(b+x)*2]=colors[word&65535]
         out[(b+x)*2+1]=colors[word>>>16]

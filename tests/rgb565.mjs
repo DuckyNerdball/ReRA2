@@ -44,3 +44,22 @@ for (const w of [5,6,24]) {
     }
   }
 }
+
+// Sparse changes on the same row with an unchanged interior and padded stride.
+{
+  const w=70,h=3,pitch=144
+  const bytes=new Uint8Array(pitch*h), words=new Uint16Array(bytes.buffer)
+  const out=new Uint32Array(w*h), expected=new Uint32Array(w*h)
+  const update=surfaceUpdates(w,h,out)
+  bytes.fill(255)
+  update(bytes,pitch)
+  for(const [left,right] of [[1,68],[15,48],[17,49],[32,33],[0,69]]) {
+    words[pitch/2+left]^=0x7fff
+    words[pitch/2+right]^=0x8000
+    const area=[left,1,right+1,2]
+    assert.deepEqual(update(bytes,pitch,area),[left&~1,1,(right|1)+1-(left&~1),1])
+    expand565(bytes,w,h,pitch,expected)
+    assert.deepEqual(out,expected)
+    assert.equal(update(bytes,pitch),undefined)
+  }
+}
