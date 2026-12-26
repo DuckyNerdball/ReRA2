@@ -42,6 +42,19 @@ try {
     await local.select('ra2',[{kind:'file',name:'common.mix',getFile:async()=>{throw Error()}}])
     await assert.rejects(local.mount('ra2',signal),/重新选择/)
   }
+  // Optional opening archive, independent of the required game files.
+  const {mounts:optional}=await rangeIndex([['movies01.mix',new Blob(['clip'])]])
+  const folders=new Installations({ra2:{...index.ra2,optional}})
+  await folders.select('ra2',dir([...fixture,['other?.txt',null]]))
+  assert.deepEqual(folders.missing('ra2'),[])
+  assert.equal(folders.handle('ra2',optional[0]),undefined)
+  const signal=new AbortController().signal
+  for (const data of ['clip','changed']) {
+    await folders.select('ra2',dir([...fixture,['movies01.mix',new Blob([data])]]))
+    const mounted=folders.mount('ra2',signal,optional)
+    if (data==='clip') assert.equal(await (await mounted)[0][1].text(),'clip')
+    else await assert.rejects(mounted,/版本不匹配/)
+  }
   const controller = new AbortController()
   const oldFetch = globalThis.fetch
   try {

@@ -54,8 +54,9 @@ export class Installations {
   }
   async select(id, dir) {
     const files = new Map()
+    const allowed = new Set(Object.values(this.index).flatMap(v=>[...(v.required??[]),...(v.optional??[])]).map(f=>f.path))
     for await (const handle of dir.values()) {
-      if (handle.kind !== 'file') continue
+      if (handle.kind !== 'file' || !allowed.has(handle.name.toLowerCase())) continue
       const path = key(handle.name)
       if (files.has(path)) throw Error('重名文件 '+path)
       files.set(path,handle)
@@ -77,9 +78,9 @@ export class Installations {
   missing(id) {
     return this.index[id]?.required?.filter(f=>!this.handle(id,f)).map(f=>f.path) ?? []
   }
-  async mount(id, signal) {
+  async mount(id, signal, items=this.index[id].required) {
     const entries = [], objects = new Map()
-    for (const item of this.index[id].required) {
+    for (const item of items) {
       signal.throwIfAborted()
       const handle = this.handle(id,item)
       if (!handle) throw Error('缺少 '+item.path)
@@ -132,7 +133,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
       throw Error('存档版本索引不匹配')
     library=new Saves(store,id,mods?await modProfile(profile,mods):profile)
   }
-  const baseGame=!mods?.packs.some(p=>p.enabled) && !installations
+  const baseGame=!mods?.packs.some(p=>p.enabled)
   const opening=baseGame && campaign?.kind==='new' && campaign.game===id
   const wasm=config.wasm
   signal.throwIfAborted()
@@ -146,7 +147,10 @@ export async function launch({id,index,store,installations,signal,run,options,co
   ])
   if(opening && config.briefingMedia?.mission===campaign.mission) {
     const {archive}=config.briefingMedia
-    entries.push(...rangeMounts(archive,store,readRange))
+    if (!installations) entries.push(...rangeMounts(archive,store,readRange))
+    else if (archive.mounts.every(item=>installations.handle(id,item)))
+      entries.push(...await installations.mount(id,signal,archive.mounts))
+    else delete config.briefingMedia
   } else delete config.briefingMedia
   const files = new Files(game,entries,overlay)
   if (mods) await mountMods(files,store,id,mods)

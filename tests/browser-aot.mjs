@@ -10,6 +10,7 @@ const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const mission=process.env.MISSION
 const resume=process.env.OFFLINE_RESUME==='1'
+const folder=process.env.DOWNLOAD_TEST_FOLDER
 const foreground=process.env.FOREGROUND==='1'
 const redraw=process.env.REDRAW==='1'
 const url='http://127.0.0.1:'+port+'/'+(mission || process.env.SKIRMISH==='1'?(redraw?'#redraw':'#measure'):'')
@@ -17,6 +18,7 @@ const dir=process.env.OFFLINE_TEST_DIR ?? await mkdtemp(join(tmpdir(),'aot-'))
 const bootOffline=process.env.OFFLINE_TEST_DIR && process.env.INSTALL_ONLY!=='1'
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   [...(foreground?['--window-position=0,0']:['--headless=new']),'--no-first-run','--disable-background-networking','--remote-debugging-port=0',
+   ...(folder?['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']:[]),
    foreground?'--window-size=1200,960':'--window-size=1200,1100','--user-data-dir='+dir,bootOffline?'about:blank':url],{stdio:'ignore'})
 const exited=new Promise(resolve=>browser.once('close',resolve))
 async function until(test,seconds=30) {
@@ -167,6 +169,11 @@ try {
     const main=paths.find(path=>path.endsWith('/'+profile+'.wasm'))
     assert(main,'missing main Wasm: '+paths)
     assert.deepEqual(paths,[main,main.slice(0,main.lastIndexOf('/'))+'/launcher/debug.wasm'].sort())
+    if(folder) {
+      const unexpected=await evaluate(`performance.getEntriesByType('resource').map(e=>new URL(e.name))
+        .filter(u=>u.protocol!=='blob:' && (u.origin!==location.origin || u.pathname.startsWith('/objects/') || u.pathname.startsWith('/online/'))).map(u=>u.href)`)
+      assert.deepEqual(unexpected,[])
+    }
     console.log('Verified modules',profile,'main and launcher')
   }
   async function openGame() {
@@ -176,6 +183,26 @@ try {
       const r=document.querySelector('${card}')?.getBoundingClientRect()
       return r?.width && [r.left+r.width/2,r.top+r.height/2]
     })()`)))
+    if(folder) {
+      assert(await evaluate(`(()=>{
+        const panel=document.querySelector('section:not([hidden])')
+        return panel.querySelector('.skirmish').disabled && !!panel.querySelector('.pick') &&
+          !!panel.querySelector('.lan') && !panel.querySelector('.online,.offline,.missing')
+      })()`))
+      // Headless Chrome cannot approve a native directory picker. Exercise
+      // the real FileList fallback, supplying a directory through CDP.
+      await evaluate(`window.showDirectoryPicker=undefined
+        HTMLInputElement.prototype.click=function(){
+          if(!this.webkitdirectory) throw Error('expected folder')
+          window.testFolder=this
+        }
+        document.querySelector('section:not([hidden]) .pick').click()`)
+      const {result}=await call('Runtime.evaluate',{expression:'window.testFolder'})
+      assert(result.objectId,'missing folder chooser')
+      await call('DOM.setFileInputFiles',{objectId:result.objectId,files:[folder]})
+      await until(()=>evaluate("document.querySelector('section:not([hidden]) .skirmish')?.disabled===false"),10)
+      await evaluate('delete HTMLInputElement.prototype.click; delete window.testFolder')
+    }
   }
   async function roundTrip() {
     await openGame()

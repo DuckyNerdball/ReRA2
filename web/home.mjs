@@ -13,8 +13,8 @@ import {titles, defaults, validate, runtimeOptions, resolutions, Installations, 
 // Keep the original menu available to the engine smoke test.
 export let launchOriginal
 
-export async function home({index,store,run,chooseDirectory}) {
-  const local = chooseDirectory && new Installations(index)
+export async function home({index,store,run,chooseDirectory,installations}) {
+  const local = chooseDirectory && (installations ?? new Installations(index))
   const get = selector=>document.querySelector(selector)
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
@@ -253,9 +253,16 @@ export async function home({index,store,run,chooseDirectory}) {
         `已检测到 ${mo.version}。已校验 ${mo.verified} 项，另有 ${mo.sizeOnly} 项仅核对大小。网页版暂不支持 Ares，无法启动对局。`,
         `${mo.version} detected. ${mo.verified} files verified, ${mo.sizeOnly} checked by size only. Matches require Ares, which is unavailable in the web player.`)
       const error=diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
-        missing?.length?text('缺少 ','Missing ')+missing.join(text('、',', ')):!run?text('缺少启动模块','Launch module unavailable'):'')
+        missing?.length?(!local.roots.has(id)?text('请选择游戏的安装目录。','Select your game installation folder.'):
+        text('缺少 '+missing.length+' 个文件','Missing '+missing.length+' files')):!run?text('缺少启动模块','Launch module unavailable'):'')
       const info=element('p','',error)
       if(error) panel.append(info)
+      if(missing?.length && local.roots.has(id)){
+        const details=element('details','missing')
+        details.append(element('summary','',text('查看缺失文件','Show missing files')),
+          element('p','',missing.join(text('、',', '))))
+        panel.append(details)
+      }
       function action(parent,cls,caption,onclick,disabled=!!error) {
         const button=element('button',cls,caption)
         button.disabled=disabled
@@ -294,9 +301,11 @@ export async function home({index,store,run,chooseDirectory}) {
         if(modErrors[id]) panel.append(element('p','',modErrors[id]))
       }
       extras.append(mapButton(store,id,settings.language))
-      if(local) action(extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
+      if(local && index[id]?.required) action(missing.length?panel:extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
         try {
-          await local.select(id,await chooseDirectory(id))
+          const dir=await chooseDirectory(id)
+          await local.select(id,dir)
+          await chooseDirectory.remember?.(id,dir)
           render()
         } catch(e) { if(e.name!=='AbortError') status.textContent=e.message }
       },false)
