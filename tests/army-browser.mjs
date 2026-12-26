@@ -14,13 +14,24 @@ export async function restoreArmy(files,session) {
   if(save!=='sov01t.sav')throw Error('Expected isolated SOV01 test save')
   files.saves=saved
   const results=window.army={lines:[],phases:{},slices:{},frame:0}
-  let move,start,edges={}
+  let move,start,edges={},prior={}
+  const loading={}
+  function cost(phase){
+    const current=session.timings
+    const delta={}
+    for(const key of ['wasmMs','rgbMs','paintMs','yieldMs']){
+      delta[key]=Number((current[key]-(prior[key]??0)).toFixed(2))
+    }
+    results.lines.push(['COST',phase,JSON.stringify(delta)])
+    prior={...current}
+  }
   function record(...args){
     results.lines.push(args)
     if(args[0]==='START')start=args[1]
     if(args[0]==='DRAIN')results.lines.push(['ISSUE steps/s',1000*(args[1]-start)/args[3]])
     if(args[0]==='START'||args[0]==='DRAIN'||args[0]==='POST steps/s'){
       const phase={'START':'setup','DRAIN':'orders','POST steps/s':'movement'}[args[0]]
+      cost(phase)
       const top=Object.entries(results.slices).sort((a,b)=>b[1]-a[1]).slice(0,16)
       const total=Object.values(results.slices).reduce((a,b)=>a+b,0)
       results.lines.push(['SLICES',phase,JSON.stringify({top,total})])
@@ -34,7 +45,20 @@ export async function restoreArmy(files,session) {
     }
   }
   session.measureArmy=(host,x,pc,frame)=>{
-    if(!frame || frame>=100000 || results.done)return
+    if(results.done)return
+    if(!frame || frame>=100000){
+      if(!results.frame && pc===0x20504){
+        const key=x.last().toString(16)
+        loading[key]=(loading[key]??0)+1
+      }
+      return
+    }
+    if(!results.frame){
+      cost('load')
+      const top=Object.entries(loading).sort((a,b)=>b[1]-a[1]).slice(0,16)
+      const total=Object.values(loading).reduce((a,b)=>a+b,0)
+      results.lines.push(['SLICES','load',JSON.stringify({top,total})])
+    }
     if(pc===0x20504){
       const key=x.last().toString(16)
       results.slices[key]=(results.slices[key]||0)+1
