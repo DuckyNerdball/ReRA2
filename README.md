@@ -78,15 +78,32 @@ python3 tools/stage.py build/recheck build/drag-ra2 build/drag-yuri --release lo
   --mo-dirs ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch
 ```
 
-本地核对清单位于 `build/r2-inventory-campaign.json`，包含 83 个对象的完整键、大小、SHA-256 及游戏内引用路径，合计 1,269,770,537 字节。清单仅供本地复核。重新打包后用以下命令生成新的清单，输出路径应在站点目录外且尚不存在。
+## Cloudflare 专用包
+
+Cloudflare 版不包含战役开场、过场和右上角通讯影片。保留文字简报、原版任务脚本及尤里主菜单动画。
+本机 `build/local-standalone` 和 `build/source-site` 继续使用完整媒体。它们的对象清单包含影片包，请勿用于 R2 上传。
+
+从已验证的四模块站点导出到新目录。导出工具只复制资源目录中核准的非影片对象，
+重新生成配置、离线清单和资源索引，不连接 Cloudflare。再次导出时使用新目录名。
 
 ```sh
-node tools/audit-stage.mjs build/local-standalone --offline --all-choices --inventory build/r2-inventory-new.json
+python3.11 -B tools/cloudflare_build.py build/source-site build/cloudflare
+python3.11 -B tests/cloudflare.py build/source-site build/cloudflare
+python3.11 -B tools/serve-stage.py build/cloudflare/site --port 8956
 ```
 
-本地服务运行时可执行 `node tools/check-ranges.mjs build/r2-inventory-campaign.json http://127.0.0.1:8940/`，逐段核对 HTTP 206、范围、长度、编码和完整对象 SHA-256。本机 445 个请求全部通过。此检查会读取全部 1,269,770,537 字节。仅在资源已获授权并上传后，才可将地址替换为自己的 HTTPS 站点进行同源验收。
+另开终端校验 HTTP 206、字节范围和完整内容摘要。浏览器测试同时检查两个版本的主模块、启动器和资源请求。
 
-Cloudflare 未连接。后续仅对拥有分发授权的资源操作。资源目录为 `build/local-standalone/objects/`，对象键保留 `objects/sha256/` 前缀。网页通过同源路径读取，要求 HTTP 206 且返回正确的 Content-Range。请勿上传整个构建目录、生成代码或个人文件。
+```sh
+node tools/check-ranges.mjs build/cloudflare/inventory.json http://127.0.0.1:8956/
+NO_CAMPAIGN_MEDIA=1 CHECK_MODULES=1 MISSION=all02s.map SAMPLE_MS=17500 node tests/browser-aot.mjs ra2 8956 1024x768
+NO_CAMPAIGN_MEDIA=1 CHECK_MODULES=1 MISSION=all02umd.map SAMPLE_MS=6000 node tests/browser-aot.mjs yuri 8956 1024x768
+```
+
+资源桶只使用 `build/cloudflare/site/objects/`，对象键保留 `objects/sha256/` 前缀。
+本地核对清单为 `build/cloudflare/inventory.json`，本次 82 个对象共 912,288,873 字节。
+网页文件使用同一导出目录的 site 树，部署网页时排除 objects 子目录。
+仅处理拥有分发授权的资源。请勿将清单、生成代码、个人存档或整个构建目录上传至资源桶。
 
 ## Development baseline
 

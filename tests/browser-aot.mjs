@@ -165,6 +165,17 @@ try {
     await until(()=>evaluate("!document.querySelector('dialog').open"))
   }
   async function verifyModules() {
+    if(process.env.NO_CAMPAIGN_MEDIA==='1'){
+      const csv=await readFile(new URL('../docs/plan/assets.csv',import.meta.url),'utf8')
+      const inventory=csv.trim().split('\n').map(line=>line.trim().split(','))
+        .filter(cols=>cols.at(-1)==='video').map(cols=>cols[3])
+      assert.equal(inventory.length,3)
+      const paths=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname)")
+      assert(paths.some(path=>path.startsWith('/objects/sha256/')))
+      assert.deepEqual(paths.filter(path=>path.startsWith('/campaign-media/') ||
+        path.startsWith('/all01t-') || inventory.includes(path.split('/').at(-1))),[])
+      console.log('NO_CAMPAIGN_MEDIA',profile,mission,paths.length)
+    }
     if(process.env.CHECK_MODULES!=='1')return
     const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.endsWith('.wasm'))")
     const paths=[...new Set(modules)].sort()
@@ -179,7 +190,7 @@ try {
     console.log('Verified modules',profile,'main and launcher')
   }
   async function openGame() {
-    if(process.env.CHECK_MODULES==='1')await evaluate('performance.setResourceTimingBufferSize(10000)')
+    if(process.env.CHECK_MODULES==='1'||process.env.NO_CAMPAIGN_MEDIA==='1')await evaluate('performance.setResourceTimingBufferSize(10000)')
     const card='nav > button[data-game="'+profile+'"]'
     await click(await until(()=>evaluate(`(()=>{
       const r=document.querySelector('${card}')?.getBoundingClientRect()
