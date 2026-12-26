@@ -67,11 +67,21 @@ assert.deepEqual(drains,[])
 drain()
 tick(52)
 assert.deepEqual(drains,[52])
+// ID 704 passes through its assigned cell and leaves before the last sample.
+put(unit(4)+0x88,50*256)
+put(unit(4)+0x8c,56*256)
+tick(61)
+assert.equal(moves.at(-1).visited,1)
+assert.equal(moves.at(-1).atTarget,1)
+tick(71)
+assert.equal(moves.at(-1).visited,1)
 put(unit(4)+0x88,45*256)
 assert.equal(tick(81),false)
 assert.equal(tick(82),true)
 assert.equal(moves.at(-1).ever,1)
 assert.equal(moves.at(-1).issued,129)
+assert.equal(moves.at(-1).visited,1)
+assert.equal(moves.at(-1).atTarget,0)
 
 // Model the three independent RA2 cursors, including non-zero initial heads.
 // Interleaving with unrelated yields must not overwrite a live final event.

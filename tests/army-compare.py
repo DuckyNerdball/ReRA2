@@ -35,6 +35,28 @@ def snapshot(lines):
     return frames
 
 
+def visits(lines):
+    readings = []
+    tracked = None
+    for line in lines:
+        if not line.startswith('MOVE '):
+            continue
+        move = json.loads(line[5:])
+        if tracked is None:
+            tracked = 'visited' in move or 'atTarget' in move
+        if ('visited' in move) != tracked or ('atTarget' in move) != tracked:
+            raise ValueError('incomplete target census')
+        if not tracked:
+            continue  # Historical replays recorded only movement.
+        current, total = move['atTarget'], move['visited']
+        if not (0 <= current <= min(total, move['alive']) and total <= 10000):
+            raise ValueError('invalid target occupancy')
+        if readings and (move['frame'] <= readings[-1][0] or total < readings[-1][2]):
+            raise ValueError('non-monotonic target census')
+        readings.append((move['frame'], current, total))
+    return readings
+
+
 def post_rate(lines, last_step):
     """Reconstruct elapsed time from the drained queue to the final census."""
     def one(prefix):
@@ -118,6 +140,11 @@ def compare(left, right):
     for step, (before, after) in enumerate(zip(a, b), 1):
         if before != after:
             raise ValueError(f'first roster mismatch at step {step}: {before} != {after}')
+    first, second = visits(left), visits(right)
+    if first and second:
+        if first != second:
+            raise ValueError('different target visits or occupancy')
+        print(f'Target cell at final step: {first[-1][1]}, ever observed there: {first[-1][2]}')
     rates = [post_rate(lines, len(a)) for lines in (left, right)]
     print(f'Post-drain steps/s: baseline {rates[0]:.3f}, candidate {rates[1]:.3f}')
     print(f'{len(a)} consecutive live E2 roster and position digests match')

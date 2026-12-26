@@ -131,7 +131,8 @@ export function formationOrders({get},initial,units,ground){
 export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false,ground=false}={}){
   const {get}=host,q=0xa32338
   let last,initial,previous,orders,queue,start,startFrame,drained,drainTime,placedCount
-  const moved=new Set()
+  const moved=new Set(),enteredTarget=new Set()
+  const destinations=new Map()
   const ring=0x866270
   let expected,issued=0,copied=0,peak=0,peakFrame,firstWindow
   const dispatch=0xa35f30
@@ -162,6 +163,8 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         return {unit,op:'move',target:((y>>8)+step)*1000+(x>>8)+step}
       })
       if(burst){
+        // The burst is consumed within one tick, before the next census.
+        for(const {unit,target} of orders)destinations.set(unit,target)
         if(stream){
           // Separate troops sharing a cell. The engine groups consecutive
           // equal destinations before dispatching its first 256 orders.
@@ -204,6 +207,7 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
     if(!get(q) && !drained){
       if(orders.length){
         const batch=orders.splice(0,128)
+        if(!burst)for(const {unit,target} of batch)destinations.set(unit,target)
         queue.apply(frame,batch)
         issued+=batch.length
       }else{
@@ -212,11 +216,17 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         log('DRAIN',frame,issued,drainTime-start)
       }
     }
-    let changed=0,alive=0
+    let changed=0,alive=0,atTarget=0
     for(const id of initial.keys()){
       const current=units.get(id),before=previous.get(id)
       if(!current)continue
       alive++
+      // A transient visit is not necessarily a completed move. Count only
+      // observed occupancy, and keep cumulative visits even after a unit dies.
+      if(frame>startFrame && (current.y>>8)*1000+(current.x>>8)===destinations.get(id)){
+        enteredTarget.add(id)
+        atTarget++
+      }
       if(before && (current.x!==before.x || current.y!==before.y)){
         moved.add(id)
         changed++
@@ -225,6 +235,7 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
     if(census && stream && [0,1,2,6,10,109].includes(frame-startFrame)){
       const stats=targetCensus(host,expected,units,moved)
       log('CELLS',frame,JSON.stringify(stats))
+      if(frame>startFrame)assert(stats.arrived===atTarget,'Target census mismatch')
       if(placed && formation && frame===startFrame+1)
         assert(stats.offsets.some(([offset,n])=>offset==='494' && n===count),
           'Not all selected infantry received their assigned cell')
@@ -238,7 +249,7 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
       log('WINDOW',frame,'steps/s',1000*(frame-drained)/(firstWindow-drainTime),'peak',peak)
     }
     if(done || (frame-startFrame)%10===0)
-      log('MOVE',JSON.stringify({frame,issued,changed,ever:moved.size,alive,pending:burst?get(ring):undefined,ms:now-start}))
+      log('MOVE',JSON.stringify({frame,issued,changed,ever:moved.size,alive,atTarget,visited:enteredTarget.size,pending:burst?get(ring):undefined,ms:now-start}))
     if(done){
       assert(issued===count)
       assert(moved.size>0,'no conscripts changed position')
