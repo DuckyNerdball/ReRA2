@@ -8,7 +8,8 @@ from contextlib import nullcontext
 from unittest.mock import patch
 
 
-def build(kit, dest, jobs, queries=False, components=False, origins=False):
+def build(kit, dest, jobs, queries=False, components=False, origins=False, requests=False):
+    origins=origins or requests
     sys.path.insert(0, str(kit/'tools'))
     import aot
     src = kit/'src/ra2/main'
@@ -65,6 +66,12 @@ inline unsigned querySeed[3]={1,1,1}, queryTotal[3], querySample;
         if origins and pc==0x427370:
             # 6 arguments + return PC, then 0x20 locals and four saved registers.
             code+=' searchEvent(7,sp,rd32(sp+0x4c),rd32(sp+16),rd32(sp+24),rd32(sp+0x58));'
+            if requests:
+                # From the inner stack to the caller of 4c3000:
+                # 0x4c + 7 args + return + 0x14 locals + 2 saved registers
+                # + 6 args + return + 0x1f9c locals + 4 saved registers.
+                # +0x68 now contains arg6 (the outer slot was reused at 42a3e2).
+                code+=' searchEvent(9,sp,rd32(sp+0x88),rd32(sp+0x2050),rd32(c->r[1]+0x3c),rd32(sp+0x68));'
         if (queries or components) and pc==0x427370:
             code='queryTotal[0]=queryTotal[1]=queryTotal[2]=0; '+code
         if components and pc in (0x427d0f,0x427d2e):
@@ -78,6 +85,17 @@ inline unsigned querySeed[3]={1,1,1}, queryTotal[3], querySample;
         for name in [*parts,'manifest.json']:
             if name!=owner:
                 (root/name).symlink_to(src/name)
+        if requests:
+            entry,=[name for name,pcs in parts.items() if 0x4c3000 in pcs]
+            if entry==owner:
+                raise ValueError('expected separate movement caller translation')
+            signature='void fn_004c3000(X86 *RECOMP_CTX c) {'
+            block=(src/entry).read_text()
+            if block.count(signature)!=1:
+                raise ValueError('unknown movement caller')
+            hook=' searchEvent(8,c->r[4],rd32(c->r[4]),c->r[1],rd32(c->r[1]+0x4d0),rd32(c->r[4]+8));'
+            (root/entry).unlink()  # temporary link only
+            (root/entry).write_text(declaration+block.replace(signature,signature+hook))
         (root/owner).write_text(text)
         aot.compile_guest(root,root,jobs,2,fast_army=True,peer=True,simd_display=True,
                           core=kit/'core',path_queries=True,audio=True,bulk=True)
@@ -93,5 +111,6 @@ if __name__=='__main__':
     parser.add_argument('--queries',action='store_true')
     parser.add_argument('--components',action='store_true')
     parser.add_argument('--origins',action='store_true')
+    parser.add_argument('--requests',action='store_true')
     args=parser.parse_args()
-    build(args.kit.resolve(),args.output.resolve(),args.j,args.queries,args.components,args.origins)
+    build(args.kit.resolve(),args.output.resolve(),args.j,args.queries,args.components,args.origins,args.requests)

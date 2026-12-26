@@ -4,7 +4,7 @@ export function searchTimer(now=()=>performance.now(), outside=null){
   const active=new Map(), pairs=new Set(), owners=new Set()
   let thread, start, elapsed=0, rows=[], components={}
   let origins={}, previousFrame=-1
-  const recent=new Map()
+  const recent=new Map(), requests=new Map()
   function origin(s,expanded,success){
     const key=[s.unit,s.from,s.to,s.budget,s.arg4,s.arg6].join(',')
     const prior=recent.get(key)
@@ -17,8 +17,16 @@ export function searchTimer(now=()=>performance.now(), outside=null){
     bucket.expanded+=expanded
     bucket.success+=Number(success)
     if(label!=='other'&&(prior.success!==success||prior.expanded!==expanded))bucket.changed++
+    if(s.request){
+      const r=s.request
+      bucket.hasPath=(bucket.hasPath??0)+Number(r.first!==-1)
+      bucket.offset=(bucket.offset??0)+Number(r.offset!==0)
+      bucket.flagged=(bucket.flagged??0)+Number(r.flag!==0)
+      bucket.newState=(bucket.newState??0)+Number(label!=='other'&&r.flag!==prior.flag)
+      bucket.newCaller=(bucket.newCaller??0)+Number(label!=='other'&&s.caller!==prior.caller)
+    }
     if(s.retry)bucket.retry++
-    recent.set(key,{frame:previousFrame+1,success,expanded})
+    recent.set(key,{frame:previousFrame+1,success,expanded,flag:s.request?.flag,caller:s.caller})
   }
   function group(i){
     return rows[i]??={calls:0,ms:0,expanded:0,duplicates:0,sameUnit:0,limit:0}
@@ -44,6 +52,19 @@ export function searchTimer(now=()=>performance.now(), outside=null){
         return
       }
       const s=active.get(thread)
+      if(kind===8){
+        if(!requests.has(thread))requests.set(thread,new Map())
+        requests.get(thread).set(stack,{caller:a,unit:b,first:c,offset:d})
+        return
+      }
+      if(kind===9){
+        const r=requests.get(thread)?.get(stack+0x2050)
+        if(!s||s.stack!==stack||s.caller!=='4bb3e6'||a!==0x4c3526||
+           !r||r.caller!==b||r.unit!==s.unit||s.arg6!==d)throw Error('unmatched movement request '+JSON.stringify({stack,a,b,c,d,r,s}))
+        s.request={...r,flag:c}
+        s.caller=(b>>>0).toString(16)
+        return
+      }
       if(kind===7){
         if(!s||s.stack!==stack||s.caller!==undefined)throw Error('unmatched search origin')
         Object.assign(s,{caller:(a>>>0).toString(16),arg4:b,arg6:c,retry:d})

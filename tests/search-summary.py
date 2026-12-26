@@ -20,6 +20,8 @@ def check_cost(stats):
 
 def origin_summary(group):
     totals={}
+    requests=any('hasPath' in stats for row in group for ages in row.get('origins',{}).values()
+                 for stats in ages.values())
     for row in group:
         observed=Counter()
         for caller,groups in row.get('origins',{}).items():
@@ -27,6 +29,11 @@ def origin_summary(group):
                 if age not in ('same','eight','recent','other') or not (
                     0<=stats['changed']<=stats['calls'] and 0<=stats['retry']<=stats['calls']):
                     raise ValueError('invalid origin counters')
+                if requests:
+                    for key in ('hasPath','offset','flagged','newState','newCaller'):
+                        if not 0<=stats[key]<=stats['calls'] or (age=='other' and
+                                key in ('newState','newCaller') and stats[key]):
+                            raise ValueError(f'inconsistent request field {key}')
                 observed.update(stats)
                 totals.setdefault((caller,age),Counter()).update(stats)
         for name in ('ms','expanded','calls'):

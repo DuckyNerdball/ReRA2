@@ -176,3 +176,28 @@ if(process.argv[2]){
   assert.equal(b.other.calls,1)
   assert.throws(()=>t.event(7,100,5,2,3,4),/unmatched search origin/)
 }
+
+// Match the outer request on the same thread and translated stack frame.
+{
+  const t=searchTimer(()=>0)
+  t.begin({},0)
+  function request(caller,flag,first){
+    t.event(8,0x2050+100,caller,1,first,0)
+    t.event(0,100,1,12,13,200)
+    t.event(7,100,0x4bb3e6,2,4,0)
+    t.event(9,100,0x4c3526,caller,flag,4)
+    t.event(1,100,6,1)
+  }
+  request(0x71e32a,0,-1)
+  request(0x71ecdb,2,3)
+  const r=t.finish(0).origins
+  assert.equal(r['71e32a'].other.hasPath,0)
+  const second=r['71ecdb'].same
+  assert.equal(second.hasPath,1)
+  assert.equal(second.newState,1)
+  assert.equal(second.newCaller,1)
+  t.begin({},0)
+  t.event(0,100,1,12,13,200)
+  t.event(7,100,0x4bb3e6,2,4,0)
+  assert.throws(()=>t.event(9,100,0x4c3526,0x71ecdb,2,4),/unmatched movement/)
+}

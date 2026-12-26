@@ -1910,3 +1910,30 @@ python3.11 -B tests/army-compare.py --logs build/benchmarks/mixed-occupants-pair
 或成功状态不同。普通步中同一步重复的 37,687 次调用有 36,759 次发生上述变化。
 相同六参数不能推断计算等价。0x42a1f7 把外层最后一个参数写入搜索对象 +0x3c，
 后续应追踪 0x4c3521 上游调用点、该字段和单位路径状态，区分不同请求目的。
+
+### SOV01T 已有路径时的重新寻路
+
+```sh
+node tests/search-time-check.mjs
+python3.11 -B tests/search-time.py build/standalone-src build/benchmarks/search-requests --requests
+d=build/benchmarks/search-requests
+ARMY_SEARCH_TIME=1 ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_GROUND=1 ARMY_CENSUS=1 ARMY_ROSTER=1 ARMY_FIXED_CLOCK=1 ARMY_WINDOW=110 ARMY_SAVE=build/benchmarks/sov01t-zone.r2save TEST_STAGE=build/cloudflare/site MISSION=sov01t.map FOREGROUND=0 python3.11 -B tests/render-stage.py "$d/ra2.wasm" 1024x768 > "$d/checked.log" 2>&1
+python3.11 -B tests/search-summary.py "$d/checked.log"
+python3.11 -B tests/army-compare.py --logs build/benchmarks/mixed-occupants-pair/base.log "$d/checked.log"
+```
+
+在 0x4c3000 记录单位 +0x4d0 的首个路径字、调用者和路径写入偏移。
+利用线程身份和栈地址配对。进入 0x427370 时核对两层返回点、外层返回点及单位指针。
+搜索对象 +0x3c 的模式取自实际内存。外层栈参数位置在 0x42a3e2 等处被复用，
+故搜索入口 ESP+0x68 只能与此时的第六个搜索参数比对，不能用它推断原始模式。
+
+固定时钟移动窗口共 184,157 次搜索，与基准 4b89ba02 的连续 110 步单位名单与位置摘要相同。
+按返回点统计，0x71e32a 共 53,464 次，路径首字均为 -1，模式为零，搜索用时 14.236 秒。
+0x71ecdb 共 130,648 次，均已有路径、模式非零、返回非空，用时 69.456 秒，占搜索时间 82.8%。
+另有 45 次来自其他调用方。0x71ec40 检查单位 +0x530 计时器，0x71ec6c 至 0x71ec9b
+按 +0x5a1 和 +0x558 计时器选择模式 1 或 2。
+
+0x71ecdb 中，同一步内与上次六参数相同的 49,238 次调用全部切换了调用方和模式，
+耗时 32.500 秒。周期步中隔八步的 52,507 次请求全部来自上次同一入口，4,018 次切换模式，
+耗时 26.707 秒。0x427158 在非零模式下跳过占位前瞻，0x42727b 在模式 2 改写成本。
+下次应优先对非零模式的成本与后续节点处理进行专项优化，保留原有重算时机。
