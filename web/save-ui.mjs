@@ -51,53 +51,145 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
     await load(latest.name)
   })
   const manage=button(en?'Saved games':'存档管理',async()=>{
-    const dialog=element('dialog'),rows=element('div'),input=element('input')
+    const t=(a,b)=>en?a:b
+    const dialog=element('dialog'),screen=element('div'),rail=element('aside')
+    const heading=t('Load Mission','读取任务')
+    dialog.className='save-console'
     dialog.lang=language
+    dialog.setAttribute('aria-label',heading)
+    screen.className='console-screen'
+    rail.className='console-rail'
+    const background=document.querySelector('#settings .contours').cloneNode(true)
+    background.querySelector('filter').id='save-terrain'
+    background.querySelector('rect').setAttribute('filter','url(#save-terrain)')
+    const instrument=document.querySelector('#settings .instrument').cloneNode(true)
+    const title=instrument.querySelector('h2')
+    title.removeAttribute('id')
+    title.textContent=heading
+    const panel=element('div'),rows=element('div'),detail=element('div')
+    panel.className='save-panel'
+    rows.className='save-list'
+    rows.setAttribute('role','listbox')
+    rows.setAttribute('aria-label',t('Saved games','存档列表'))
+    detail.className='save-detail'
+    const hint=element('div'),feedback=element('output')
+    hint.className='readout'
+    feedback.setAttribute('role','alert')
+    hint.append(feedback,element('small',t('Clearing site data erases local saves. Export backups regularly.','清除网站数据会删除本地存档，请定期导出备份。')))
+    const input=element('input')
     input.type='file'
+    input.hidden=true
     input.accept='.r2save'
-    input.onchange=async()=>{
-      if (!input.files.length) return
-      input.disabled=true
-      try {
-        const name=await library.import(input.files[0])
-        message.textContent=en?'Imported '+name+'. Load it to verify your progress.':'已导入 '+name+'，请选择读取以验证游戏进度'
-        await refresh()
-      } catch (e) { message.textContent=errorText(e.message) }
-      finally { input.value=''; input.disabled=false }
+    let selected,busy=false
+    const loadButton=element('button',t('Load','读取'))
+    const exportButton=element('button',t('Export','导出'))
+    const importButton=element('button',t('Import','导入'))
+    const back=element('button',t('Back','返回'))
+    const actions=element('div'),plate=element('div')
+    actions.className='rail-actions'
+    plate.className='plating'
+    actions.append(loadButton,importButton,exportButton)
+    rail.append(instrument,actions,plate,back)
+    panel.append(rows,detail)
+    screen.append(background,panel,hint,input)
+    dialog.append(screen,rail)
+    const side=en?{all:'Allied',sov:'Soviet',trn:'Training'}:{all:'盟军',sov:'苏军',trn:'训练'}
+    function caption(save) {
+      const name=save.title && save.title!=='未知'?save.title.replace(/^\[|\]$/g,'').replace(/^Operation:\s*/i,''):save.name
+      const code=save.mission?.slice(0,5)
+      return code && side[code.slice(0,3)] ? side[code.slice(0,3)]+' '+code.slice(3)+'  –  '+name : name
     }
-    async function refresh() {
+    function update() {
+      loadButton.disabled=exportButton.disabled=busy || !selected || !!selected.error
+      input.disabled=importButton.disabled=busy
+    }
+    function select(row,save,focus) {
+      const prev=rows.querySelector('[aria-selected=true]')
+      if(prev){prev.setAttribute('aria-selected','false');prev.tabIndex=-1}
+      selected=save
+      row.setAttribute('aria-selected','true')
+      row.tabIndex=0
+      detail.textContent=save.error?errorText(save.error):[
+        id==='ra2'?'RA2':'YR',save.mode==='campaign'?t('Campaign','战役'):t('Skirmish','遭遇战'),
+        save.name,save.release,save.mod||t('Base game','原版')].join('  ·  ')
+      feedback.textContent=''
+      update()
+      if(focus)row.focus()
+      row.scrollIntoView({block:'nearest'})
+    }
+    async function refresh(preferred) {
       const saves=await library.list()
+      if(!dialog.open)return
       rows.replaceChildren()
-      if (!saves.length) rows.textContent=en?'No saved games yet':'暂无存档'
-      for (const {name,title,mode,saved,release,mod,error} of saves) {
+      selected=undefined
+      if(!saves.length) {
+        rows.append(element('p',t('No saved games yet','暂无存档')))
+        detail.textContent=t('Import a .r2save backup or save during a mission.','可导入 .r2save 备份，或在任务中保存游戏。')
+        return
+      }
+      const current=saves.find(s=>s.name===preferred)??saves.find(s=>!s.error)??saves[0]
+      for(const save of saves) {
         const row=element('section')
-        row.append(element('b',name))
-        if (error) row.append(element('p',errorText(error)))
-        else {
-          row.append(element('p',[mode==='campaign'?(en?'Campaign':'战役'):(en?'Skirmish':'遭遇战'),
-            en && title==='未知'?'Unknown':title,new Date(saved).toLocaleString(language),
-            release,mod||(en?'Base game':'原版')].join(' · ')))
-          row.append(button(en?'Load':'读取',()=>{dialog.close();return load(name)}),button(en?'Export':'导出',async()=>{
-            const {file}=await library.read(name)
-            const a=element('a')
-            a.href=URL.createObjectURL(file)
-            a.download=name.slice(0,-4)+'.r2save'
-            a.click()
-            setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-          }))
+        row.tabIndex=-1
+        row.setAttribute('role','option')
+        row.setAttribute('aria-selected','false')
+        const name=caption(save)
+        row.title=name+' · '+save.name
+        const date=save.error?t('Unavailable','不可用'):new Date(save.saved).toLocaleString(en?'en-GB':'zh-CN',{
+          day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
+        })
+        row.append(element('span',name),element('time',date))
+        row.onclick=()=>select(row,save,true)
+        row.ondblclick=()=>loadButton.click()
+        row.onkeydown=e=>{
+          const target={ArrowDown:row.nextElementSibling,ArrowUp:row.previousElementSibling,
+            Home:rows.firstElementChild,End:rows.lastElementChild}
+          if(e.key==='Enter'){e.preventDefault();loadButton.click()}
+          else if(Object.hasOwn(target,e.key)){e.preventDefault();target[e.key]?.click()}
         }
         rows.append(row)
       }
+      select(rows.children[saves.indexOf(current)],current,true)
     }
-    const label=element('label',en?'Import':'导入')
-    label.append(input)
-    dialog.append(element('h2',(en?'Saved games · ':'存档管理 · ')+id),element('p',en?'Clearing site data can erase progress. Export backups regularly.':'清除站点数据可能丢失进度，请定期导出备份。'),
-      label,message,rows,button(en?'Close':'关闭',()=>dialog.close()))
+    async function task(fn) {
+      if(busy)return
+      busy=true
+      feedback.textContent=''
+      update()
+      try {await fn()}
+      catch(e){feedback.textContent=errorText(e.message)}
+      finally {busy=false;update()}
+    }
+    loadButton.onclick=()=>{
+      const name=selected.name
+      dialog.close()
+      return load(name)
+    }
+    exportButton.onclick=()=>task(async()=>{
+      const name=selected.name
+      const {file}=await library.read(name)
+      const a=element('a')
+      a.href=URL.createObjectURL(file)
+      a.download=name.slice(0,-4)+'.r2save'
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    })
+    importButton.onclick=()=>input.click()
+    input.onchange=()=>task(async()=>{
+      const file=input.files[0]
+      input.value=''
+      if(!file)return
+      const name=await library.import(file)
+      await refresh(name)
+      feedback.textContent=t('Imported ','已导入 ')+name
+    })
+    back.onclick=()=>dialog.close()
+    dialog.onclose=()=>dialog.remove()
     document.body.append(dialog)
-    dialog.onclose=()=>{message.textContent='';card.append(message);dialog.remove()}
-    dialog.showModal()
     message.textContent=''
-    await refresh()
+    update()
+    dialog.showModal()
+    await task(()=>refresh())
   })
   card.append(resume,manage,message)
 }
