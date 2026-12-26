@@ -103,7 +103,7 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     case 13:
       if (arg(1)>=s.bytes) return reply(invalid,2)
       s.pos=arg(1);s.start=now()
-      if (s.playing) session.audio?.(id,'update',s,mem.subarray(s.data,s.data+s.bytes))
+      if (s.playing) session.audio?.(id,'seek',s,mem.subarray(s.data,s.data+s.bytes))
       return reply(0,2)
     case 14: Object.assign(s,format(arg(1)));s.originalRate=s.rate;return reply(0,2)
     case 15: s.volume=arg(1)|0;break

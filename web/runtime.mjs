@@ -482,6 +482,8 @@ export async function run({id,config,audioContext,module,files,container,signal,
   }
   session.setVolumes(settings)
   signal.addEventListener('abort',close,{once:true})
+  await session.audioReady
+  signal.throwIfAborted()
   execute(programs,session,files,signal).finally(close).then(()=>{
     if (!signal.aborted) container.dispatchEvent(new Event('gameexit'))
   }).catch(e=>{

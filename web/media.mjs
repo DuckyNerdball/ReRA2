@@ -18,6 +18,11 @@ function pcmBuffer(context,{channels,bits,rate,pcm}) {
 
 export function bindMedia(session,context,page=window) {
   const voices=new Map(), movies=new Map()
+  let canStream=false
+  // Local HTTP on a LAN may not provide worklets. Keep the one-shot player
+  // available there, and on hosts where an older offline cache lacks the module.
+  session.audioReady=context.audioWorklet?.addModule(new URL('./pcm-loop.mjs',import.meta.url))
+    .then(()=>{canStream=true},error=>console.warn('PCM worklet unavailable',error))
   const clock=session.now??(()=>performance.now())
   let paused, elapsed=0, wake, closed=false
   function focus() {
@@ -47,7 +52,10 @@ export function bindMedia(session,context,page=window) {
     v.state=s
     v.gain.gain.value=s.volume<=-10000?0:(s.music?music:effects)*10**(Math.min(0,s.volume)/2000)
     v.pan.pan.value=Math.sign(s.pan)*(1-10**(-Math.abs(s.pan)/2000))
-    v.src.playbackRate.value=s.rate/v.src.buffer.sampleRate
+    if(v.stream){
+      if(v.rate!==s.rate)v.src.port.postMessage({rate:s.rate})
+      v.rate=s.rate
+    }else v.src.playbackRate.value=s.rate/v.src.buffer.sampleRate
   }
   function audio(id,op,s,pcm) {
     const old=voices.get(id)
@@ -55,18 +63,44 @@ export function bindMedia(session,context,page=window) {
       if (old) controls(old,s)
       return
     }
+    if(old?.stream && op==='seek'){
+      old.src.port.postMessage({pos:s.pos})
+      return
+    }
+    if(old?.stream && op==='update'){
+      // Unlock may wrap around the end of the ring. Copy only the written
+      // ranges before guest memory can be reused, never transfer its backing store.
+      for(let i=0;i<4;i+=2){
+        const offset=s.lock[i]-s.data,length=s.lock[i+1]
+        if(!length)continue
+        const part=new Uint8Array(pcm.subarray(offset,offset+length))
+        old.src.port.postMessage({offset,pcm:part},[part.buffer])
+      }
+      return
+    }
     if (old) {
       voices.delete(id)
-      old.src.stop()
+      if(old.stream){
+        old.src.port.postMessage({stop:true})
+        old.src.disconnect()
+        old.src.port.close()
+      }else old.src.stop()
     }
     if (op==='stop') return
-    const src=context.createBufferSource()
-    const v={src,gain:context.createGain(),pan:context.createStereoPanner()}
-    src.buffer=pcmBuffer(context,{...s,rate:s.originalRate,pcm})
-    src.loop=s.loop
+    const stream=s.loop && canStream && pcm.length>=s.stride
+    const src=stream?new AudioWorkletNode(context,'pcm-loop',{
+      numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[s.channels],
+      processorOptions:{pcm:new Uint8Array(pcm),channels:s.channels,bits:s.bits,rate:s.rate,pos:s.pos}
+    }):context.createBufferSource()
+    const v={src,stream,rate:s.rate,gain:context.createGain(),pan:context.createStereoPanner()}
+    if(!stream){
+      src.buffer=pcmBuffer(context,{...s,rate:s.originalRate,pcm})
+      src.loop=s.loop
+    }
     controls(v,s)
     src.connect(v.gain).connect(v.pan).connect(context.destination)
     voices.set(id,v)
+    if(stream)return
     src.onended=()=>{if (voices.get(id)===v) voices.delete(id)}
     src.start(0,Math.floor(s.pos/s.stride)/s.originalRate)
   }
