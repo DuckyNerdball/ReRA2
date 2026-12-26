@@ -22,3 +22,10 @@ F10 打开全局设置。语言按钮先预览设置面板，应用后同步首�
 - `python3 tests/launcher.py` 验证设置预览、取消、选关保留、持久化和切回中文。
 - `node tests/options.mjs` 验证双版本的英文 → 中文 → 英文挂载隔离。
 - 两版均以临时 Chrome 配置核对了主菜单文字、单人和遭遇战菜单往返。英文测试先在设置中切换并应用，再刷新页面进入游戏。复测命令如 `LANGUAGE=en node tests/browser-aot.mjs yuri 8938 800x600`。
+
+[中文开局抽测](zh-sample.jsonl) 保留五项结果。RA2 盟军第一、第二关和苏军第五关，尤里版盟军第一、第二关。均请求目标地图、推进至少十个模拟帧并产生可解析的自动档。中文资源回归不作逐关通关结论。浏览器另行核对了[两种语言的菜单](menu-languages.json)。
+
+```sh
+STAGED_TREE=build/local-standalone node tests/campaign-batch.mjs build/final-ra2 --sample
+STAGED_TREE=build/local-standalone node tests/campaign-batch.mjs build/next-yuri --sample
+```

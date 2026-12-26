@@ -14,7 +14,9 @@ const source=realpathSync(folder)
 const mount=JSON.parse(readFileSync(join(source,'mount.json')))
 const game=mount.game
 if (!Object.hasOwn(campaigns,game)) throw Error('Unsupported profile')
-const missions=selected.length?selected:campaigns[game]
+const sample={ra2:['all01t.map','all02s.map','sov05u.map'],yuri:['all01umd.map','all02umd.map']}
+const missions=selected.length===1 && selected[0]==='--sample'?sample[game]:
+  selected.length?selected:campaigns[game]
 if (!missions.every(m=>campaigns[game].includes(m))) throw Error('Mission does not belong to '+game)
 mount.image=resolve(source,mount.image)
 const wasm=createHash('sha256').update(readFileSync(join(source,'debug.wasm'))).digest('hex')
