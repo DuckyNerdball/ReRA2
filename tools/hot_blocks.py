@@ -341,6 +341,21 @@ def reference_scans(bodies):
 # During the eight-tick infantry replans, fuse the ordinary ground cell
 # lookup and the neighbor region-index calculation across their returns.
 # Keep all guest blocks, including stack traffic and out-of-map branches.
+# Frequent indirect calls and returns sampled while testing a neighboring
+# cell in SOV01T. These are predictions only: dispatch still checks the
+# translated EIP and the remaining slice before every direct transfer.
+PATH_LINKS = {
+    0x427814:(0x503190,), 0x5039de:(0x427837,),
+    0x47a153:(0x5031f7,0x50327e), 0x476b12:(0x503277,),
+    0x5032d0:(0x4c8730,), 0x4c892e:(0x5032ec,), 0x55a7dd:(0x50335a,),
+    0x50363e:(0x509800,), 0x50380c:(0x509800,), 0x509800:(0x503645,0x503813),
+    0x4e558b:(0x6c7430,), 0x6c7430:(0x4e5590,), 0x4e5598:(0x503741,),
+    0x50381d:(0x5038a3,), 0x5038b7:(0x71dea0,), 0x71dea0:(0x5038c3,),
+    0x6d857e:(0x6c12c0,), 0x6c12c0:(0x506950,), 0x506950:(0x6d8589,0x6c170e),
+    0x713435:(0x6d855f,), 0x6df5c0:(0x6d8590,),
+}
+
+
 PATH_TRACES = (
     (0x4271ce,0x548070,0x548084,0x54808b,0x5480a5,0x427210,0x42724b),
     (0x42769f,0x4276e8,0x427704,0x427714,0x42772f,0x427757,
@@ -418,6 +433,8 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
             targets = chained_targets(body, pc, 0x6ecc07 in hot)
+            if path_queries:
+                targets.update(PATH_LINKS.get(pc, ()))
             outgoing[pc] = targets
             for target in sorted(hot.intersection(targets)):
                 cases.append(f'if(i<8191 && cpu.eip=={target}) {{++i;goto L{target};}}')

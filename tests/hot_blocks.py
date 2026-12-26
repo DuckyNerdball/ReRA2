@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from hot_blocks import ARMY_TRACES, PATH_TRACES, HOT, MOVEMENT_HOT, specialize, army_blocks
+from hot_blocks import ARMY_TRACES, PATH_TRACES, PATH_LINKS, HOT, MOVEMENT_HOT, specialize, army_blocks
 from aot import dispatcher
 
 # Inlining a launch hook would skip its wrapper. Check actual dispatch entries.
@@ -15,6 +15,8 @@ traced = {pc for trace in ARMY_TRACES + PATH_TRACES for pc in trace}
 assert traced <= HOT | army_blocks({'sample.cpp': sorted(traced)})
 table = dispatcher(sorted(traced | MOVEMENT_HOT))
 assert len(profile) == 525
+assert PATH_LINKS.keys() <= MOVEMENT_HOT
+assert all(set(targets) <= MOVEMENT_HOT for targets in PATH_LINKS.values())
 assert not (army_blocks({}) & MOVEMENT_HOT)
 assert (army_blocks({'sample.cpp':profile[:2]}) & MOVEMENT_HOT) == set(profile[:2])
 for pc in traced | MOVEMENT_HOT:
@@ -115,4 +117,27 @@ int main(){
         assert f'goto L{pc};' in code
     subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
     subprocess.run([work/'test'],check=True)
+    # An indirect getter can return to either call site or an unknown PC.
+    # Exercise both direct links and the fallback across a slice boundary.
+    pcs=[0x509800,0x503645,0x503813]
+    (root/'part.cpp').write_text("""#include <setjmp.h>
+void fn_00509800(X86 *c) {
+    --c->remaining;
+    c->eip=c->remaining ? (c->remaining&1 ? 0x503645u : 0x503813u) : 0x1234u;
+}
+void fn_00503645(X86 *c) {
+    c->eip=0x509800u;
+}
+void fn_00503813(X86 *c) {
+    c->eip=0x509800u;
+}
+""")
+    probe=probe.replace('0x6ecc07','0x509800').replace('0x501cb0','0x503645')
+    for enabled in (False,True):
+        specialize(root,{'part.cpp':pcs},probe,root,work,set(pcs),path_queries=enabled)
+        code=(work/'main.cpp').read_text()
+        for pc in pcs[1:]:
+            assert (f'goto L{pc};' in code)==enabled
+        subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+        subprocess.run([work/'test'],check=True)
 print('Hot dispatch exits, previous PC and 8192-block yield OK')

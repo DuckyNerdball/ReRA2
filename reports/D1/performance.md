@@ -852,3 +852,26 @@ ALL07SMD，速度 4，无头 Chrome 约 60 Hz，每组约 12 秒，单次采样�
 同一 SOV01T 区域存档，固定时钟 110 步 E2 编号与位置摘要逐步匹配正式基线，
 第 18 步位移峰值 4094。并行编译时 Node 排空后测得 0.346 步/秒，
 没有证明提速，保留为开发实验。
+
+### SOV01T 邻格检查的间接调用和返回
+
+开发开关 `--path-queries` 增加 21 处间接跳转的目标预测，涉及 24 条路径。
+此前 movement 阶段 393,285 个切片边界样本中有 20,892 个落在这些路径上。
+这是旧采样的覆盖数，不能换算为执行时间。每次直达前检查实际 EIP 和剩余预算。
+`tests/hot_blocks.py` 额外覆盖两个合法返回点、意外目标、切片用尽和关闭开关。
+`tests/path-traces.py` 与 `tests/detach-miss.py` 均通过。
+
+在独立源码包中使用当前 tools/hot_blocks.py，编译后从仓库根目录复测。
+
+```sh
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/path-links \
+  --target ra2 --development --path-queries -j 5
+ARMY_GROUND=1 ARMY_FORMATION=1 ARMY_CENSUS=1 python3.11 -B tests/army-compare.py \
+  build/source-wasm/ra2.wasm build/benchmarks/path-links/ra2.wasm \
+  --save build/benchmarks/sov01t-zone.r2save
+```
+
+以区域存档和 Node 固定时钟回放，110 步的 E2 编号与位置摘要全部匹配此前正式版和开发版。
+第 18 步位移峰值 4,094 人，第 110 步位移 2,592 人，累计移动 6,305 人。
+命令排空后 0.391 步/秒，历史正式版 0.452、上次开发版 0.346。运行环境未作同期配对，
+无法确认提速，未启用到正式模块，未达 30 步/秒。
