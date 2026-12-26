@@ -11,18 +11,27 @@ from hot_blocks import (HOT, PATH_TRACES, army_blocks, trace_cases, region_cases
                         INFANTRY_PREFIX, INFANTRY_OCCUPANT, INFANTRY_CELL,
                         INFANTRY_NEXT, INFANTRY_END, register_trace, LOOKAHEAD, repeat_trace)
 
-parts = {'path.cpp':sorted({pc for trace in PATH_TRACES for pc in trace})}
-hot = HOT | army_blocks(parts)
+from types import SimpleNamespace
+
+experiment = runpy.run_path(str(root/'tests/infantry-branches.py'))
+traces = PATH_TRACES + experiment['BRANCHES']
+parts = {'path.cpp':sorted({pc for trace in traces for pc in trace})}
+config = SimpleNamespace(army_blocks=army_blocks, ARMY_TRACES=())
+experiment['install'](config)
+assert config.ARMY_TRACES == experiment['BRANCHES']
+hot = HOT | config.army_blocks(parts)
 source = ['#include <cassert>', 'struct CPU { int eip, calls, stop; };']
-for index, trace in enumerate(PATH_TRACES):
+for index, trace in enumerate(traces):
     assert hot.issuperset(trace)
     # Force each possible branch out of the fast path. Any extra call,
     # reordering, or missing call changes the checked PC or call count.
     source.append(f'namespace trace{index} {{')
-    for pc, next_pc in zip(trace, trace[1:] + (0,)):
+    # A repeated virtual call can return to a different continuation each time.
+    source.append(f"constexpr int sequence[]={{ {','.join(map(str,trace))},0 }};")
+    for pc in sorted(set(trace)):
         source.append(f'''void hot_{pc:08x}(CPU *c) {{
-            assert(c->eip=={pc});
-            c->eip=++c->calls==c->stop ? -1 : {next_pc};
+            assert(c->eip=={pc} && sequence[c->calls]=={pc});
+            c->eip=++c->calls==c->stop ? -1 : sequence[c->calls];
         }}''')
     source.append(f'''void test(){{
         constexpr int length={len(trace)};
@@ -210,7 +219,7 @@ source.append(f'''void test(){{
     }}
 }}
 }}''')
-source.append('int main(){region::test();follow::test();'+''.join(f'infantry{i}::test();' for i in range(len(variants)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+source.append('int main(){region::test();follow::test();'+''.join(f'infantry{i}::test();' for i in range(len(variants)))+''.join(f'trace{i}::test();' for i in range(len(traces)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))

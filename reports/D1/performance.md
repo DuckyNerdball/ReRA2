@@ -1576,3 +1576,24 @@ IsLost，再对同一计数各做一次自增、自减。按旧、新、新、�
 每秒变化帧为 25.95、27.42、21.59、23.49，大面积变化为
 24.47、24.22、20.16、22.90。第三次与本机打包有重叠。微测证明了
 调用成本下降，实测没有证明滚屏帧率改善。该改动没有改变模拟步长或绘制频率。
+
+### 两条步兵通行分支的连续执行
+
+对 path-routes 留存的 59,863 条完整采样按入口匹配。0x50338a 的 10,982 次
+入口中有 10,763 次沿同一序列执行 46 个块。0x50375d 的 12,215 次入口中
+有 7,666 次执行相同的 69 个块。两段分别经过两次和四次 0x6d8540 查询，
+实验构建保留每次调用及其间接跳转检查。测试按调用顺序区分同一函数的不同
+返回地址，覆盖提前退出与预算不足。
+
+```sh
+python3.11 -B tests/path-traces.py
+python3.11 -B tests/infantry-branches.py build/standalone-src build/benchmarks/infantry-branches -j 8
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/infantry-branches/ra2.wasm --chrome build/benchmarks/infantry-branches-pair --fixed-clock
+```
+
+SOV01T 万人存档固定时钟，两个 Chrome 实例并行运行。基线 b53a31bc 与实验版
+d96c45cd 连续 110 步的存活 E2 编号与位置摘要一致。发生位移 6,318 人，
+尚无人进入各自目标格。移动窗口 205.029 → 204.223 秒，Wasm 174.593 →
+174.055 秒，排空后 0.527 → 0.529 步/秒。第 90 步的 Wasm 耗时仍为
+5.355 → 5.346 秒。单次差异不足 0.4%，未启用新分支。仅减少这两条路径的
+分派开销无法解决高峰延迟。
