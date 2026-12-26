@@ -141,6 +141,39 @@ def chained_targets(body, pc, army):
     return targets
 
 
+# Common straight-line portions of the SOV01 infantry removal path.
+# Keep the variable-length reference scan between them in the dispatcher.
+ARMY_TRACES = (
+    (
+        0x6ecc07,0x501cb0,0x4c8460,0x6d2d10,0x636ba0,0x5d3bd0,0x5d3bef,
+        0x5d3bf7,0x5d3c08,0x636bb4,0x636bc0,0x636bda,0x636be5,0x6d2d28,
+        0x6d2d2c,0x468a70,0x468a78,0x468aae,0x6d2d38,0x6d2d4e,0x6d2d5e,
+        0x6d2da4,0x6d2e76,0x6d2e88,0x6d2e9d,0x41b410,0x6d2ea7,0x6d2ec5,
+    ),
+    (
+        0x6d2edc,0x6d2eea,0x6d2ef2,0x6d2f00,0x6d2f0e,0x6d2f1e,0x6d2f2e,
+        0x6d2f3e,0x6d2f4c,0x6d2f5a,0x6d2ff0,0x4ce260,0x4ce27f,0x6d300a,
+        0x6d3030,0x4c8478,0x4c848a,0x4c84aa,0x4c84c9,0x4c84d3,0x4c84f1,
+        0x4c8501,0x4c850f,0x4c85b9,0x4c8619,0x4c866d,0x4c86c1,0x501cc3,
+        0x501cd5,0x6ecc17,
+    ),
+)
+
+
+def trace_cases(trace):
+    # Enter only with space for the entire trace. Each unexpected exit
+    # re-enters dispatch after charging exactly the executed prefix.
+    lines = [f'if (i <= {8192-len(trace)}) {{']
+    for j, pc in enumerate(trace):
+        lines.append(f'hot_{pc:08x}(&cpu);')
+        exit_code = f'previous={pc}; i+={j}; continue;'
+        if j+1 == len(trace):
+            lines.append(exit_code)
+        else:
+            lines.append(f'if (cpu.eip!={trace[j+1]}) {{ {exit_code} }}')
+    return lines + ['}']
+
+
 def specialize(src, parts, main, kit, work, hot=HOT):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
@@ -164,7 +197,11 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
-            cases.append(f'case {pc}: L{pc}: hot_{pc:08x}(&cpu); previous={pc};')
+            cases.append(f'case {pc}: L{pc}:')
+            for trace in ARMY_TRACES:
+                if pc == trace[0] and hot.issuperset(trace):
+                    cases.extend(trace_cases(trace))
+            cases.append(f'hot_{pc:08x}(&cpu); previous={pc};')
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
             targets = chained_targets(body, pc, 0x6ecc07 in hot)

@@ -62,7 +62,7 @@ def main():
         total = sum(counts.values())
         if 'edges' in phases:
             pending = remaining(phases['edges'][phase], counts, links)
-            print(phase, 'unchained:', f'{pending.total()/total:.1%}',
+            print(phase, 'outside single-block chains (before trace execution):', f'{pending.total()/total:.1%}',
                   ' '.join(f'{a:x}>{b:x}({n})' for (a,b),n in pending.most_common(10)))
         active = total - sum(counts[pc] for pc in extra)
         print(phase, total, "samples,", len(counts), "distinct blocks")

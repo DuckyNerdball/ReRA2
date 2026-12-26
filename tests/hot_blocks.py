@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from hot_blocks import HOT, MOVEMENT_HOT, specialize, army_blocks
@@ -71,6 +72,14 @@ with TemporaryDirectory() as tmp:
     specialize(root,{'part.cpp':list(HOT)},main,root,work)
     subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
     subprocess.run([work/'test'],check=True)
+    # Six does not divide 8192. Exercise partial budgets, every prefix
+    # of a predicted trace, and both matching and mismatched successors.
+    for trace in ((a,b,a,b,a,b), (a,b,b,a)):
+        with patch('hot_blocks.ARMY_TRACES', (trace,)):
+            specialize(root,{'part.cpp':list(HOT)},main,root,work)
+        assert f'if (i <= {8192-len(trace)})' in (work/'main.cpp').read_text()
+        subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+        subprocess.run([work/'test'],check=True)
     # Exercise a predicted virtual receiver, a direct return path and an
     # unexpected receiver. Runtime EIP always wins over the prediction.
     pcs=[0x6ecc07,0x501cb0]
