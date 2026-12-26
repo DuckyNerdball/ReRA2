@@ -26,7 +26,10 @@ async function verify() {
     list.selectedIndex=count-1
     list.dispatchEvent(new Event('change'))
     check(first!==page.querySelector('h3').textContent,game+' description')
-    check(page.querySelector('.launch').disabled===(game==='mental-omega'),'launch availability')
+    if(game==='mental-omega'){
+      check(!page.querySelector('.launch,[name=difficulty]'),'MO preview controls')
+      check(page.querySelector('.notice').textContent.includes('Ares'),'MO runtime requirement')
+    }else check(page.querySelector('.launch:enabled'),'launch availability')
     page.querySelector('.return').click()
     card.querySelector('.skirmish').click()
     const match=q('dialog[open]')

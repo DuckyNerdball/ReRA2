@@ -21,11 +21,13 @@ export function campaignUI(game,title,profile,available,start,language,reason) {
   if(!entries.length)return
   const dialog=el('dialog','missions')
   dialog.dataset.game=game
-  dialog.setAttribute('aria-label',t('Campaign','战役'))
+  const preview=game==='mental-omega'
+  const heading=preview?t('Mission briefings','战役简报'):t('Campaign','战役')
+  dialog.setAttribute('aria-label',heading)
   const sheet=el('div','dossier'),head=el('div','match-head'),brand=el('div')
   const back=el('button','return',t('← Back','← 返回'))
   back.onclick=()=>dialog.close()
-  brand.append(el('small','',title),el('h2','',t('Campaign','战役')))
+  brand.append(el('small','',title),el('h2','',heading))
   head.append(brand,back)
   const left=el('label','directory'),list=el('select')
   list.name='mission'
@@ -41,14 +43,16 @@ export function campaignUI(game,title,profile,available,start,language,reason) {
   }
   left.append(el('span','kicker',t('Missions','单人任务')+'  /  '+entries.length),list)
   const right=el('div','dispatch'),paper=el('div','paper'),tools=el('div','orders')
-  const difficulty=el('select'),level=el('label','level',t('Difficulty','难度'))
-  difficulty.name='difficulty'
-  ;(en?['Easy','Normal','Hard']:['简单','普通','困难']).forEach((s,i)=>difficulty.add(new Option(s,i,i===1,i===1)))
-  level.append(difficulty)
-  const launch=el('button','launch',t('Start mission','开始任务'))
-  launch.disabled=difficulty.disabled=!!reason || game==='mental-omega'
-  launch.onclick=()=>start(game,campaignRequest(game,{mission:list.value,difficulty:Number(difficulty.value)}))
-  tools.append(level,launch)
+  if(!preview) {
+    const difficulty=el('select'),level=el('label','level',t('Difficulty','难度'))
+    difficulty.name='difficulty'
+    ;(en?['Easy','Normal','Hard']:['简单','普通','困难']).forEach((s,i)=>difficulty.add(new Option(s,i,i===1,i===1)))
+    level.append(difficulty)
+    const launch=el('button','launch',t('Start mission','开始任务'))
+    launch.disabled=difficulty.disabled=!!reason
+    launch.onclick=()=>start(game,campaignRequest(game,{mission:list.value,difficulty:Number(difficulty.value)}))
+    tools.append(level,launch)
+  }
   if(reason)tools.append(el('small','notice',reason))
   right.append(paper,tools)
   sheet.append(head,left,right)
@@ -74,7 +78,7 @@ export function omegaMaps(catalog,language,reason) {
   page.dataset.game='mental-omega'
   const head=el('div','match-head'),back=el('button','return',t('← Back','← 返回'))
   back.onclick=()=>page.close()
-  head.append(el('h2','',t('Skirmish','遭遇战')),back)
+  head.append(el('h2','',t('Skirmish maps','遭遇战地图')),back)
   const left=el('label','directory'),list=el('select'),mode=el('select')
   left.append(el('span','kicker',t('Maps','地图')),list)
   list.size=18

@@ -25,3 +25,16 @@ YR 1.001 的 gamemd.exe、BINKW32.dll、Blowfish.dll、language.mix、langmd.mix
 | 其他依赖 | cncnet5.dll、cncnet5mo.dll 存在，单机是否依赖待确认。FHCConfig 中的 Phobos 字样不足以证明必需。 |
 | E3 | BLOCKED。缺少已验证且允许移植的 Ares 实现。先以 No Rush 模式的 SW.InitialReady、SW.AutoFire、SW.ManualFire 为对照，记录首次就绪帧、自动触发帧、目标与手动输入结果。需要规则加载、所有者创建和释放、目标查询、逐帧事件及存档恢复接口。重载后比较事件序列，避免重复触发。 |
 | E4 | BLOCKED。待扩展验证后，分别测任务、地图、阵营效果及跨端读档。不回退到普通 Yuri。 |
+
+## 战役入口复核
+
+本机 3.3.0 基础目录与 3.3.6 补丁合并校验后，补丁清单没有缺项或不匹配项。
+Ares.dll、Ares.dll.inj 和 Syringe.exe 三项匹配。现有 Windows 文件不能直接供
+浏览器使用。独立构建包只提供 RA2、Yuri 和两个启动器。站点 MO 索引只有
+`inspection` 与 `catalog`，没有启动配置或游戏资源挂载表。当前 97 条简报来自
+BattleClient.ini，读取简报不涉及引擎执行。重新导入自定义地图也不能补齐运行时。
+
+本机隔离 Chrome 使用 `tests/launcher.py` 验证中英文提示，使用
+`node tests/modes-browser.mjs <本地站点地址>` 验证 MO 可查看首末两条简报、
+地图及大厅，简报页不提供无效的启动或难度控件，RA2 和 Yuri 仍保留启动按钮。
+尚需完成 E3 的扩展接入、独立资源挂载和任务配置，再用 E4 验证真实任务。
