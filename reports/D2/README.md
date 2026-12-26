@@ -123,3 +123,9 @@ LANGUAGE=en BOX_SELECT=1 MISSION=all01t.map node tests/browser-aot.mjs ra2 8942 
 `DRAG_TEST=1 node tests/frame-replay.mjs build/drag-yuri`，两个版本各有 13 个不同单位收到移动命令，推进至第 145 帧，见 drag-selection.jsonl。
 campaign-batch.mjs --sample 仅复测 3+2 关的开局和自动保存，见 drag.jsonl。
 其余 35 关沿用此前记录。程序哈希改变，旧存档保留在旧版本空间。
+
+### 盟军第 12 关右键回归
+
+`RIGHT_DRAG=1 MISSION=all12s.map node tests/browser-aot.mjs ra2 8940 1024x768`
+
+Chrome 单独打开用户反馈的关卡，先把鼠标移入画面，框选 3 名海豹部队。临时截图确认三条血条和游戏绘制的光标，画布计算样式为 cursor:none。右键按下、小幅移动、拖动再释放，实测触发 13 次拖动阈值查询，模拟从 572 到 634。网页菜单和 F10 设置不受隐藏光标的样式影响。SM_CXDRAG 与 SM_CYDRAG 使用 4 个游戏像素作为兼容值。

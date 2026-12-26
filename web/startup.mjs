@@ -739,8 +739,11 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       return x.reply(pos,4)
     }
     case 'user32.dll!GetSystemMetrics': {
-      const metrics={0:session.display?.w??1024,1:session.display?.h??768,11:32,12:32,13:32,14:32,19:1,23:0,43:3,67:0,75:1,80:1}
+      // SM_CXDRAG / SM_CYDRAG are measured in guest pixels, before canvas scaling.
+      const metrics={0:session.display?.w??1024,1:session.display?.h??768,11:32,12:32,13:32,14:32,19:1,23:0,43:3,67:0,68:4,69:4,75:1,80:1}
       if (!Object.hasOwn(metrics,arg(0))) throw Error('metric '+arg(0))
+      if(session.timings && (arg(0)===68||arg(0)===69))
+        session.timings.dragMetrics=(session.timings.dragMetrics??0)+1
       return x.reply(metrics[arg(0)],1)
     }
     case 'comctl32.dll!DllGetVersion':

@@ -255,13 +255,51 @@ try {
         }
       })`)
     await click(point)
-    let previous,start,dragTick
+    let previous,start,dragTick,positioned
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
       if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
+      if(process.env.RIGHT_DRAG==='1') {
+        const [tick,,stats]=samples.at(-1)
+        if(!positioned) {
+          positioned=true
+          await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:550,y:500,button:'none',buttons:0})
+        }
+        if(tick<540)return
+        if(tick>2200)throw Error("Right-drag scenario timed out")
+        if(dragTick===undefined) {
+          const [x,y,w,h,cursor]=await evaluate(`(()=>{
+            const c=document.querySelector('main canvas'),r=c.getBoundingClientRect()
+            return [r.x,r.y,r.width,r.height,getComputedStyle(c).cursor]
+          })()`)
+          assert.equal(cursor,'none')
+          async function mouse(type,button,buttons,dx,dy) {
+            await call('Input.dispatchMouseEvent',{type,x:x+w*dx,y:y+h*dy,button,buttons,clickCount:1})
+            await delay(95)
+          }
+          await mouse('mouseMoved','none',0,.08,.12)
+          await mouse('mousePressed','left',1,.08,.12)
+          await mouse('mouseMoved','left',1,.75,.84)
+          await mouse('mouseReleased','left',0,.75,.84)
+          if(process.env.SHOT) {
+            const png=await evaluate("document.querySelector('main canvas').toDataURL()")
+            await writeFile(process.env.SHOT,Buffer.from(png.split(',')[1],'base64'))
+          }
+          await mouse('mouseMoved','none',0,.4,.5)
+          await mouse('mousePressed','right',2,.4,.5)
+          await mouse('mouseMoved','right',2,.401,.501)
+          await mouse('mouseMoved','right',2,.49,.57)
+          await mouse('mouseReleased','right',0,.49,.57)
+          dragTick=await evaluate('framesSeen.at(-1)[0]')
+          return
+        }
+        if(tick<dragTick+60)return
+        assert(stats.dragMetrics>0,'guest did not query drag metrics')
+        console.log('RIGHT_DRAG',dragTick,tick,stats.dragMetrics)
+      }
       if(process.env.BOX_SELECT==='1' && start===undefined) {
         const tick=samples.at(-1)[0]
         if (tick<950) return
