@@ -48,7 +48,7 @@ if __name__ == '__main__':
     parser.add_argument('--development', action='store_true',
                         help='allow changed source to produce non-release modules')
     parser.add_argument('--path-queries', action='store_true',
-                        help='try the guarded infantry getter optimization in a development build')
+                        help='try the guarded infantry getter and neighbor lookup optimizations in a development build')
     parser.add_argument('--reference-scans', action='store_true',
                         help='batch RA2 reference scans in a development build')
     args = parser.parse_args()

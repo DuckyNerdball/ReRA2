@@ -6,13 +6,13 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from hot_blocks import ARMY_TRACES, HOT, MOVEMENT_HOT, specialize, army_blocks
+from hot_blocks import ARMY_TRACES, PATH_TRACES, HOT, MOVEMENT_HOT, specialize, army_blocks
 from aot import dispatcher
 
 # Inlining a launch hook would skip its wrapper. Check actual dispatch entries.
 profile = sorted(MOVEMENT_HOT)
-traced = {pc for trace in ARMY_TRACES for pc in trace}
-assert traced <= army_blocks({'sample.cpp': sorted(traced)})
+traced = {pc for trace in ARMY_TRACES + PATH_TRACES for pc in trace}
+assert traced <= HOT | army_blocks({'sample.cpp': sorted(traced)})
 table = dispatcher(sorted(traced | MOVEMENT_HOT))
 assert len(profile) == 525
 assert not (army_blocks({}) & MOVEMENT_HOT)

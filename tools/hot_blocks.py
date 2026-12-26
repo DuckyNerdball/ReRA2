@@ -328,6 +328,16 @@ def reference_scans(bodies):
     }
 
 
+# During the eight-tick infantry replans, fuse the ordinary ground cell
+# lookup and the neighbor region-index calculation across their returns.
+# Keep all guest blocks, including stack traffic and out-of-map branches.
+PATH_TRACES = (
+    (0x4271ce,0x548070,0x548084,0x54808b,0x5480a5,0x427210,0x42724b),
+    (0x42769f,0x4276e8,0x427704,0x427714,0x42772f,0x427757,
+     0x54fab0,0x54fad9,0x54fae3,0x427767),
+)
+
+
 def trace_cases(trace):
     # Enter only with space for the entire trace. Each unexpected exit
     # re-enters dispatch after charging exactly the executed prefix.
@@ -388,7 +398,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
-            for trace in ARMY_TRACES:
+            for trace in (ARMY_TRACES + PATH_TRACES if path_queries else ARMY_TRACES):
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
             for loop in PIXEL_LOOPS:
