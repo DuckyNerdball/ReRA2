@@ -38,13 +38,19 @@ function serve(req,root,override) {
 export async function onlineStage({root=stage,override,port=0}={}) {
   const mf=new Miniflare({
     cf:false,port,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
-    durableObjects:{DIRECTORY:'Directory',ROOM:'Room'},serviceBindings:{STAGE:req=>serve(req,root,override)},
+    durableObjects:{DIRECTORY:'Directory',ROOM:'Room',DISCOVERY:'Discovery'},serviceBindings:{STAGE:req=>serve(req,root,override)},
     outboundService:()=>{throw Error('unexpected external request')},
-    script:readFileSync(file('/worker/online.mjs'),'utf8').replace('export default {','const worker={')+`
+    script:readFileSync(file('/worker/lan.mjs'),'utf8').replace('export default {','const lan={')+
+      readFileSync(file('/worker/online.mjs'),'utf8').replace('export default {','const worker={')+`
       export default {fetch(req,env) {
         const url=new URL(req.url)
         if(url.hostname!=='127.0.0.1'||!['same-origin','none',null].includes(req.headers.get('Sec-Fetch-Site')))
           return new Response(null,{status:403})
+        if(url.pathname.startsWith('/lan/')){
+          const local=new Request(req)
+          local.headers.set('CF-Connecting-IP','127.0.0.1')
+          return lan.fetch(local,env)
+        }
         return url.pathname.startsWith('/online/')?worker.fetch(req,env):env.STAGE.fetch(req)
       }}`
   })

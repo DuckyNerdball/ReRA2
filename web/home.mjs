@@ -304,7 +304,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       const lan=action(panel,'mode lan',text('局域网','LAN'),()=>{
         const available=!error && !modErrors[id] && id!=='mental-omega' && index[id]?.saves &&
           !mods[id]?.packs.some(p=>p.enabled)
-        openLobby(id,settings.language,available?index[id]:null,startMatch)
+        openLobby(id,settings.language,available?index[id]:null,startMatch,!local && !index[id]?.installed)
       },false)
       lan.setAttribute('aria-haspopup','dialog')
       if(!local && !index[id]?.installed) {

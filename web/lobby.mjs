@@ -44,7 +44,7 @@ dialog.lobby{width:min(38rem,94vw);padding:0;background:linear-gradient(130deg,c
 .lobby code{display:block;margin:.4rem 0;color:#e6ebf1}
 `
 
-export function openLobby(game,language='en',profile,startMatch) {
+export function openLobby(game,language='en',profile,startMatch,assist=false) {
   if (!Object.hasOwn(games,game)) throw Error('Unknown game')
   const t=(en,zh)=>language==='zh-CN'?zh:en
   function el(tag,cls='',text='') {
@@ -126,7 +126,7 @@ export function openLobby(game,language='en',profile,startMatch) {
     member:t('Already in a room.','已加入房间。')
   }
   let origin=directory,room,online=false,pending=false,closed=false,joining=false,timer,controller,previous
-  let preset,connection,playing=false
+  let preset,connection,playing=false,cloud,tried=false
   async function join(id) {
     if (!name.value.trim()) {
       error.textContent=t('Enter a player name.','请输入昵称。')
@@ -154,6 +154,9 @@ export function openLobby(game,language='en',profile,startMatch) {
       error.textContent=t('Use a local address, e.g. http://192.168.1.20:8942','请输入本地地址，例如 http://192.168.1.20:8942')
       return
     }
+    cloud?.close()
+    cloud=null
+    tried=true
     address.value=origin
     online=false
     previous=undefined
@@ -236,6 +239,15 @@ export function openLobby(game,language='en',profile,startMatch) {
     close.textContent=room?t('Leave and close','离开并关闭'):t('Close','关闭')
   }
   function post(op,fields,options) {
+    if(cloud) {
+      if(op==='leave') {
+        cloud.close()
+        cloud=null
+        tried=false
+        return Promise.resolve(Response.json({rooms:[]}))
+      }
+      return cloud.post(op,fields).then(data=>Response.json(data))
+    }
     return fetch(origin+'/lan/v1',{method:'POST',headers:{'Content-Type':'application/json'},
       credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',
       body:JSON.stringify({game,token,op,...fields}),...options})
@@ -263,13 +275,29 @@ export function openLobby(game,language='en',profile,startMatch) {
       }
       if (!response.ok) throw Error('offline')
       if (!online) error.textContent=''
+      if(!cloud && op!=='leave')tried=true
       if (room && !data.room && op!=='leave') error.textContent=errors.missing
       render(data)
       online=true
       light.className='light ok'
-      light.textContent=t('Connected','已连接')
+      light.textContent=cloud?t('LAN · Assisted discovery','局域网 · 云端辅助发现'):t('Connected','已连接')
     } catch (e) {
       if (current!==controller || closed) return
+      if(assist && profile && !tried && op==='list' && !room && !current.signal.aborted) {
+        tried=true
+        clearTimeout(timeout)
+        light.textContent=t('Trying assisted discovery…','尝试云端辅助发现…')
+        try {
+          const [{discover},{duelPreset}]=await Promise.all([import('./lan-discovery.mjs'),import('./online-duel.mjs')])
+          preset=await duelPreset(game,profile)
+          if(closed||current!==controller)return
+          const service=await discover(game,preset.config.build)
+          if(closed||current!==controller){service.close();return}
+          cloud=service
+          delay=1
+          return
+        } catch {}
+      }
       online=false
       previous=undefined
       light.className='light error'
@@ -301,6 +329,7 @@ export function openLobby(game,language='en',profile,startMatch) {
   function cleanup() {
     if (closed) return
     closed=true
+    cloud?.close()
     if(!playing)connection?.close()
     clearTimeout(timer)
     // Finish admission first so a late join cannot arrive after leave.

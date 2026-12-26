@@ -1,14 +1,14 @@
 // Anonymous discovery only. The display name, title and membership stay on
 // the host's machine until a direct channel has verified the room handshake.
 const lease=45000, lifetime=20000
-const error=status=>new Response(null,{status})
+const deny=status=>new Response(null,{status})
 export default {
   fetch(req,env) {
     const url=new URL(req.url)
     const ip=req.headers.get('CF-Connecting-IP')
-    if(req.method!=='GET'||!ip||req.headers.get('Origin')!==url.origin)return error(403)
-    if(url.search||!/^\/lan\/v1\/(ra2|yuri)\/[a-f0-9]{64}$/.test(url.pathname))return error(404)
-    if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return error(426)
+    if(req.method!=='GET'||!ip||req.headers.get('Origin')!==url.origin)return deny(403)
+    if(url.search||!/^\/lan\/v1\/(ra2|yuri)\/[a-f0-9]{64}$/.test(url.pathname))return deny(404)
+    if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return deny(426)
     // Shared egress narrows discovery only. It never grants room membership.
     const id=env.DISCOVERY.idFromName(ip+url.pathname)
     return env.DISCOVERY.get(id).fetch(req)
@@ -39,7 +39,7 @@ export class Discovery {
   }
   fetch() {
     this.expire(Date.now())
-    if(this.peers.size>=48)return error(429)
+    if(this.peers.size>=48)return deny(429)
     const [client,ws]=Object.values(new WebSocketPair())
     ws.accept()
     const p={ws,id:crypto.randomUUID(),until:Date.now()+lease,budget:40,reset:Date.now()+10000}

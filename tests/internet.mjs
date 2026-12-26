@@ -47,9 +47,16 @@ async function run(game,directory,installed) {
     }
     if(directory) {
       const win=view.contentWindow,request=win.fetch.bind(win)
+      client.discovery=0
+      win.WebSocket=class extends win.WebSocket {
+        constructor(url,...args) {
+          super(url,...args)
+          if(new URL(url).pathname.startsWith('/lan/'))client.discovery++
+        }
+      }
       win.fetch=(url,options)=>{
         if(url!=='http://127.0.0.1:8942/lan/v1')return request(url,options)
-        if(offline)return Promise.reject(Error('Directory disconnected'))
+        if(offline||directory==='assisted')return Promise.reject(Error('Directory disconnected'))
         return request(directory+'/lan/v1',options)
       }
       pick(i,'section:not([hidden]) .lan').click()
@@ -64,6 +71,7 @@ async function run(game,directory,installed) {
     room(i,'input').value='Team_'+i
   }
   if(directory) {
+    if(clients.some(c=>c.discovery!==(directory==='assisted'?1:0)))throw Error('Incorrect discovery selection')
     room(0,'button.action').click()
     const button=(i,label)=>Array.from(clients[i].doc.querySelectorAll('.lobby button:enabled')).find(b=>b.textContent===label)
     const join=await until(()=>button(1,'Join'),'LAN list')
@@ -121,12 +129,13 @@ async function mixed(game,expression) {
 }
 let server,directory
 try {
-  if(process.argv.includes('--lan')) {
+  if(process.argv.includes('--assisted'))directory='assisted'
+  else if(process.argv.includes('--lan')) {
     server=spawn('python3',['-B','tools/lan.py','--port','0','--allow-origin',new URL(url).origin],{stdio:['ignore','pipe','inherit']})
     const [line]=await once(server.stdout,'data')
     directory=new URL(String(line).trim().split(' ').pop()).origin
   }
-  for(const game of ['ra2','yuri']) {
+  for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const installed=download && directory?(game==='ra2'?0:1):-1
     const expression='('+run+')(...'+JSON.stringify([game,directory,installed])+')'
     console.log(installed<0?await runChrome(expression,url,200000):await mixed(game,expression))
