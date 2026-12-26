@@ -43,6 +43,6 @@ async function check(resolution){
   return {resolution,clips,tick,rate:(tick-first[0])*1000/(last-first[1])}
 }
 const result=await runChrome('('+check+')('+JSON.stringify(process.argv[2]||'800x600')+')',
-  'http://127.0.0.1:8940/#measure',155000)
+  'http://127.0.0.1:'+(process.argv[3]||8940)+'/#measure',155000)
 console.log(JSON.stringify(result))
 assert.deepEqual(result.clips.map(c=>c.slice(1,3)),[[640,480],[640,480],[140,110]])

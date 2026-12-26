@@ -123,8 +123,12 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
+    if static_arena:
+        if json.loads((dest/'meta.json').read_bytes())['launcher']:
+            raise ValueError('static arena requires a main module')
+        flags.append('-DRECOMP_STATIC_GUEST_ARENA=1')
     exports = EXPORTS
     if render_probe:
         flags.append('-DRECOMP_RENDER_PROBE')
@@ -164,7 +168,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             exports = exports + ['enablePeerFeedback']
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
-                        '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
+                        '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
                         '-o',Path(tmp)/'debug.wasm'],check=True)
         (Path(tmp)/'debug.wasm').replace(dest/'debug.wasm')
 
@@ -259,6 +263,7 @@ def main():
     parser.add_argument('--merge',type=Path,action='append',default=[],
                         help='additional matching trusted main-program trace or cache directory')
     parser.add_argument('--fast-ra2',action='store_true',help='inline frequently executed RA2 guest blocks')
+    parser.add_argument('--static-arena',action='store_true',help='experiment with a fixed main guest arena and direct code lookup')
     parser.add_argument('--render-probe',action='store_true',help='experimental main-thread redraw entry for local measurements')
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
@@ -284,7 +289,8 @@ def main():
             return save_trace(args.cache,out)
         prepare(args.cache,out,args.merge)
     for sub in ('launcher',''):
-        compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub)
+        compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub,
+                      static_arena=args.static_arena and not sub)
 
 
 def prepare(cache,out,extra=()):

@@ -148,3 +148,11 @@ RA2 单机任务在 0x53ffe4 和 0x540006 使用延时值 2。0x69a430 对毫秒
 在同一个 build/drag-ra2/src 上用 compile_guest 的 fast_ra2=True 编译到 build/fast-drag-ra2。用 tools/mount.py 的 mount 在 MEDIA=video 下生成本机临时清单。运行 python3 tools/campaign_clips.py 清单路径 build/local-standalone build/fast-drag-ra2/debug.wasm 为这一关准备独立模块和视频。只用于本机，勿上传。初次测试未识别空模组列表，未加载优化模块。修正后 node tests/briefing-browser.mjs 1920x1080 在第 210 步开始播放雷达片段，推进至 849 步，平均 29.56 步/秒。Chrome 无头合成点击触发静音回退。不能证明真实设备持续满速。
 
 全屏片段为 8.6 和 103.6 秒，雷达片段约 17.5 秒。游戏请求原档案中的对应偏移时，浏览器播放本地转换文件，避免进入尚缺 0x69be30 的客机绘制分支。全屏点击可跳过，雷达片段异步播放。仅测试盟军第一关开场。
+
+### 固定内存与直接分派实验
+
+对 build/drag-ra2 的主程序使用 -O 2 --fast-ra2 --static-arena，绘制实验另加 --render-probe。新开关默认关闭。静态主程序保留 320 MiB 零初始化区域，4 至 8 MiB 的客机代码区使用 16 MiB 的地址索引，其他地址仍走原查找。每次启动独立实例。以下命令使用隔离目录，不修改本地站点。
+
+- `FOREGROUND=1 REDRAW=1 python3 tests/render-stage.py build/arena-ra2/debug.wasm 800x600`。苏军第五关，Chrome 前台，1920×1080 屏幕，回调约 59.88 Hz。首次测试停滞，关闭测试浏览器，已增加失焦检查。第二次 12.283 秒推进 377 步。481 次额外绘制均返回，模拟步号未变。平均 4.50 ms，44 次超过 8.33 ms。433 次无变化，25 次仅小区域变化，23 次涉及超过 64×64 范围的变化。包含光标每秒观察到 43.39 次变化，大区域每秒约 3.75 次。未达到 120 FPS。耗时和上次前台实验的场景及刷新条件不同。
+- `MISSION=all01t.map python3 tests/render-stage.py build/arena-ra2/debug.wasm 1920x1080`。关闭额外绘制与视频，无头 12.391 秒推进 386 步，31.15 步/秒。
+- `BRIEFING=1 python3 tests/render-stage.py build/static-ra2/debug.wasm 1920x1080`。不含绘制入口的固定内存构建，跳过两段过场，雷达播放期间继续模拟，到第 849 步平均 29.56 步/秒。无证据表明在这个区间内比既有版本快，暂不切换用户构建。

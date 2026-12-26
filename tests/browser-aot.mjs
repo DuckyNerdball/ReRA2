@@ -255,11 +255,17 @@ try {
         }
       })`)
     await click(point)
+    if(!await evaluate("document.body.classList.contains('playing')")) {
+      const hit=await evaluate('document.elementFromPoint('+point.join(',')+')?.outerHTML.slice(0,160)')
+      throw Error('Campaign click missed '+point.join(',')+' '+hit)
+    }
     let previous,start,dragTick,positioned
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
       if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
+      if(foreground && !await evaluate('!document.hidden && document.hasFocus()'))
+        throw Error('Focus lost during foreground campaign benchmark')
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
       if(process.env.RIGHT_DRAG==='1') {
@@ -348,6 +354,7 @@ try {
     if (redraw) {
       const stats=await evaluate('window.redrawStats')
       console.log('REDRAW',JSON.stringify(stats))
+      if(stats.large!==undefined)assert.equal(stats.returns,stats.large+stats.smallOnly+stats.unchanged)
       assert(stats.returns>0 && stats.calls-stats.returns<=1 && stats.tickChanges===0)
     }
     const times=await evaluate('loadTimes')

@@ -241,14 +241,17 @@ async function execute({parent,child},session,files,signal) {
       if (location.hash==='#redraw') {
         if (!x.redraw) throw Error('需要 --render-probe 构建')
         const [entry,self]=meta.game==='ra2'?[0x4e0b30,0x8324e0]:[0x4f4480,0x87f7e8]
-        const probe=window.redrawStats={calls:0,returns:0,changed:0,tiny:0,tickChanges:0,duration:0}
-        let next=0,sp=0,start,tick
+        const probe=window.redrawStats={calls:0,returns:0,changed:0,tiny:0,tickChanges:0,duration:0,unchanged:0,smallOnly:0,large:0,overBudget:0}
+        let next=0,sp=0,start,tick,damage
         session.redraw=()=>{
           if (!returns.includes(host.get(x.stack()))) return false
           // The sentinel restores the original Sleep. Let it run exactly once.
           if (sp===x.stack()) {
             probe.returns++
-            probe.duration+=performance.now()-start
+            const elapsed=performance.now()-start
+            probe.duration+=elapsed
+            if(elapsed>1000/120)probe.overBudget++
+            probe[damage]++
             if (tick!==host.get(address)) probe.tickChanges++
             sp=0
             return false
@@ -258,6 +261,7 @@ async function execute({parent,child},session,files,signal) {
           tick=host.get(address)
           sp=slot
           start=t
+          damage='unchanged'
           next=t+1000/120
           probe.calls++
           return true
@@ -265,7 +269,10 @@ async function execute({parent,child},session,files,signal) {
         session.observeRedraw=dirty=>{
           if (!sp || !dirty) return
           probe.changed++
-          if (dirty[2]<=64 && dirty[3]<=64) probe.tiny++
+          if (dirty[2]<=64 && dirty[3]<=64) {
+            probe.tiny++
+            if(damage==='unchanged')damage='smallOnly'
+          } else damage='large'
         }
       }
       session.waitSample=()=>{
