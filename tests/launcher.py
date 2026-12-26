@@ -20,6 +20,7 @@ const saves={build:'a'.repeat(64),content:'b'.repeat(64)}
 window.reRA2.index.ra2.saves=saves
 window.reRA2.index.ra2.campaign=['all02s.map','sov02smd.map']
 window.fetch=async url=>{
+  if(url.endsWith('/lan/v1'))return Response.json({rooms:[]})
   requests.push(url)
   if(url.endsWith('.wasm'))return new Response(Uint8Array.of(0,97,115,109,1,0,0,0))
   return Response.json({profile:url,release:1,saves,wasm:url+'.wasm',supported:['800x600'],
@@ -34,7 +35,8 @@ one('nav > button[data-game=ra2]').click()
 check(one('section:not([hidden]) .campaign').textContent==='Campaign')
 check(one('section:not([hidden]) .skirmish').textContent==='Skirmish')
 one('section:not([hidden]) .lan').click()
-check(one('section:not([hidden]) .lan').getAttribute('aria-expanded')==='true')
+check(one('dialog.lobby').open)
+one('dialog.lobby').close()
 one('#back').click()
 check(!one('nav section:not([hidden])'))
 one('#options').click()
@@ -180,7 +182,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','lobby.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
 

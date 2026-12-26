@@ -1,3 +1,4 @@
+import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
 import {campaignUI} from './campaign-ui.mjs'
 import {mapButton} from './map-dialog.mjs'
@@ -220,14 +221,8 @@ export async function home({index,store,run,chooseDirectory}) {
       campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
       panel.append(missions)
       action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>start(id,{game:id,kind:'skirmish'}),!!error || id==='mental-omega')
-      const lanInfo=element('p','',text('当前浏览器版本尚未接入局域网服务。','LAN multiplayer is unavailable in this browser build.'))
-      lanInfo.hidden=true
-      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>{
-        lanInfo.hidden=!lanInfo.hidden
-        lan.setAttribute('aria-expanded',String(!lanInfo.hidden))
-      })
-      lan.setAttribute('aria-expanded','false')
-      panel.append(lanInfo)
+      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
+      lan.setAttribute('aria-haspopup','dialog')
       const extras=element('div','extras')
       if(!error) {
         action(extras,'play',text('原版菜单','Game menu'),()=>start(id))
