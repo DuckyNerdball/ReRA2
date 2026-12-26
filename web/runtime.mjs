@@ -127,7 +127,19 @@ function display(container,session,signal,settings) {
   }
   session.dialogChanged=()=>syncCursor()
   signal.addEventListener('abort',()=>arrow.remove(),{once:true})
+  let intentionalUnlock=false
+  function escapeBattle(){
+    const box=ui() && target()
+    if(!box || box.items || !session.inBattle?.() || document.hidden ||
+       !document.hasFocus() || document.querySelector('dialog[open]'))return
+    stopScroll()
+    // The browser can consume Escape entirely when leaving pointer lock.
+    // Deliver a complete press even if the keyup never reaches the canvas.
+    ui().post(box.hwnd,0x100,27,0x001b0001)
+    ui().post(box.hwnd,0x101,27,0xc01b0001)
+  }
   function release(){
+    intentionalUnlock=true
     if(locked())document.exitPointerLock()
     stopScroll()
   }
@@ -140,6 +152,7 @@ function display(container,session,signal,settings) {
   document.addEventListener('pointerlockerror',fallback,{signal})
   document.addEventListener('pointerlockchange',()=>{
     if(locked()){
+      intentionalUnlock=false
       position=[session.mouseX??canvas.width/2,session.mouseY??canvas.height/2]
       free=false
       canvas.style.cursor=''
@@ -149,10 +162,15 @@ function display(container,session,signal,settings) {
       canvas.style.cursor='default'
       mouseState(session.keys,{buttons:0})
       stopScroll()
+      if(!intentionalUnlock)escapeBattle()
     }
     syncCursor()
   },{signal})
   signal.addEventListener('abort',()=>{if(locked())document.exitPointerLock()},{once:true})
+  function captureMouse(){
+    canvas.focus()
+    try { canvas.requestPointerLock()?.catch(fallback) } catch { fallback() }
+  }
   function pointer(e) {
     if (!ui()) return
     const msg=mouseMessage(e)
@@ -164,10 +182,7 @@ function display(container,session,signal,settings) {
     const absolute=mousePoint(e,rect,canvas.width,canvas.height,!box.items)
     if(!locked() && !unsupported && !box.items && e.pointerType==='mouse' &&
        e.isTrusted && canvas.requestPointerLock && session.inBattle?.()){
-      if(e.type==='pointerdown' && e.button===0){
-        canvas.focus()
-        try { canvas.requestPointerLock()?.catch(fallback) } catch { fallback() }
-      }
+      if(e.type==='pointerdown' && e.button===0)captureMouse()
       if(free)return
     }
     const flags=mouseState(session.keys,e)
@@ -182,6 +197,10 @@ function display(container,session,signal,settings) {
       canvas.focus()
       if(!locked())canvas.setPointerCapture(e.pointerId)
     }
+    // Resume Mission is a trusted gesture. Keep the click in dialog
+    // coordinates before switching back to relative battlefield input.
+    if(free && box.resourceId===181 && control?.id===1670 &&
+       e.type==='pointerup' && e.button===0 && e.pointerType==='mouse' && e.isTrusted)captureMouse()
     if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,flags,y<<16|x)
     ui().post((control??box).hwnd,msg,flags,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
   }
@@ -227,8 +246,11 @@ function display(container,session,signal,settings) {
   window.addEventListener('keydown',e=>{
     if(e.key==='F10')release()
     if(e.key!=='Escape')return
-    if(locked()){
+    if(locked() || (e.target===canvas && ui() && !target()?.items && session.inBattle?.())){
+      e.preventDefault()
       e.stopImmediatePropagation()
+      if(e.repeat)return
+      escapeBattle()
       release()
     }else stopScroll()
   },{signal,capture:true})
@@ -240,7 +262,7 @@ function display(container,session,signal,settings) {
   const held=new Map()
   canvas.addEventListener('blur',()=>{held.clear();session.keys.clear()},{signal})
   for (const type of ['keydown','keyup']) canvas.addEventListener(type,e=>{
-    if (!ui() || e.metaKey) return
+    if (!ui() || e.metaKey || (e.key==='Escape' && type==='keyup' && !held.has(e.keyCode))) return
     const box=target()
     if (!box) return
     e.preventDefault()

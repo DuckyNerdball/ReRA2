@@ -46,11 +46,6 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
     return el
   }
   const load=save=>start(id,campaignRequest(id,{save}))
-  const resume=button(en?'Continue':'继续游戏',async()=>{
-    const latest=(await library.list()).find(row=>!row.error)
-    if (!latest) throw Error(en?'No saved games available to load':'没有可读取的存档')
-    await load(latest.name)
-  })
   const manage=button(en?'Saved games':'存档管理',async()=>{
     const t=(a,b)=>en?a:b
     const {dialog,screen,rail}=consoleUI(t('Load Mission','读取任务'),language,'save')
@@ -178,5 +173,5 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
     dialog.showModal()
     await task(()=>refresh())
   })
-  card.append(resume,manage,message)
+  card.append(manage,message)
 }

@@ -325,6 +325,10 @@ try {
         }
       })`)
     await click(point)
+    if(load){
+      await until(()=>evaluate("document.querySelector('.save-console[open] .rail-actions button')?.disabled===false"),10)
+      await evaluate("document.querySelector('.save-console[open] .rail-actions button').click()")
+    }
     if(load)await until(async()=>{
       const [playing,error]=await evaluate("[document.body.classList.contains('playing'),document.querySelector('.missions[open] [role=status]')?.textContent]")
       if(!playing && error)throw Error(error)
