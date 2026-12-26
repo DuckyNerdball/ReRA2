@@ -529,6 +529,21 @@ try {
         console.log('BOX_SELECT',dragTick,tick)
       }
       if(duration && start===undefined) {
+        if(process.env.EDGE_PAN==='1'){
+          assert(exact,'EDGE_PAN requires PIXEL_RAF=1')
+          await evaluate(`(()=>{
+            const canvas=document.querySelector('main canvas')
+            let bottom=true
+            function move(){
+              const r=canvas.getBoundingClientRect()
+              canvas.dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',
+                clientX:r.left+r.width/2,clientY:bottom?r.bottom-.1:r.top+.1}))
+              bottom=!bottom
+            }
+            move()
+            window.panTimer=setInterval(move,800)
+          })()`)
+        }
         if(profiling) await call('Profiler.start')
         start=samples.length
       }
@@ -587,6 +602,16 @@ try {
       if(exact){
         const counts=sampled.slice(1).map(row=>row[2])
         assert(counts.some(n=>n>0),'No distinct primary pixels at rAF')
+        if(process.env.EDGE_PAN==='1'){
+          const pixels=await evaluate(`(()=>{
+            clearInterval(window.panTimer)
+            const c=document.querySelector('main canvas')
+            return c.width*c.height
+          })()`)
+          const large=counts.filter(n=>n>pixels/4).length
+          console.log('EDGE_PAN',JSON.stringify({pixels,large,largePerSecond:large*1000/elapsed}))
+          assert(large>1,'No sustained large changes during edge pan')
+        }
         const distinct=counts.filter(n=>n>0).length
         const reverted=sampled.slice(1).filter(([i,,n],j)=>i!==sampled[j][0] && n===0).length
         console.log('PIXEL_RAF',JSON.stringify({distinct,reverted,elapsed,

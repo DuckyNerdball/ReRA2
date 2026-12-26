@@ -36,6 +36,15 @@ for(const [w,h,padding] of [[256,256,0],[18,7,4],[2,1,0],[1920,1080,0]]){
     compare([col,row,col+1,row+1])
     compare([w,h,w+1,h+1])
   }
+  // Force each subset of changed pixel pairs in an unaligned SIMD group.
+  if(w>=12)for(let mask=0;mask<16;mask++){
+    for(let pair=0;pair<4;pair++)if(mask>>pair&1)src[2+2*pair]^=0xffff
+    compare([2,0,10,1])
+  }
+  // All pairs differ, including padded rows and scalar tails.
+  for(let i=0;i<src.length;i++)src[i]^=0xffff
+  compare()
+  compare()
   src[0]^=1
   src[(h-1)*pitch/2+w-1]^=2
   compare()
