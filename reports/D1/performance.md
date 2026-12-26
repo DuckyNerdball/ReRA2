@@ -1677,3 +1677,35 @@ Chrome 命令加 ARMY_OUTSIDE=1，完成后运行
 0x40abf0 的音频解码分支。该线程累计 27.909 秒。主线程的 3,841 个样本中
 687 个停在 0x548070 至 0x5480a5 地格查找，1,644 个含有 0x502f03
 （调用 0x4c8ff0 后返回）。两项可能重叠。
+
+### 解码的内层批处理和完整分组
+
+单声道 0x40aa81、双声道 0x40ab25 和 0x40ab2f 每次将通道计数设为 4，
+并直接执行第一个解码调用。内层方案只合并剩余字节中的一部分，完整分组
+方案从 0x40aa81 和 0x40ab15 开始，分别按每组最多 85、172 个块预留预算。
+合并期间索引、样本与数据指针保留在局部变量中。每组实际消耗取决于
+索引是否低于零。最后一个字节走已有译码，恢复临时栈内容、标志位和返回位置。
+输入输出、客机栈、解码状态和常量表有写入冲突时回到原路径。
+
+```sh
+python3.11 -B tests/audio-loops.py --batch
+python3.11 -B tests/audio-loops.py
+python3.11 -B tests/audio-batch.py build/standalone-src build/benchmarks/audio-batch
+python3.11 -B tests/audio-groups.py build/standalone-src build/benchmarks/audio-groups
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/audio-batch/ra2.wasm --chrome build/benchmarks/audio-batch-pair --fixed-clock
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/audio-groups/ra2.wasm --chrome build/benchmarks/audio-groups-pair --fixed-clock
+```
+
+每组测试共 196,784 例，包括长输入、未对齐地址、剩余预算、数据重叠和
+非法通道状态。SOV01T 万人存档，1024×768，固定时钟，速度 4，分别与
+b53a31bc 同时运行。第一轮与前述线程诊断及独立编译部分重叠。
+
+| 实验 | 基线移动秒 | 实验移动秒 | 基线 Wasm 秒 | 实验 Wasm 秒 | 基线步/秒 | 实验步/秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 内层 25edaff4 | 212.077 | 212.028 | 180.389 | 180.564 | 0.509 | 0.509 |
+| 完整分组 cb6a5e1d | 206.295 | 204.491 | 174.919 | 173.275 | 0.524 | 0.528 |
+
+两轮各自与基线连续 110 步存活 E2 编号和位置摘要相同，期间均无人进入指定目标格。
+外层分组版的移动窗口缩短约 0.87%，第 106 步 Wasm 耗时由 5.394 降至 5.244 秒。
+线程 3 的总耗时包含解码以外的工作，退出地址采样也不能证明实际命中分组条件的次数。
+未测得足够收益，两个实验均未进入正式构建。

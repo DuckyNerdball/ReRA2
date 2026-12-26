@@ -1,12 +1,16 @@
 """Compare fused sample loops to the kit's decoded blocks using synthetic input."""
 from hashlib import sha256
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
+if '--batch' in sys.argv:
+    import hot_blocks
+    runpy.run_path(str(root/'tests/audio-batch.py'))['install'](hot_blocks)
 from hot_blocks import AUDIO_DIGEST, AUDIO_PCS, AUDIO_LOOPS, audio_loop
 
 kit = root/'build/standalone-src'
@@ -30,12 +34,18 @@ for pc in sorted(AUDIO_PCS):
     body_hash.update(body.encode())
     code.append(body.replace('void fn_', 'inline void hot_'))
 assert body_hash.hexdigest() == AUDIO_DIGEST
+groups=runpy.run_path(str(root/'tests/audio-groups.py'))
+extra=set(groups['PCS'])
+for pc in sorted(extra-AUDIO_PCS):
+    start=text.index(f'void fn_{pc:08x}(')
+    code.append(text[start:text.index('\n}',start)+2].replace('void fn_', 'inline void hot_'))
 code.append('void dispatch(X86 *c){switch(c->eip){')
-for pc in sorted(AUDIO_PCS):
+for pc in sorted(AUDIO_PCS|extra):
     code.append(f'case {pc}: hot_{pc:08x}(c); return;')
 code.append('default: assert(false);}}')
 for loop in AUDIO_LOOPS:
     code.append(audio_loop(loop)[0])
+code.append(groups['GROUPS'])
 code.append('int step(X86 &cpu,uint32_t &previous,int i){int start=i; for(;i<8192;++i){if(i!=start)break; switch(cpu.eip){')
 for loop in AUDIO_LOOPS:
     code.append(f'case {loop[0]}: '+audio_loop(loop)[1]+' break;')
@@ -48,6 +58,59 @@ int main(){
     uint8_t expected[640];
     for(unsigned i=0;i<89;++i)wr32(0x7cd020+i*4,7+367*i);
     for(unsigned i=0;i<16;++i)wr32(0x7ccfe0+i*4,(i&7)<4?-1:2*((i&7)-3));
+    // Reject unsafe batches before mutating counters, guest data or state.
+    for(bool stereo:{false,true})for(int mode=0;mode<10;++mode){
+        memset(arena+base,0,640);
+        X86 c={};
+        c.eip=stereo?0x40ab15:0x40aa81;
+        c.r[4]=sp;c.r[6]=obj;c.r[5]=base;c.r[0]=2;
+        wr32(obj+0xa4,2);wr32(obj+0x90,base+448);
+        wr32(sp+(stereo?16:20),1);
+        switch(mode){
+            case 0:c.r[5]=sp;break;
+            case 1:c.r[5]=state;break;
+            case 2:c.r[5]=base+448;break;
+            case 3:wr32(obj+0x90,sp-8);break;
+            case 4:wr32(obj+0x90,obj);break;
+            case 5:wr32(obj+0x90,0x7cd020);break;
+            case 6:wr32(state+4,89);break;
+            case 7:wr32(sp+(stereo?16:20),0);break;
+            case 8:wr32(sp+(stereo?16:20),0xffffffffu);break;
+            case 9:c.r[4]=0;break;
+        }
+        X86 ref=c;
+        memcpy(expected,arena+base,sizeof(expected));
+        uint32_t previous=77;
+        int n=stereo?audio_groups<true>(&c,previous,8192):audio_groups<false>(&c,previous,8192);
+        assert(!n && previous==77 && !memcmp(&ref,&c,sizeof(c)));
+        assert(!memcmp(expected,arena+base,sizeof(expected)));
+    }
+    for(bool stereo:{false,true})for(unsigned index=0;index<89;index++)
+    for(int budget:{84,85,86,170,171,172,173,344,4096,8192})
+    for(unsigned length:{1u,2u,7u,8u,9u,31u,200u,1024u}){
+        X86 c={};
+        c.eip=stereo?0x40ab15:0x40aa81;
+        c.r[4]=sp;c.r[6]=obj;c.r[5]=base+653;c.r[0]=2;
+        c.r[1]=0x1155ff77;c.r[3]=0x1234abcd;
+        uint8_t snapshot[4096];
+        auto reset=[&](){
+            memset(arena+base,0x79,sizeof(snapshot));
+            for(int i=0;i<400;++i)wr8(base+653+i,i*19+index);
+            wr32(obj+0xa4,stereo?2:1);wr32(obj+0x90,base+1199);wr32(obj+0x94,4);
+            wr32(sp+(stereo?16:20),length);
+            wr32(state,32767);wr32(state+4,index);wr32(state+8,-32768);wr32(state+12,88-index);
+        };
+        reset();
+        X86 ref=c;
+        uint32_t last=0,previous=0;
+        int n=stereo?audio_groups<true>(&c,previous,budget):audio_groups<false>(&c,previous,budget);
+        assert((n==0)==(budget<(stereo?172:85)) && n<=budget);
+        memcpy(snapshot,arena+base,sizeof(snapshot));
+        reset();
+        for(int j=0;j<n;++j){last=ref.eip;dispatch(&ref);}
+        assert(last==previous && !memcmp(&ref,&c,sizeof(c)));
+        assert(!memcmp(snapshot,arena+base,sizeof(snapshot)));
+    }
     for(bool stereo:{false,true})for(unsigned index=0;index<89;index++)
     for(unsigned b=0;b<256;b++)for(unsigned mode=0;mode<4;mode++){
         X86 c{};
@@ -85,6 +148,33 @@ int main(){
         assert(last==previous && !memcmp(&ref,&c,sizeof(c)));
         assert(!memcmp(expected,arena+base,sizeof(expected)));
     }
+    // Full slices, including partial batches, odd pointers and a channel
+    // stride of one. Both dispatchers must stop on the same guest block.
+    for(bool stereo:{false,true})for(unsigned channels:{1u,2u})
+    for(int budget:{41,42,43,62,63,64,4096,8191,8192})
+    for(unsigned length:{2u,3u,17u,389u,390u,391u,512u}){
+        X86 cpu={};
+        cpu.eip=stereo?0x40ab4c:0x40aa97;
+        cpu.r[4]=sp; cpu.r[5]=base+641; cpu.r[6]=obj; cpu.r[7]=base+1201;
+        uint8_t snapshot[5500];
+        auto reset=[&](){
+            memset(arena+base,0xaa,sizeof(snapshot));
+            for(unsigned i=0;i<length;i++)wr8(base+641+i,i*17+length);
+            wr32(obj+0xa4,channels); wr32(sp+0x14,state);
+            wr32(sp+(stereo?0x1c:0x18),length);
+            wr32(state,32760);wr32(state+4,length%89);
+        };
+        reset();
+        X86 ref=cpu;
+        uint32_t last=0,previous=0;
+        int n=step(cpu,previous,8192-budget);
+        assert(n<=budget && n>=19);
+        memcpy(snapshot,arena+base,sizeof(snapshot));
+        reset();
+        for(int j=0;j<n;++j){last=ref.eip; dispatch(&ref);}
+        assert(last==previous && !memcmp(&ref,&cpu,sizeof(cpu)));
+        assert(!memcmp(snapshot,arena+base,sizeof(snapshot)));
+    }
 }
 ''')
 with TemporaryDirectory() as tmp:
@@ -93,4 +183,4 @@ with TemporaryDirectory() as tmp:
     binary=src.with_suffix('')
     subprocess.run(['c++','-std=c++17','-O2','-I',kit/'core/vendor/recomp-kit/runtime',src,'-o',binary],check=True)
     subprocess.run([binary],check=True)
-print('182272 audio loop cases passed')
+print('196784 audio loop cases passed')
