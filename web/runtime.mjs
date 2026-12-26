@@ -57,9 +57,17 @@ function display(container,session,signal,settings) {
       resize()
       canvas.focus()
     }
+    const stats=session.timings
+    const before=stats?performance.now():0
     const dirty=update(bytes,pitch,area)
+    const converted=stats?performance.now():0
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
+    }
+    if (stats) {
+      stats.rgbMs+=converted-before
+      stats.paintMs+=performance.now()-converted
+      if (dirty && (dirty[2]>64 || dirty[3]>64)) stats.largeUpdates++
     }
     session.sample?.(dirty)
   }
@@ -129,6 +137,7 @@ async function execute({parent,child},session,files,signal) {
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
     if (!meta.launcher && session.report) {
+      session.timings={rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
       const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
       // Attribute only waits from the single-player frame pacer. Other
       // threads also call Sleep, and requested delay is not elapsed time.
@@ -173,23 +182,28 @@ async function execute({parent,child},session,files,signal) {
       session.sample=dirty=>{
         presents++
         session.observeRedraw?.(dirty)
-        if (dirty) session.report({tick:host.get(address),presents,sleeps,requestedMs,
+        if (dirty) session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
           width:dirty[2],height:dirty[3]})
       }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
+    const stats=!meta.launcher && session.timings
     const budgetMs=4
     let deadline=performance.now()+budgetMs
     for (;;) {
       signal.throwIfAborted()
       if (performance.now()>=deadline) {
+        const begin=stats?performance.now():0
         if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
         else await new Promise(resolve=>setTimeout(resolve,0))
         signal.throwIfAborted()
+        if (stats) stats.yieldMs+=performance.now()-begin
         deadline=performance.now()+budgetMs
       }
+      const begin=stats?performance.now():0
       const pc=x.run(session.now()), name=meta.imports[pc]
+      if (stats) stats.wasmMs+=performance.now()-begin
       if (!meta.launcher && name==='user32.dll!PeekMessageA') session.campaignPoll?.()
       if (!meta.launcher && name==='kernel32.dll!Sleep') {
         if (session.redraw?.()) continue

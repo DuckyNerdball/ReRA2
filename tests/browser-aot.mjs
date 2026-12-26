@@ -271,6 +271,10 @@ try {
       const rafHz=median?1000/median:null
       const delta=key=>frames.at(-1)[2][key]-frames[0][2][key]
       const ticks=frames.at(-1)[0]-frames[0][0]
+      const largeAtRaf=new Set(sampled.map(([i])=>frames[i-start-1]?.[2].largeUpdates).filter(n=>n!==undefined))
+      console.log('COST',JSON.stringify({elapsed,wasmMs:delta('wasmMs'),rgbMs:delta('rgbMs'),
+        paintMs:delta('paintMs'),yieldMs:delta('yieldMs'),largeUpdates:delta('largeUpdates'),
+        largeChangesAtRafPerSecond:Math.max(0,largeAtRaf.size-1)*1000/elapsed}))
       if (elapsed>=10000) {
         const windows=[]
         let origin=frames[0]
