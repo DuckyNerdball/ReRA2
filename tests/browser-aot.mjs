@@ -70,7 +70,12 @@ try {
     })
     if(process.env.INSTALL_ONLY==='1') {
       await evaluate(`document.querySelector('nav > button[data-game="${profile}"]').click()`)
-      await until(()=>evaluate("!!document.querySelector('section:not([hidden]) .offline button')"))
+      await evaluate(`(async()=>{
+        const {offlineControl}=await import('./offline.mjs')
+        const {browserStore}=await import('./files.mjs')
+        const index=await (await fetch('./versions.json')).json()
+        await offlineControl(document.querySelector('section:not([hidden]) .panel'),'${profile}',index['${profile}'],await browserStore(),'en')
+      })()`)
       const old=await evaluate("document.querySelector('section:not([hidden]) .offline a')?.href")
       await evaluate("document.querySelector('section:not([hidden]) .offline button').click()")
       let previous
@@ -165,12 +170,7 @@ try {
   async function roundTrip() {
     await openGame()
     const start=Date.now()
-    await click(await until(()=>evaluate(`(()=>{
-      const button=document.querySelector('section:not([hidden]) .play')
-      if(!button || button.disabled)return
-      const r=button.getBoundingClientRect()
-      return [r.left+r.width/2,r.top+r.height/2]
-    })()`)))
+    await evaluate(`import('./home.mjs').then(m=>{m.launchOriginal('${profile}')})`)
     for (const [dialog,x,y] of [[226,718,222],[256,718,305],[258,720,556],[256,720,556],[226]]) {
       await until(async()=>{
         const [event,error]=await evaluate(`[document.querySelector('main div')?.dataset.event,

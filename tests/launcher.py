@@ -80,7 +80,7 @@ await until(()=>!one('dialog').open)
 check(one('section[data-game=mental-omega]').textContent.includes('网页版暂不支持 Ares'))
 one('nav > button[data-game=ra2]').click()
 one('section:not([hidden]) .campaign').click()
-const buttons=document.querySelectorAll('nav section .play')
+const {launchOriginal}=await import('./home.mjs')
 const form=one('form')
 async function until(f){
   for(let i=0;i<100;i++){
@@ -89,7 +89,7 @@ async function until(f){
   }
   throw Error('timeout '+one('output').textContent+one('[role=status]').textContent)
 }
-check(requests.length===0 && buttons.length===2 && !one('input[type=file]'))
+check(requests.join()==='yuri' && !one('nav .play, nav .offline') && !one('input[type=file]'))
 const campaign=one('nav select')
 check(campaign.options.length===1 && one('nav [name=difficulty]').value==='1')
 campaign.value='all02s.map'
@@ -160,7 +160,7 @@ await until(()=>!one('dialog').open)
 for(const i of [0,1,0]){
   const old=sessions.at(-1)
   const n=requests.length
-  buttons[i].click()
+  launchOriginal(['ra2','yuri'][i])
   await until(()=>sessions.at(-1)?.current && sessions.at(-1)!==old)
   const session=sessions.at(-1)
   check(!old || (old.signal.aborted && !old.container.isConnected))
@@ -192,13 +192,13 @@ english.click()
 form.requestSubmit()
 await until(()=>document.documentElement.lang==='en' && !one('dialog').open)
 check(one('#options').textContent==='Options' && one('nav select').value==='all02s.map')
-check(button(one('nav'),'Saved games') && button(one('nav'),'Start campaign') && button(one('nav'),'Custom maps'))
+check(button(one('nav'),'Saved games') && button(one('nav'),'Start mission') && button(one('nav'),'Custom maps'))
 check(JSON.parse(await (await (await browserStore()).get('settings.json')).text()).language==='en')
 one('#options').click()
 chinese.click()
 form.requestSubmit()
 await until(()=>document.documentElement.lang==='zh-CN' && !one('dialog').open)
-check(button(one('nav'),'原版菜单') && button(one('nav'),'自制地图'))
+check(!button(one('nav'),'原版菜单') && button(one('nav'),'自制地图'))
 one('nav .mods').click()
 const modDialog=one('dialog.resource-mods')
 for(const name of ['First','Second']) {
@@ -214,7 +214,7 @@ modDialog.querySelector('button[title="上移"]:enabled').click()
 modDialog.querySelector('.apply').click()
 await until(()=>!modDialog.open)
 check(one('nav .mods').textContent.endsWith('2'))
-one('nav .play').click()
+launchOriginal('ra2')
 await until(()=>sessions.at(-1)?.files?.modPaths?.has('rules.ini'))
 check(await sessions.at(-1).files.base.get('rules.ini').text()==='First')
 check(sessions.at(-1).files.saves.info.mod==='Second 1 + First 1')
@@ -230,8 +230,7 @@ try {
 } catch(e) { await report(e.stack) }
 </script></html>
 """
-files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','mod-ui.mjs','mods.mjs','lobby.mjs','skirmish-ui.mjs','random-map.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+files = {'/':page, **{'/'+p.name:p.read_bytes() for p in web.glob('*.mjs')}}
 
 files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
 

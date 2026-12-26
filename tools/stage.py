@@ -151,6 +151,8 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
     index[game] = dict(config=f'./profiles/{game}/{build}/config.json',release=release,saves=saves)
     missions = verified_missions(game, hashes['debug.wasm'], evidence, {m['path'] for m in mounts})
     if missions:
+        from briefings import retail
+        index[game]['briefings'] = retail(package, game)
         index[game]['campaign'] = missions
         if callback_base:
             index[game]['previousOpenings'] = previous_openings(callback_base,package,game,evidence,
@@ -225,7 +227,8 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
                     any(v != 'match' for v in summary['extensions']['files'].values())):
                 raise ValueError('Unexpected MO inventory. Check tools/mental_omega.py results.')
             # Diagnostic only. No guest config, native executable or resource paths.
-            index['mental-omega'] = dict(inspection=dict(version=summary['version'],
+            from briefings import omega
+            index['mental-omega'] = dict(catalog=omega(patch_dir), inspection=dict(version=summary['version'],
                 verified=summary['counts']['match'], sizeOnly=summary['counts']['unchecked_audio']))
         write(output/'versions.json',index)
         write(output/'releases'/release/'index.json',index)

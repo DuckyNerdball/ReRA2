@@ -1,0 +1,34 @@
+import {runChrome} from './rtc-chrome.mjs'
+
+async function verify() {
+  const q=s=>document.querySelector(s)
+  const check=(ok,msg)=>{if(!ok)throw Error(msg)}
+  for(let i=0;i<150&&!q('#options')?.onclick;i++)await new Promise(r=>setTimeout(r,25))
+  for(const [game,count] of [['ra2',26],['yuri',14],['mental-omega',97]]) {
+    q('button.poster[data-game="'+game+'"]').click()
+    const card=q('section:not([hidden])')
+    check(!card.querySelector('.offline,.play'),game+' menu')
+    card.querySelector('.campaign').click()
+    const page=q('.missions[open]'),list=page.querySelector('[name=mission]')
+    check(list.options.length===count && list.size>1,game+' list')
+    check(page.scrollWidth<=page.clientWidth+1,'overflow')
+    const first=page.querySelector('h3').textContent
+    list.selectedIndex=count-1
+    list.dispatchEvent(new Event('change'))
+    check(first!==page.querySelector('h3').textContent,game+' description')
+    check(page.querySelector('.launch').disabled===(game==='mental-omega'),'launch availability')
+    page.querySelector('.return').click()
+    card.querySelector('.skirmish').click()
+    const match=q('dialog[open]')
+    check(match && match.dataset.game===game,'skirmish')
+    if(game!=='mental-omega')check(match.querySelector('[aria-label="Game speed"]').value==='4','speed')
+    else check(match.querySelector('.directory select').options.length>1,'MO maps')
+    match.close()
+    card.querySelector('.lan').click()
+    check(q('.lobby[open]')?.dataset.game===game,'lobby')
+    q('.lobby[open]').close()
+    q('#back').click()
+  }
+  return 'Three menus, mission lists, briefings, skirmish and lobby navigation OK'
+}
+console.log(await runChrome('('+verify+')()',process.argv[2]||'http://127.0.0.1:8940/'))

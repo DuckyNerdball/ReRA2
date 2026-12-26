@@ -5,10 +5,13 @@ import {applyMods,readMods,modProfile} from './mods.mjs'
 import {openSkirmish} from './skirmish-ui.mjs'
 import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
-import {campaignUI} from './campaign-ui.mjs'
+import {campaignUI,omegaMaps} from './campaign-ui.mjs'
 import {mapButton} from './map-dialog.mjs'
 import {preferences} from './files.mjs'
 import {titles, defaults, validate, runtimeOptions, resolutions, Installations, launch} from './launcher.mjs'
+
+// Keep the original menu available to the engine smoke test.
+export let launchOriginal
 
 export async function home({index,store,run,chooseDirectory}) {
   const local = chooseDirectory && new Installations(index)
@@ -63,12 +66,12 @@ export async function home({index,store,run,chooseDirectory}) {
     form.lang=language
     for (const [el,zh] of captions) el.textContent=language==='en'?el.dataset.en:zh
     for (const button of languages) button.setAttribute('aria-pressed',String(button.dataset.lang===language))
-    get('output').textContent=''
+    form.querySelector('output').textContent=''
   }
   for (const button of languages) button.onclick=()=>chooseLanguage(button.dataset.lang)
   function fill(values) {
     chooseLanguage(values.language)
-    get('output').textContent = ''
+    form.querySelector('output').textContent = ''
     for (const [name,value] of Object.entries(values)) {
       if (name==='fullscreen') controls.fullscreen.checked = value
       else if (controls.namedItem(name)) controls.namedItem(name).value = value
@@ -118,7 +121,7 @@ export async function home({index,store,run,chooseDirectory}) {
       status.textContent=screenWarning
       dialog.close()
       if (active?.config) apply(active)
-    } catch(e) { get('output').textContent = e.message }
+    } catch(e) { form.querySelector('output').textContent = e.message }
   }
   function apply(session) {
     const current = runtimeOptions(settings,session.config)
@@ -127,6 +130,7 @@ export async function home({index,store,run,chooseDirectory}) {
   }
   async function start(id,campaign) {
     if(modErrors[id]) {status.textContent=modErrors[id];return}
+    get('.missions[open]')?.close()
     const screen=fullscreen(settings.fullscreen)
     radar?.abort()
     active?.controller.abort()
@@ -216,7 +220,6 @@ export async function home({index,store,run,chooseDirectory}) {
     get('#back').textContent=text('返回','Back')
     const nav=get('nav')
     const selected=new Map([...nav.querySelectorAll('section')].map(card=>[card.dataset.game,card.querySelector('label select')?.value]))
-    const expanded=nav.querySelector('.missions:not([hidden])')?.closest('section').dataset.game
     nav.replaceChildren()
     function element(tag,cls,caption) {
       const el=document.createElement(tag)
@@ -260,28 +263,27 @@ export async function home({index,store,run,chooseDirectory}) {
         parent.append(button)
         return button
       }
-      const missions=element('div','missions')
-      const {campaign=[],previousOpenings}=index[id]??{}
+      const {campaign=[],previousOpenings,catalog}=index[id]??{}
       const available=[...campaign,...(previousOpenings?.missions??[])]
-      if (!error) {
-        campaignUI(missions,id,available,start,settings.language)
-        if(profiles[id]?.saves && !modErrors[id]) saveUI(missions,id,profiles[id],store,start,settings.language)
+      const screen=campaignUI(id,title,index[id],available,start,settings.language,error)
+      if(screen) {
+        const {dialog,tools,list}=screen
+        if(!error && profiles[id]?.saves && !modErrors[id])saveUI(tools,id,profiles[id],store,start,settings.language)
+        if(selected.get(id)){list.value=selected.get(id);list.onchange()}
+        panel.append(dialog)
       }
-      const select=missions.querySelector('select')
-      if(select && selected.get(id)) select.value=selected.get(id)
-      missions.hidden=expanded!==id
-      const campaignButton=action(panel,'mode campaign',text('战役','Campaign'),()=>{
-        missions.hidden=!missions.hidden
-        campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
-      },!!error || !select)
-      campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
-      panel.append(missions)
-      action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>openSkirmish(id,settings.language,settings.speed,start),!!error || id==='mental-omega')
+      action(panel,'mode campaign',text('战役','Campaign'),()=>{
+        screen.dialog.showModal()
+        screen.list.focus()
+      },!screen)
+      action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>{
+        if(id==='mental-omega')omegaMaps(catalog,settings.language,error)
+        else openSkirmish(id,settings.language,settings.speed,start)
+      },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
       lan.setAttribute('aria-haspopup','dialog')
       const extras=element('div','extras')
       if(!error) {
-        action(extras,'play',text('原版菜单','Game menu'),()=>start(id))
         if(id!=='mental-omega') {
           if(mods[id]) {
             const count=mods[id].packs.filter(p=>p.enabled).length
@@ -305,11 +307,6 @@ export async function home({index,store,run,chooseDirectory}) {
         } catch(e) { if(e.name!=='AbortError') status.textContent=e.message }
       },false)
       panel.append(extras)
-      if(!local && index[id]?.offline && !error)
-        import('./offline.mjs').then(m=>m.offlineControl(panel,id,index[id],store,settings.language))
-          .catch(e=>{
-            if(panel.isConnected) panel.append(element('small','',e.message))
-          })
       if(index[id]?.installed) panel.append(element('small','',text('正在使用离线版本','Playing offline')))
       card.append(art,panel)
       nav.append(cover,card)
@@ -317,4 +314,5 @@ export async function home({index,store,run,chooseDirectory}) {
     showGame(selectedGame)
   }
   render()
+  launchOriginal=id=>start(id)
 }

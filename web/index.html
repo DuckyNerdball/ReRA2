@@ -35,11 +35,6 @@ nav section{display:flex;align-items:center;justify-content:center;gap:clamp(32p
 h2{font-size:clamp(1.65rem,3.2vw,3.5rem);letter-spacing:-.045em;line-height:1.08;margin:0 0 1.2rem}
 .mode{font-size:1.22rem;display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem;text-align:left;font-weight:600;border-left:3px solid var(--accent);background:linear-gradient(110deg,#ffffff0c,transparent),#181b22}
 .mode::after{content:"›";font:1.55rem/1 system-ui;color:var(--accent)}
-.mode[aria-expanded=true]::after{transform:rotate(90deg)}
-.missions{padding:.75rem 1rem 1rem;background:#080b10a6;display:flex;gap:10px;flex-wrap:wrap}
-.missions label,.missions label+button,.missions output{width:100%}
-.missions label+button{background:#e3e7ec;color:#11161d;font-weight:650}
-.missions select{min-width:0}
 .extras,footer,label,.language{display:flex;gap:.7rem;align-items:center;justify-content:space-between}
 .extras{justify-content:flex-start;flex-wrap:wrap}
 .extras button,.offline{font-size:.9rem}
@@ -199,11 +194,47 @@ dialog.generator{padding:24px;width:min(480px,94vw)}
  #settings #commands{height:13.5em}
  #settings #keyPage .pairs button{width:100%}
 }
+/* Standalone mode screens share the game's accent and keyboard dismissal. */
+body:has(dialog:is(.missions,.match,.lobby)[open]){overflow:hidden}
+dialog:is(.missions,.match,.lobby)::backdrop{background:radial-gradient(ellipse at 44% 22%,color-mix(in srgb,var(--accent,#e29664) 13%,#13161d),#07080c 78%)}
+dialog.missions{--art:url(cover-ra2.png);--hot:var(--accent);--edge:#ffffff24;padding:0;width:min(1110px,95vw);max-height:95dvh;border:1px solid #808088;box-shadow:0 0 0 3px #1b1e26,0 0 0 4px #555764,0 24px 90px #000b;background:#151922}
+.missions[data-game=yuri]{--art:url(cover-yuri.png)}
+.missions[data-game=mental-omega]{--art:url(cover-mental-omega.png)}
+.dossier{display:grid;grid-template-columns:39% 61%;grid-template-rows:auto minmax(0,1fr);height:clamp(485px,87dvh,800px);background:linear-gradient(120deg,#292d36,#11141b 50%)}
+.dossier .match-head{grid-column:1/-1}
+.directory,.dispatch{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:16px;margin:0;padding:clamp(16px,2.1vw,30px)}
+.directory{background:#090c1280;border-right:1px solid #ffffff20}
+.kicker{color:var(--hot);text-transform:uppercase;font-size:.8rem;font-weight:750;letter-spacing:.12em}
+.directory select{flex:1;min-height:0;min-width:0;width:100%;background:#080b11a6;border:1px solid #686d77;padding:0;border-radius:3px;scrollbar-color:var(--hot) #11131a;font-size:.96rem}
+.directory optgroup{font-weight:700;color:#f3d8b5;padding:.65rem 0 .25rem .65rem}
+.directory option{font-weight:500;color:#e1e3eb;padding:.39rem .6rem;white-space:pre-wrap}
+.directory option:hover{background:#ffffff14}
+.directory option:checked{background:linear-gradient(100deg,color-mix(in srgb,var(--hot) 48%,#15151e),#252631);color:white!important;-webkit-text-fill-color:white;border-left:3px solid var(--hot);font-weight:700}
+.directory select:focus{outline:1px solid var(--hot);outline-offset:1px}
+.paper{overflow:auto;min-height:0;flex:1;padding:clamp(15px,2vw,30px);border:1px solid #ffffff24;background:linear-gradient(#10131aee,#090c12f7),var(--art) center 38%/cover;scrollbar-color:#555965 #101219}
+.paper h3{font-size:clamp(1.4rem,2.7vw,2.3rem);letter-spacing:-.035em;line-height:1.15;margin:10px 0}
+.paper .location{color:#bcbfcb}
+.paper p{line-height:1.55;white-space:pre-line;color:#dde0e8;margin:.9rem 0}
+.paper h4{border-top:1px solid #ffffff26;padding-top:1.1rem;margin:1.4rem 0 .4rem}
+.orders{display:flex;gap:10px;flex-wrap:wrap}
+.orders output,.level,.notice{width:100%;margin:0}
+.level select{width:54%}
+.orders .launch{flex:1;background:color-mix(in srgb,var(--hot) 82%,white);color:#100e12;font-weight:750}
+.notice{color:#dfc5a2}
+dialog.lobby[open]{width:min(780px,94vw);border-radius:6px}
+.lobby[open] .body{gap:1.35rem;padding:clamp(18px,3vw,40px)}
+.lobby[open] .empty{padding:clamp(24px,6vh,80px) 6px}
+@media(max-width:760px){
+ .dossier{height:auto;grid-template-columns:100%;grid-template-rows:auto auto auto}
+ .directory{height:35dvh;min-height:210px;padding-bottom:6px;gap:8px}
+ .directory select{font-size:.9rem}
+ .paper{max-height:38dvh;flex:auto}
+ .orders .launch{flex-basis:100%}
+ .dossier .match-head{padding:14px 16px}
+ .dossier .match-head h2{font-size:1.5rem}
+}
 </style>
 <header><button id="back" hidden>Back</button><button id="options" title="F10">Options</button></header>
-<nav></nav>
-<p role="status"></p>
-<main></main>
 <dialog id="settings" aria-labelledby="settingsTitle">
 <form>
 <div class="console-screen">
@@ -286,6 +317,9 @@ dialog.generator{padding:24px;width:min(480px,94vw)}
 </aside>
 </form>
 </dialog>
+<nav></nav>
+<p role="status"></p>
+<main></main>
 
 <script type="module">
 import {home} from './home.mjs'
