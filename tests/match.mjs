@@ -11,6 +11,7 @@ for (const game of ['ra2','yuri']) {
     const players=Array.from({length:entry.capacity},(_,color)=>({country:color,ai:color%3,color}))
     const rules={mode:modes.find(m=>entry.tags.includes(m[3]))[0],players,map:entry.id,credits:7000,units:3,speed:5,shortGame:false,
       crates:true,redeploy:true,superWeapons:true}
+    assert.equal(skirmishRequest(game,{...rules,speed:undefined}).speed,4)
     for(const [mode,,,tag] of modes) {
       if(entry.tags.includes(tag))assert.equal(skirmishRequest(game,{...rules,mode}).mode,mode)
       else assert.throws(()=>skirmishRequest(game,{...rules,mode}))

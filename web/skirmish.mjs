@@ -2,7 +2,7 @@ import {recipe} from './random-map.mjs'
 import {maps,modes} from './battle-maps.mjs'
 
 export function skirmishRequest(game,options) {
-  const {map,mode=1,speed,credits,units,players,shortGame,crates,superWeapons,redeploy}=options
+  const {map,mode=1,speed=4,credits,units,players,shortGame,crates,superWeapons,redeploy}=options
   const random=options.random && recipe(options.random)
   if(random && (!Object.hasOwn(maps,game) || mode!==1 || map!==(game==='ra2'?1:23)))throw Error('Invalid generated map')
   const entry=random?{capacity:random.players,tags:['standard']}:Object.hasOwn(maps,game) && maps[game].find(m=>m.id===map)
