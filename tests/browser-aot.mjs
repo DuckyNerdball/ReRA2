@@ -9,6 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600']=process.argv.slice(2)
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const mission=process.env.MISSION
+const resume=process.env.OFFLINE_RESUME==='1'
 const foreground=process.env.FOREGROUND==='1'
 const redraw=process.env.REDRAW==='1'
 const url='http://127.0.0.1:'+port+'/'+(mission || process.env.SKIRMISH==='1'?(redraw?'#redraw':'#measure'):'')
@@ -49,7 +50,7 @@ try {
     })
   }
   async function evaluate(expression) {
-    const value=await call('Runtime.evaluate',{expression,returnByValue:true})
+    const value=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})
     if (value.exceptionDetails) throw Error(value.result.description)
     return value.result.value
   }
@@ -70,26 +71,47 @@ try {
     if(process.env.INSTALL_ONLY==='1') {
       await evaluate(`document.querySelector('nav > button[data-game="${profile}"]').click()`)
       await until(()=>evaluate("!!document.querySelector('section:not([hidden]) .offline button')"))
+      const old=await evaluate("document.querySelector('section:not([hidden]) .offline a')?.href")
       await evaluate("document.querySelector('section:not([hidden]) .offline button').click()")
       let previous
       await until(async()=>{
         const [ready,label]=await evaluate(`(()=>{
           const row=document.querySelector('section:not([hidden]) .offline')
-          return [!!row?.querySelector('a'),row?.querySelector('span').textContent]
+          return [row?.querySelector('a')?.href,row?.querySelector('span').textContent]
         })()`)
         if(label && label!==previous) {
+          if(process.env.BROKEN_UPDATE && label.startsWith('Checksum mismatch')) {
+            assert(old && ready===old)
+            return true
+          }
           if(!/^(Preparing|[0-9]+%)/.test(label)) throw Error(label)
           if(parseInt(label)%10===0) console.log(label)
           previous=label
         }
-        return ready
+        if(ready && old!==ready) {
+          assert(!process.env.BROKEN_UPDATE)
+          if(old) assert.equal(await evaluate("document.querySelector('section:not([hidden]) .offline a:nth-of-type(2)')?.href"),old)
+          return true
+        }
       },300)
-      console.log('Offline installation complete')
+      console.log(process.env.BROKEN_UPDATE?'Corrupt update rejected':'Offline installation complete')
       await call('Browser.close').catch(()=>{})
       await exited
     } else {
       assert(await evaluate("location.pathname.startsWith('/offline/"+profile+"/') && !!navigator.serviceWorker.controller"))
       console.log('Offline restart',await evaluate('location.pathname'))
+      if(process.env.EXPECT_SNAPSHOT) {
+        assert.equal(await evaluate('location.pathname'),'/offline/'+profile+'/'+process.env.EXPECT_SNAPSHOT+'/')
+        const saves=await evaluate(`(async()=>{
+          const {browserStore}=await import('./files.mjs')
+          const {Saves}=await import('./saves.mjs')
+          const version=(await (await fetch('./versions.json')).json())['${profile}']
+          const library=new Saves(await browserStore(),'${profile}',version)
+          return (await library.list()).filter(row=>!row.error).map(row=>row.name)
+        })()`)
+        assert(saves.includes(mission.replace('.map','.sav')),JSON.stringify(saves))
+        console.log('Verified guest save',saves)
+      }
       if(process.env.TEST_SWITCH==='1') {
         for(const id of [profile==='ra2'?'yuri':'ra2',profile]) {
           await evaluate(`document.querySelector('nav > button[data-game="${id}"]').click()`)
@@ -211,7 +233,7 @@ try {
       if(!select)return
       select.value=${JSON.stringify(mission)}
       if(!select.value)throw Error('unverified mission')
-      const button=select.closest('.missions').querySelector('.launch')
+      const button=select.closest('.missions').querySelector('${resume?'.launch + button':'.launch'}')
       button.scrollIntoView()
       const r=button.getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
@@ -293,7 +315,7 @@ try {
     const times=await evaluate('loadTimes')
     const field=times.field
     const chosen=Object.entries(times).find(([key])=>key.startsWith('battle:'))?.[1]
-    assert(!times['dialog:226'] && !times['dialog:256'] && !times['dialog:148'])
+    if(!resume) assert(!times['dialog:226'] && !times['dialog:256'] && !times['dialog:148'])
     console.log('LOAD',JSON.stringify({profile,mission,clickToField:field-times.click,
       apiToField:chosen?field-chosen:undefined}))
     if(profiling) {

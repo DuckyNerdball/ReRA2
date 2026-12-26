@@ -28,4 +28,48 @@ with TemporaryDirectory(prefix='offline-browser-') as folder:
         server.terminate()
         server.wait()
     browser(MISSION=mission,TEST_SWITCH=str(int('--switch' in sys.argv)))
-    browser(SKIRMISH='1')
+    if '--update' not in sys.argv:
+        browser(SKIRMISH='1')
+    if '--update' in sys.argv:
+        import hashlib
+        import json
+        import shutil
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+        from stage import offline_index, write
+
+        def update(root,broken):
+            proc=subprocess.Popen(['python3','tools/serve-stage.py',str(root),'--port',port],
+                                  stdout=subprocess.DEVNULL)
+            try:
+                time.sleep(1)
+                assert proc.poll() is None
+                browser(INSTALL_ONLY='1',BROKEN_UPDATE='1' if broken else '')
+            finally:
+                proc.terminate()
+                proc.wait()
+
+        with TemporaryDirectory(dir=Path(tree).parent) as scratch:
+            root=Path(scratch)/'candidate'
+            shutil.copytree(tree,root,copy_function=os.link)
+            profile=json.loads((root/'versions.json').read_bytes())[game]
+            old=profile.pop('offline')['digest']
+            path=root/profile['config']
+            config=json.loads(path.read_bytes())
+            release=config['release']=profile['release']='update-test'
+            program=path.parent.name
+            content=config['saves']['content']
+            signature=hashlib.sha256(f'{game}/{release}/{program}/{content}'.encode()).hexdigest()
+            profile['saves']['build']=config['saves']['build']=signature
+            # Break hard links before writing any candidate metadata.
+            for item in (path,root/'versions.json',root/f'offline-{game}.json'):
+                item.unlink()
+            write(path,config)
+            index={game:profile}
+            offline_index(root,index)
+            write(root/'versions.json',index)
+            path.write_bytes(b'{}')
+            update(root,True)
+            browser(MISSION=mission,EXPECT_SNAPSHOT=old,OFFLINE_RESUME='1')
+            write(path,config)
+            update(root,False)
+            browser(MISSION=mission,EXPECT_SNAPSHOT=profile['offline']['digest'],OFFLINE_RESUME='1')
