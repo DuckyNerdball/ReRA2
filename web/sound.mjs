@@ -37,7 +37,8 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     case 3: {
       const p=arg(1), flags=get(p+4), bytes=get(p+8)||(flags&1?65536:0)
       if (!bytes||arg(3)) return reply(invalid,4)
-      const f=format(get(p+12)), handle=alloc(4), data=alloc(bytes)
+      // In a 32-bit DSBUFFERDESC, +12 is dwReserved and +16 is lpwfxFormat.
+      const f=format(get(p+16)), handle=alloc(4), data=alloc(bytes)
       if (!data) return reply(0x8007000e,4)
       put(handle,bufferTable)
       buffers.set(handle,{...f,originalRate:f.rate,refs:1,flags,bytes,data,pos:0,playing:false,volume:0,pan:0})
