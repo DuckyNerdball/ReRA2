@@ -132,6 +132,15 @@ def replace_once(text, before, after):
     return text.replace(before,after)
 
 
+def chained_targets(body, pc, army):
+    targets = {int(t,16) for t in re.findall(r'recomp_jump\(c, 0x([0-9a-f]+)u\)',body)}
+    if army:
+        targets.update(int(t,16) for t in re.findall(r'recomp_call\(c, 0x([0-9a-f]+)u\)',body))
+        if pc in DETACH_EDGES:
+            targets.add(DETACH_EDGES[pc])
+    return targets
+
+
 def specialize(src, parts, main, kit, work, hot=HOT):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
@@ -158,11 +167,7 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             cases.append(f'case {pc}: L{pc}: hot_{pc:08x}(&cpu); previous={pc};')
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
-            targets = {int(t,16) for t in re.findall(r'recomp_jump\(c, 0x([0-9a-f]+)u\)',body)}
-            if 0x6ecc07 in hot:
-                targets.update(int(t,16) for t in re.findall(r'recomp_call\(c, 0x([0-9a-f]+)u\)',body))
-                if pc in DETACH_EDGES:
-                    targets.add(DETACH_EDGES[pc])
+            targets = chained_targets(body, pc, 0x6ecc07 in hot)
             for target in sorted(hot.intersection(targets)):
                 cases.append(f'if(i<8191 && cpu.eip=={target}) {{++i;goto L{target};}}')
             cases.append('continue;')
