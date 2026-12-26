@@ -7,7 +7,7 @@ async function verified(blob, length, digest) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('') === digest && new Uint8Array(data)
 }
 
-export function rangeMounts({blockSize, objects, mounts}, cache, request) {
+export function rangeMounts({blockSize, objects, mounts}, cache, request, prefetch=false) {
   if (!Number.isSafeInteger(blockSize) || blockSize <= 0) throw RangeError('block size')
   const pending = new Map()
   // Session-local immutable snapshots. Cache hits avoid both OPFS and hashing.
@@ -20,7 +20,7 @@ export function rangeMounts({blockSize, objects, mounts}, cache, request) {
     }
     recent.set(key, data)
     resident += data.length
-    while (resident > 32 * 1024 * 1024) {
+    while (resident > (prefetch?96:32) * 1024 * 1024) {
       const oldest = recent.keys().next().value
       resident -= recent.get(oldest).length
       recent.delete(oldest)
@@ -118,4 +118,32 @@ export function rangeMounts({blockSize, objects, mounts}, cache, request) {
     return [path, view(0,size)]
   }
   return mounts.map(mount)
+}
+
+// Hints share validated, deduplicated reads with the demand path. Only
+// prefetch selected gameplay archives, never media or custom installations.
+export async function warmCampaign(menu,entries,scene,signal) {
+  const {mounts,blockSize}=menu
+  const allowed=new Map()
+  for (const [i,m] of mounts.entries()) {
+    if (/^(?:ra2(?:md)?|expandmd\d\d|maps(?:md)?\d\d|language|langmd)\.mix$/i.test(m.path))
+      allowed.set(m.digest,entries[i][1])
+  }
+  const jobs=[]
+  let total=0
+  for (const [digest,start,size] of scene.ranges) {
+    const view=allowed.get(digest)
+    if (!view) continue
+    if (![start,size].every(Number.isSafeInteger) || start<0 || size<=0 ||
+        start%blockSize || size>view.size-start || (size%blockSize && start+size!==view.size)) return
+    total+=size
+    if (total>64*1024*1024) return
+    for (let pos=start;pos<start+size;pos+=blockSize*8)
+      jobs.push(view.slice(pos,Math.min(start+size,pos+blockSize*8)))
+  }
+  let cursor=0
+  async function worker() {
+    while (!signal.aborted && cursor<jobs.length) await jobs[cursor++].arrayBuffer()
+  }
+  await Promise.all([worker(),worker()])
 }

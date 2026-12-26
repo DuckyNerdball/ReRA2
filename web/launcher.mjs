@@ -1,6 +1,6 @@
 import {Files, key, preferences, sessionFiles} from './files.mjs'
 import {Saves} from './saves.mjs'
-import {rangeMounts} from './ranges.mjs'
+import {rangeMounts,warmCampaign} from './ranges.mjs'
 
 export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
 export const resolutions = ['800x600','1024x768','1280x720','1920x1080']
@@ -106,10 +106,20 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const config = await (await request(profile.config,signal)).json()
   signal.throwIfAborted()
   if (config.profile !== id || config.release !== profile.release) throw Error('版本索引不匹配')
+  const prefetch=!installations && profile.workingSet && campaign?.kind==='new' && campaign.game===id &&
+      profile.campaign?.includes(campaign.mission) && !navigator.connection?.saveData &&
+      !(navigator.deviceMemory<8)
   const resources = installations ? installations.mount(id,signal) :
     rangeMounts(config.menu,store,(url,start,size)=>fetch(url,{
       signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
-    }))
+    }),prefetch)
+  if (prefetch) {
+    const url=new URL('campaign/'+campaign.mission+'.json',new URL(profile.config,document.baseURI))
+    request(url,signal).then(r=>r.json()).then(scene=>{
+      if (scene.mission===campaign.mission && scene.wasm===profile.workingSet)
+        return warmCampaign(config.menu,resources,scene,signal)
+    }).catch(()=>{}) // Optional hints. Normal demand reads report errors.
+  }
   const game=id==='mental-omega'?'mo':id
   const [module,entries,overlay,settings] = await Promise.all([
     request(config.wasm,signal).then(async response=>{

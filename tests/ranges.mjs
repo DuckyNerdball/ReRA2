@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {localStore} from '../tools/local-store.mjs'
 import {rangeIndex} from '../tools/range-index.mjs'
 import {Files} from '../web/files.mjs'
-import {rangeMounts} from '../web/ranges.mjs'
+import {rangeMounts,warmCampaign} from '../web/ranges.mjs'
 
 async function game() {
   // (import "io" "read" (func (result i32)))
@@ -109,7 +109,26 @@ async function check(blockSize, cache) {
   assert.equal(calls.length,4)
 }
 
+async function hints() {
+  const reads=[]
+  const menu={blockSize:4,mounts:[{path:'ra2.mix',digest:'a'},{path:'theme.mix',digest:'b'}]}
+  const entries=menu.mounts.map(({path})=>[path,{size:37,slice:(start,end)=>({
+    arrayBuffer:async()=>reads.push([path,start,end])
+  })}])
+  const controller=new AbortController()
+  const warm=ranges=>warmCampaign(menu,entries,{ranges},controller.signal)
+  await warm([['a',1,4]])
+  await warm([['a',0,40]])
+  await warm([['b',0,4],['unknown',0,4]])
+  assert.deepEqual(reads,[])
+  await warm([['a',0,37]])
+  controller.abort()
+  await warm([['a',0,4]])
+  assert.deepEqual(reads,[['ra2.mix',0,32],['ra2.mix',32,37]])
+}
+
 if (isMainThread) {
+  await hints()
   const temp = await mkdtemp(join(tmpdir(),'h1-'))
   try {
     for (const kib of [64,256,1024])

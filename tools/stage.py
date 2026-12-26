@@ -125,6 +125,7 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
     if missions:
         index[game]['campaign'] = missions
         if traces:
+            index[game]["workingSet"] = hashes["debug.wasm"]
             for path, data in manifests(traces, menu, game, hashes['debug.wasm'], missions).items():
                 write(profile/path, data)
 
