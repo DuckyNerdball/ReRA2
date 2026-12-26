@@ -106,3 +106,18 @@ with TemporaryDirectory() as d:
     assert 'offline' not in pack['profile']
     assert set(pack['files'])=={'builds/main/checksums.json','config.json','opening.bin'}
     assert json.loads(first)['ra2']['offline']['size']==43+sum((root/k).stat().st_size for k in pack['files'])
+
+# Packed Bink spans have archive-relative offsets. An embedded signature is
+# not another file, and truncation must not produce a playable index entry.
+import struct
+from campaign_clips import movies
+header=b'BIKi'+struct.pack('<10I',56,1,8,1,140,110,15,1,0,0)
+clip=header+b'BIKi'+bytes(16)
+assert [(p,len(b)) for p,b in movies(b'pad'+clip+clip)]==[(3,64),(67,64)]
+try:
+    list(movies(clip[:-1]))
+except ValueError:
+    pass
+else:
+    raise AssertionError('truncated campaign movie accepted')
+print('Campaign Bink archive offsets and lengths OK')

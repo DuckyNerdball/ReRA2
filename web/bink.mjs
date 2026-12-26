@@ -165,8 +165,9 @@ export function campaignPlayer({size,clips},container,signal,settings) {
   const canvas=container.querySelector('canvas')
   let active
   return async file=>{
-    if(await file.size()!==size)return
-    const path=clips[file.tell()]
+    // Offsets are archive-relative. The two RA2 discs have distinct sizes.
+    const bytes=await file.size(), offset=file.tell()
+    const path=clips[bytes+':'+offset] ?? (bytes===size ? clips[offset] : undefined)
     if(!path)return
     const url=new URL(path,document.baseURI)
     if(url.origin!==location.origin)return

@@ -119,7 +119,7 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
             spec = catalogue.get((game,name)) or catalogue.get(('shared',name))
             if not spec or spec['candidate_group'] == 'build-review':
                 continue
-            if spec['candidate_group'] == 'video' and not include_video:
+            if spec['candidate_group'] == 'video':
                 continue
             if name != 'conquermd.dat' and (Path(name).name != name or Path(name).suffix.lower() not in {
                     '.mix','.mmx','.yrm','.yro','.fnt','.csf','.txt','.lcf','.tlb'}):
@@ -132,7 +132,7 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
         raise ValueError('missing core packages')
     if include_video:
         clips = {'movies01.mix','movies02.mix'} if game=='ra2' else {'movmd03.mix'}
-        if not clips.issubset(m['path'] for m in mounts):
+        if not clips.issubset(mount['entries']):
             raise ValueError('capture this profile with MEDIA=video first')
     menu = dict(blockSize=BLOCK, objects=objects, mounts=mounts)
     write(profile/'mounts.json',menu)
@@ -207,6 +207,13 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
                 verified=summary['counts']['match'], sizeOnly=summary['counts']['unchecked_audio']))
         write(output/'versions.json',index)
         write(output/'releases'/release/'index.json',index)
+        if include_video:
+            # Keep the movie archives optional and outside the base save identity.
+            from campaign_clips import prepare
+            for package in packages:
+                mount = json.loads((package/'mount.json').read_bytes())
+                mount['image'] = package/'assets.bin'
+                prepare(mount, output)
         output.rename(dest)
 
 

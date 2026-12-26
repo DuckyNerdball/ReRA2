@@ -43,7 +43,7 @@ for (const game of ['ra2','yuri']) {
   const clips=Object.values(profile.briefingMedia?.clips??{})
   const menus=[menu]
   if(profile.briefingMedia)menus.push(profile.briefingMedia.archive)
-  for(const path of clips)assert(/^\.\/[\w-]+\.bin$/.test(path))
+  for(const path of clips)assert(/^\.\/(?:[\w-]+|campaign-media\/[a-f0-9]{64})\.bin$/.test(path))
   const checks=json(join(base,'checksums.json'))
   const {offline,...snapshot}=versions[game]
   if(offline || process.argv.includes('--offline')) {

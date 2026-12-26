@@ -58,3 +58,22 @@ python3 tools/serve-stage.py ../dev-site --port 8945
 主程序或启动器发生变化时，对应游戏会获得新的构建目录、存档标识及离线索引。
 原游戏数据、旧存档和正式站点保持不变。开发版移除原构建的预取记录，保留任务选择，
 不能用旧版开局记录通过 `--all-openings` 验收。启动前运行上述 Node 审计检查模块接口。
+
+### 战役影片
+
+本机资源树包含 RA2 的 movies01.mix、movies02.mix 和尤里的 movmd03.mix，
+以及从这三个包转换的浏览器视频。Wasm 编译不需要影片、FFmpeg 或原版程序。
+从已有 game-data 组装站点时会同时校验并复制影片，转换只在准备资源树时执行。
+
+从带影片的本地 assets.bin 包制备资源时，给 tools/stage.py 加上 `--video`。
+已有测试站点也可分别运行 `python3 tools/campaign_clips.py 挂载清单路径 站点目录`。
+清单需包含 game、image 以及对应影片包的 entries 区间，image 路径相对工作目录。
+转换使用本地 FFmpeg，文件仅存放在私有资源树。下载版需要从用户所选目录挂载相应影片包。
+
+游戏打开影片时按包大小和包内偏移匹配片段。全屏影片可跳过，140×110 通讯影片
+跟随游戏视口缩放，触发时机取决于任务脚本。用临时 Chrome 配置测试第二关的示例为
+
+```sh
+node tests/briefing-browser.mjs 1024x768 8940 all02s.map
+node tests/briefing-browser.mjs 1024x768 8940 all02umd.map
+```

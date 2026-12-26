@@ -134,7 +134,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
     library=new Saves(store,id,mods?await modProfile(profile,mods):profile)
   }
   const baseGame=!mods?.packs.some(p=>p.enabled)
-  const opening=baseGame && campaign?.kind==='new' && campaign.game===id
+  const story=baseGame && campaign?.game===id && ['new','load','continuous'].includes(campaign.kind)
   const wasm=config.wasm
   signal.throwIfAborted()
   const [module,entries,overlay,settings] = await Promise.all([
@@ -145,12 +145,14 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }),
     resources,sessionFiles(store,game),preferences(store)
   ])
-  if(opening && config.briefingMedia?.mission===campaign.mission) {
+  if(story && config.briefingMedia) {
     const {archive}=config.briefingMedia
     if (!installations) entries.push(...rangeMounts(archive,store,readRange))
-    else if (archive.mounts.every(item=>installations.handle(id,item)))
-      entries.push(...await installations.mount(id,signal,archive.mounts))
-    else delete config.briefingMedia
+    else {
+      const available=archive.mounts.filter(item=>installations.handle(id,item))
+      if(available.length)entries.push(...await installations.mount(id,signal,available))
+      else delete config.briefingMedia
+    }
   } else delete config.briefingMedia
   const files = new Files(game,entries,overlay)
   if (mods) await mountMods(files,store,id,mods)

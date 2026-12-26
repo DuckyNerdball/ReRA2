@@ -1,0 +1,8 @@
+{"game":"ra2","mission":"all01t.map","resolution":"1024x768","clips":[["briefing",640,480,8.620408,0],["briefing",640,480,103.619048,0],["radar",140,110,17.502041,220]],"tick":322,"rate":30.274450627180986}
+{"game":"yuri","mission":"all01umd.map","resolution":"1024x768","clips":[["briefing",800,600,101.877551,0],["radar",140,110,3.004082,400]],"tick":501,"rate":30.73669715749277}
+{"game":"ra2","mission":"all02s.map","resolution":"1024x768","clips":[["briefing",640,480,8.620408,0],["briefing",640,480,81.67619,0],["radar",140,110,6.965986,461]],"tick":563,"rate":31.303437251095524}
+{"game":"yuri","mission":"all02umd.map","resolution":"1024x768","clips":[["briefing",800,600,98.438095,0],["radar",140,110,5.006803,0]],"tick":101,"rate":29.033475597388883}
+{"game":"ra2","mission":"sov01t.map","resolution":"1024x768","clips":[["briefing",640,480,8.620408,0],["briefing",640,480,102.095238,0]],"tick":951,"rate":30.88496812346484}
+{"game":"yuri","mission":"sov01umd.map","resolution":"1024x768","clips":[["briefing",800,600,82.677551,0]],"tick":951,"rate":31.08526852764414}
+{"game":"yuri","mission":"sov02smd.map","resolution":"1024x768","clips":[["briefing",800,600,55.205442,0]],"tick":952,"rate":30.16557761847364}
+{"game":"ra2","mission":"sov02t.map","resolution":"1024x768","clips":[["briefing",640,480,8.620408,0],["briefing",640,480,59.95102,0]],"tick":951,"rate":31.077031783622317}
