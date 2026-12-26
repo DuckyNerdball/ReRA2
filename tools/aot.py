@@ -322,7 +322,8 @@ def main():
     for sub in ('launcher',''):
         compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub,
                       static_arena=(args.static_arena or args.fast_yuri) and not sub,fast_yuri=args.fast_yuri and not sub,
-                      fast_army=args.fast_army and not sub, profile_edges=args.profile_edges and not sub)
+                      fast_army=args.fast_army and not sub, simd_display=not sub and (args.fast_army or args.fast_yuri),
+                      profile_edges=args.profile_edges and not sub)
 
 
 def prepare(cache,out,extra=()):

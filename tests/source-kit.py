@@ -5,11 +5,14 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from source_site import TARGETS, assemble, relative, layout
 from site_index import write, refresh_offline
 from source_kit import export
+from source_build import build
 
 
 class SourceKit(unittest.TestCase):
@@ -75,6 +78,20 @@ class SourceKit(unittest.TestCase):
         self.assertEqual(len(list(self.site.rglob('mounts.json'))), 2)
         with self.assertRaises(FileExistsError):
             assemble(self.data, self.site, self.wasm)
+
+    def test_default_display(self):
+        kit = self.root / 'kit'
+        export(kit, self.packages, self.data)
+        def compile_guest(src, dest, jobs, optimize, **kwargs):
+            game = src.parent.name
+            launcher = src.name == 'launcher'
+            self.assertEqual(kwargs['simd_display'], not launcher)
+            self.assertFalse(kwargs['render_probe'])
+            name = game + ('-launcher' if launcher else '') + '.wasm'
+            (dest/'debug.wasm').write_bytes((self.wasm/name).read_bytes())
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest) as compiler:
+            build(self.root/'compiled', TARGETS, 1)
+            self.assertEqual(compiler.call_count,4)
 
     def test_missing(self):
         (self.wasm/'ra2-launcher.wasm').unlink()
