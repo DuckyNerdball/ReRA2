@@ -53,6 +53,10 @@ export async function installCampaign(files,session,request) {
   if (request.kind==='continuous') return routeDialogs(session,[[226,1667],[256,1672]],'Campaign')
   if (request.kind==='skirmish') {
     session.match=skirmishRequest(request.game,request)
+    if(session.match.random) {
+      const {generate}=await import('./random-map.mjs')
+      files.base.set('random01.map',new Blob([generate(session.match.random).text]))
+    }
     return
   }
   if (request.kind==='load' && request.save!==undefined) {

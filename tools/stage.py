@@ -166,6 +166,7 @@ def offline_index(output, index):
         paths = [*shell, config, *config.parent.glob('campaign/*.json'),
                  *(code/name for name in json.loads((code/'checksums.json').read_bytes())),
                  code/'checksums.json']
+        paths.extend(sorted((output/'map-previews'/game).glob('*.png')))
         if data.get('menuClip'):
             paths.append(output/data['menuClip'])
         files = {p.relative_to(output).as_posix():sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -175,7 +176,7 @@ def offline_index(output, index):
         profile['offline'] = dict(digest=sha256(path.read_bytes()).hexdigest(), size=size)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None, menu_clip=None):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None, menu_clip=None, previews=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -192,6 +193,13 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
+        if previews:
+            for game in index:
+                target=output/'map-previews'/game
+                target.mkdir(parents=True)
+                for picture in (previews/game).glob('*.png'):
+                    if picture.stem.isdecimal():
+                        shutil.copyfile(picture,target/picture.name)
         if menu_clip:
             if 'yuri' not in index or menu_clip.read_bytes()[:4]!=bytes.fromhex('1a45dfa3'):
                 raise ValueError('Expected a local Yuri WebM menu clip')
@@ -233,6 +241,7 @@ if __name__ == '__main__':
     p.add_argument('--mo-dirs', nargs=2, type=Path, metavar=('BASE','PATCH'),
                    help='inspect local 3.3.0 and 3.3.6 directories for a non-playable status card')
     p.add_argument('--menu-clip',type=Path,help='private silent Yuri menu loop from menu_clip.py')
+    p.add_argument('--previews',type=Path,help='local numbered map previews')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs,args.menu_clip)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs,args.menu_clip,args.previews)

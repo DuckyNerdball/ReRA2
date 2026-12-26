@@ -107,13 +107,27 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     put(x.stack(),slot)
     args.forEach((v,i)=>put(x.stack()+4+4*i,v))
   }
+  // Yuri allocates the human record after host!register. Match its two
+  // saved defaults and the newly inserted player before scenario setup.
+  let localPlayer
   async function invoke(name) {
+    if(localPlayer && get(0xa8da84)===1) {
+      const player=get(get(0xa8da78))
+      if(!player || get(player+0x53)!==localPlayer.country) throw Error('Unexpected player registration')
+      put(0xa8b39c,localPlayer.position)
+      put(0xa8b3a4,localPlayer.team)
+      put(player+0x5b,localPlayer.position)
+      put(player+0x63,localPlayer.team)
+      localPlayer=null
+    }
     const t=pool.current
     switch (name) {
     case 'host!match': return configureMatch(x,mem,get,put,session.match)
     case 'host!register': {
       const ra2=session.match.game==='ra2'
-      if (!x.retval() || get(x.retval()+40)!==1) throw Error('Battle mode unavailable')
+      if (!x.retval() || get(x.retval()+40)!==session.match.mode) throw Error('Game type unavailable')
+      const human=session.match.players[0]
+      if(!ra2 && (human.position!==-1 || human.team!==-1)) localPlayer=human
       session.event?.('skirmish:'+session.match.map)
       put(ra2?0xa3d29c:0xa8b23c,x.retval())
       return x.enterGuest(ra2?0x683302:0x6ad63b,0)

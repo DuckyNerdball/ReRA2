@@ -163,9 +163,19 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
-if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:ra2?1:23,
+const gameType=Number(process.env.GAME_TYPE??1)
+const teams=!!process.env.TEAM,tournament=!!process.env.TOURNAMENT
+const testMap=tournament?174:gameType===9?29:ra2?1:23
+const testFile=process.env.RANDOM_MAP?'random01.map':tournament?'game.yrm':gameType===9?'xmp03t4.map':ra2?'mp06t2.map':'xmp06t2.map'
+if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:testMap,mode:gameType,
+  random:process.env.RANDOM_MAP?{seed:356,size:Number(process.env.MAP_SIZE??68),players:4,climate:'TEMPERATE',light:1,ore:5,terrain:1}:undefined,
   speed:4,credits:10000,units:5,shortGame:true,crates:false,superWeapons:false,redeploy:true,
-  players:[{country:0,color:2},{country:3,color:1,ai:1}]})
+  players:[
+    {country:0,color:2,position:teams?0:-1,team:teams?0:-1},
+    {country:3,color:1,ai:1,position:teams?1:-1,team:teams?1:-1},
+    ...(teams && process.env.RANDOM_MAP?[{country:1,color:0,ai:2,team:0}]:[]),
+    ...(tournament?[0,3,4,5,6,7].map((color,i)=>({country:i,color,position:i+2,ai:1,team:i%2})):[])
+  ]})
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
@@ -285,7 +295,7 @@ async function execute(dir) {
       if (loadSave && name==='ole32.dll!OleLoadFromStream') scenarioProbe=true
       if (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA') {
         const path=host.str(host.arg(0)).split(/[\\/]/).at(-1).toLowerCase()
-        if (direct && path===(ra2?'mp06t2.map':'xmp06t2.map') && events.includes('skirmish:'+session.match.map)) scenarioProbe=true
+        if (direct && path===testFile && events.includes('skirmish:'+session.match.map)) scenarioProbe=true
         if (path===mission && !scenarioProbe) {
           console.log('Guest requested',mission)
           scenarioProbe=true
@@ -351,10 +361,19 @@ async function execute(dir) {
   if (frames) assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,6),['window','ddraw','primary'])
   if (scripted) {
     if (direct) {
-      assert(scenarioProbe,'expected Urban Rush')
+      assert(scenarioProbe,'expected selected scenario')
       assert(!events.some(e=>/^(press:|dialog:(226|256|258|107)$)/.test(e)))
       const base=ra2?0xa3d298:0xa8b238
-      assert.deepEqual([28,36,48,56,60,68,100,132].map(n=>host.get(base+n)),[ra2?1:23,10000,2,5,1,1,3,1])
+      const match=session.match
+      assert.equal(host.get(base+24),match.mode)
+      if(process.env.TEAM) {
+        assert.equal(host.get(0xa8b39c),0)
+        assert.equal(host.get(base+164),1)
+        assert.equal(host.get(0xa8b3a4),0)
+        assert.equal(host.get(base+196),1)
+        if(match.random)assert.equal(host.get(base+200),0)
+      }
+      assert.deepEqual([28,36,48,56,60,68,100,132].map(n=>host.get(base+n)),[testMap,10000,2,5,match.players.length-1,1,3,1])
       assert.deepEqual([42,43,ra2?168:232,41].map(n=>host.mem[base+n]),[1,0,1,0])
     } else if (loadSave) {
       assert(seen.has('ole32.dll!StgOpenStorage') && scenarioProbe,'missing guest load')

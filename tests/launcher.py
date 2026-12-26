@@ -37,6 +37,29 @@ const mo=one('section:not([hidden])')
 check(mo.textContent.includes('3.3.6') && mo.textContent.includes('Ares'))
 check(mo.querySelector('.campaign').disabled && mo.querySelector('.skirmish').disabled && !mo.querySelector('.play'))
 one('#back').click()
+one('nav > button[data-game=yuri]').click()
+one('section:not([hidden]) .skirmish').click()
+const match=one('dialog.match')
+const field=name=>match.querySelector('[aria-label="'+name+'"]')
+const choose=(input,value)=>{input.value=value;input.dispatchEvent(new Event('change'))}
+check(field('Game type').options.length===8)
+choose(field('Game type'),9)
+check(field('Battle map').options.length===26)
+choose(field('Allies'),1)
+check(field('Team 1').value===field('Team 2').value && field('Team 3').value!==field('Team 1').value)
+choose(field('Start 1'),1)
+choose(field('Start 2'),1)
+check(field('Start 1').value==='-1')
+match.querySelector('.random-map').click()
+const editor=one('dialog.generator')
+choose(editor.querySelector('[aria-label=Players]'),8)
+editor.querySelector('.start-battle').click()
+check(field('Game type').value==='1' && match.querySelector('canvas') && field('Enemies').options.length===7)
+choose(field('Enemies'),5)
+check(match.querySelectorAll('.roster .player:not(.columns):not([hidden])').length===7)
+check(match.scrollWidth<=match.clientWidth+1)
+match.close()
+one('#back').click()
 one('nav > button[data-game=ra2]').click()
 check(one('section:not([hidden]) .campaign').textContent==='Campaign')
 check(one('section:not([hidden]) .skirmish').textContent==='Skirmish')
@@ -208,7 +231,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','mod-ui.mjs','mods.mjs','lobby.mjs','skirmish-ui.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','mod-ui.mjs','mods.mjs','lobby.mjs','skirmish-ui.mjs','random-map.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
 
