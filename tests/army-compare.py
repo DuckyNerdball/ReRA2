@@ -1,5 +1,7 @@
 """Compare two fixed-clock SOV01T movement replays without touching live saves."""
 import argparse
+import json
+import math
 import os
 import re
 import subprocess
@@ -31,6 +33,29 @@ def snapshot(lines):
     return frames
 
 
+def post_rate(lines, last_step):
+    """Reconstruct elapsed time from the drained queue to the final census."""
+    def one(prefix):
+        rows = [line.removeprefix(prefix) for line in lines if line.startswith(prefix)]
+        if len(rows) != 1:
+            raise ValueError(f'expected a single {prefix.strip()} record')
+        return rows[0]
+
+    frame, count, elapsed = one('DRAIN ').split()
+    if int(frame) != last_step - 108 or int(count) != 10000:
+        raise ValueError('orders did not drain on the first step after submission')
+    moves = [json.loads(line[5:]) for line in lines if line.startswith('MOVE ')]
+    if not moves or moves[-1]['frame'] != last_step or moves[-1]['pending'] != 0:
+        raise ValueError('missing final movement sample or outstanding orders')
+    duration = moves[-1]['ms'] - float(elapsed)
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError('invalid movement duration')
+    rate = 1000 * (last_step - int(frame)) / duration
+    if not math.isclose(rate, float(one('POST steps/s '))):
+        raise ValueError('reported rate disagrees with replay timings')
+    return rate
+
+
 def replay(module, fixture, launcher, save):
     with TemporaryDirectory(dir=ROOT/'build') as tmp:
         root = Path(tmp)
@@ -56,6 +81,8 @@ def compare(left, right):
     for step, (before, after) in enumerate(zip(a, b), 1):
         if before != after:
             raise ValueError(f'first roster mismatch at step {step}: {before} != {after}')
+    rates = [post_rate(lines, len(a)) for lines in (left, right)]
+    print(f'Post-drain steps/s: baseline {rates[0]:.3f}, candidate {rates[1]:.3f}')
     print(f'{len(a)} consecutive live E2 roster and position digests match')
 
 

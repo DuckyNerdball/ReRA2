@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
-from hot_blocks import HOT, PATH_TRACES, army_blocks, trace_cases
+from hot_blocks import HOT, PATH_TRACES, army_blocks, trace_cases, region_cases
 
 parts = {'path.cpp':sorted({pc for trace in PATH_TRACES for pc in trace})}
 hot = HOT | army_blocks(parts)
@@ -46,7 +46,41 @@ for index, trace in enumerate(PATH_TRACES):
         }}
     }}
     }}''')
-source.append('int main(){'+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+# A diamond, a shortcut, a backedge and an unknown return. Only forward
+# edges may consume the budget reserved for the longest path (four).
+edges = {1:{2,3,5}, 2:{4}, 3:{4}, 4:{2,5}, 5:{99}}
+source.append('namespace region { int route;')
+for pc, targets in edges.items():
+    choices = sorted(targets)
+    source.append(f"""void hot_{pc:08x}(CPU *c) {{
+        assert(c->eip=={pc});
+        int targets[]={{{','.join(map(str, choices))}}};
+        c->eip=++c->calls==c->stop ? -1 : targets[route%{len(choices)}];
+    }}""")
+source.append("""
+void test(){
+    for(route=0;route<6;++route) for(int stop=1;stop<=5;++stop){
+        for(int budget=1;budget<=6;++budget){
+            CPU cpu={1,0,stop}, ref=cpu;
+            int previous=0, expected=0, i=8192-budget;
+            for(;i<8192;++i){
+                if(cpu.calls)break;
+""" + region_cases(tuple(edges), edges) + """
+                hot_00000001(&cpu); previous=1;
+            }
+            do {
+                expected=ref.eip;
+                switch(expected){
+""" + ''.join(f'case {pc}:hot_{pc:08x}(&ref);break;' for pc in edges) + """
+                }
+            } while(budget>=4 && ref.eip>expected && ref.eip<=5);
+            assert(cpu.calls==ref.calls && cpu.eip==ref.eip);
+            assert(previous==expected && i==8192-budget+ref.calls);
+        }
+    }
+}
+}""")
+source.append('int main(){region::test();'+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))

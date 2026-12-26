@@ -363,6 +363,32 @@ PATH_TRACES = (
 )
 
 
+# A forward-only neighborhood of translated blocks. Insert the virtual
+# helper between its call and continuation so its return is forward too.
+NEIGHBOR = tuple(sorted(pc for pc in MOVEMENT_HOT if 0x42769f <= pc <= 0x427757)) + (
+    0x54fab0, 0x54fad9, 0x54fae3,
+) + tuple(sorted(pc for pc in MOVEMENT_HOT if 0x427767 <= pc <= 0x427814))
+
+
+def region_cases(region, outgoing):
+    # Reserve the longest reachable path once. Even for an unexpected
+    # callee, an omitted branch or a backedge, charge only executed blocks.
+    lengths = {}
+    edges = {}
+    for pc in reversed(region):
+        edges[pc] = sorted(outgoing[pc] & lengths.keys())
+        lengths[pc] = 1 + max((lengths[t] for t in edges[pc]), default=0)
+    lines = [f'if(i <= {8192-lengths[region[0]]}) {{']
+    for pos, pc in enumerate(region):
+        if pos:
+            lines.append(f'N{pc}: ++i;')
+        lines.append(f'hot_{pc:08x}(&cpu);')
+        for target in edges[pc]:
+            lines.append(f'if(cpu.eip=={target}) goto N{target};')
+        lines.append(f'previous={pc}; continue;')
+    return '\n'.join(lines + ['}'])
+
+
 def trace_cases(trace):
     # Enter only with space for the entire trace. Each unexpected exit
     # re-enters dispatch after charging exactly the executed prefix.
@@ -411,6 +437,11 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             raise ValueError('changed dispatch helper '+name)
         helpers.append(f'#define {name}(c,t) ((c)->eip=(t))')
     functions, cases, outgoing = [], [], {}
+    use_region = path_queries and hot.issuperset(NEIGHBOR)
+    traces = ARMY_TRACES
+    if path_queries:
+        # A partial translation can still use the shorter linear trace.
+        traces = ARMY_TRACES[1:] + (PATH_TRACES[:1] if use_region else PATH_TRACES)
     guarded = {}
     for name, pcs in parts.items():
         text = (src/name).read_text()
@@ -423,7 +454,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
-            for trace in (ARMY_TRACES[1:] + PATH_TRACES if path_queries else ARMY_TRACES):
+            for trace in traces:
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
             for loop in PIXEL_LOOPS:
@@ -445,6 +476,11 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         (work/'main.cpp').write_text(main)
         return
     cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
+    if use_region:
+        head = NEIGHBOR[0]
+        edges = dict(outgoing)
+        edges[0x54fae3] = {0x427767}
+        cases.insert(cases.index(f'case {head}: L{head}:')+1, region_cases(NEIGHBOR, edges))
     if scans:
         for pc, prefix in reference_scans(guarded).items():
             cases.insert(cases.index(f'case {pc}: L{pc}:')+1, prefix)
