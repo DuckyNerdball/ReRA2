@@ -1,0 +1,72 @@
+[
+  {
+    "game": "ra2",
+    "mode": "score",
+    "frames": [
+      192,
+      337,
+      487
+    ],
+    "reads": 492207,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
+    "index": 71,
+    "label": "FlatField Local (2)",
+    "rows": 72,
+    "mcv": [
+      381,
+      347
+    ],
+    "score": {
+      "update": 2056,
+      "frame": 487,
+      "width": 1024,
+      "height": 768,
+      "sha256": "c15c1c8948d868a49fa85c86e843953dea78dcba46d6628e7c27f593ba0dbd6e"
+    },
+    "scenario": 177,
+    "cold": {
+      "requests": 214,
+      "bytes": 94239177,
+      "objects": 49,
+      "log": "9a19790e5f2f9fdc2af5608e96980e50e483cbf18061cddfab2cdabf95165f33"
+    },
+    "wasm": "92fd97a7e5ba3343eed41bad249c3034d9c1f9ad0129a2d9b91fc75817c7b23d",
+    "package": "final-ra2",
+    "stage": "final-check"
+  },
+  {
+    "game": "yuri",
+    "mode": "score",
+    "frames": [
+      180,
+      328,
+      478
+    ],
+    "reads": 1230516,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
+    "index": 105,
+    "label": "FlatField Local (2)",
+    "rows": 106,
+    "mcv": [
+      399,
+      425
+    ],
+    "score": {
+      "update": 2055,
+      "frame": 478,
+      "width": 800,
+      "height": 600,
+      "sha256": "ab96b087c66bd83e5d6674cef6fb16645e685dfa8c945245652f0f84ceb535f2"
+    },
+    "scenario": 175,
+    "cold": {
+      "requests": 542,
+      "bytes": 155571273,
+      "objects": 29,
+      "log": "b45141eca17a9cc72e33acb851c9308f37b2644f15f383dc37bb6ff6455a2a01"
+    },
+    "wasm": "d80e502bb5099ab18978ea08ef4709a441ecd66670712aed804dd0ba38991312",
+    "package": "next-yuri",
+    "stage": "next-stage"
+  }
+]
