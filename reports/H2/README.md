@@ -90,7 +90,7 @@ python3 tools/stage.py build/scenes build/next-ra2 build/next-yuri --release nex
   --evidence build/ra2.jsonl --evidence build/yuri.jsonl --traces build/scene-logs
 ```
 
-For each profile, common.json contains blocks read in every accepted opening.
+For each profile, common.json contains blocks read in every accepted opening and any supplied skirmish probe.
 Each campaign/<mission>.json adds only the ranges outside the intersection.
 Adjacent ranges are joined and the last partial block is preserved. These
 are observed transfer lists, not complete dependencies for offline play.
@@ -127,3 +127,19 @@ preserve the `objects/` prefix, original bytes, HTTP 206 and Content-Range.
 Keep site code, generated sources, compiled modules, local installation files,
 personal settings, saves and traces outside the resource bucket. Local-only
 content must stay local. Never sync the entire build directory.
+
+### Adding menu and skirmish measurements
+
+Run the two Chrome cold and repeat tests against one staging server, writing
+a single JSONL log. Use the two staged score logs from D3. After both probes
+succeed and before assembling the final tree, run
+
+```sh
+python3 tools/scene_logs.py build/final-check build/menu-final.jsonl reports/D3/staged.json build/final-logs
+```
+
+This requires the measured build and score log hashes. The first browser
+visit per profile supplies menu.json. It includes entering skirmish setup and
+returning to the menu. The synthetic two-player field supplies the additional
+ranges in maps/flat-field.json and its shared blocks move to common.json.
+The field remains local. No user map is published.

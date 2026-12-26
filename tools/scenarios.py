@@ -39,10 +39,27 @@ def manifests(directory, menu, game, wasm, missions):
         scenes[name] = expand(menu, trace['ranges'])
         if not scenes[name]:
             raise ValueError('empty cold trace')
+    for scenario in ('menu','score'):
+        path = Path(directory)/f'{game}-{scenario}.json'
+        if not path.exists():
+            continue
+        trace = json.loads(path.read_bytes())
+        if (trace['game'],trace['wasm'],trace['scenario']) != (game,wasm,scenario):
+            raise ValueError('other scenario identity mismatch')
+        scenes[scenario] = expand(menu,trace['ranges'])
+        if not scenes[scenario]:
+            raise ValueError('empty scenario')
+    menu_blocks = scenes.pop('menu',None)
     if not scenes:
         return {}
     common = set.intersection(*scenes.values()) if len(scenes)>1 else set()
-    result = {'common.json':dict(wasm=wasm, scope='campaign-opening', ranges=compact(menu,common))}
+    result = {'common.json':dict(wasm=wasm, scope='scenario', ranges=compact(menu,common))}
+    if menu_blocks:
+        result['menu.json'] = dict(wasm=wasm,ranges=compact(menu,menu_blocks))
+    if 'score' in scenes:
+        result['maps/flat-field.json'] = dict(wasm=wasm,depends=['../common.json'],
+                                              ranges=compact(menu,scenes.pop('score')-common))
+        result['maps/index.json'] = dict(localFixture='flat-field.json')
     for name, blocks in scenes.items():
         result['campaign/'+name+'.json'] = dict(mission=name, wasm=wasm, depends=['../common.json'],
                                                ranges=compact(menu, blocks-common))

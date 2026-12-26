@@ -69,3 +69,13 @@ with TemporaryDirectory() as d:
         except ValueError:
             continue
         raise AssertionError('invalid trace accepted')
+
+with TemporaryDirectory() as d:
+    root=Path(d)
+    for scenario,ranges in {'menu':[['a',0,4]],'score':[['a',4,7]]}.items():
+        write(root/f'ra2-{scenario}.json',dict(game='ra2',scenario=scenario,wasm='abc',ranges=ranges))
+    write(root/'ra2-all01t.map.json',dict(game='ra2',mission='all01t.map',wasm='abc',ranges=[['a',0,8]]))
+    result=manifests(root,menu,'ra2','abc',['all01t.map'])
+    assert result['common.json']['ranges']==[['a',4,4]]
+    assert result['menu.json']['ranges']==[['a',0,4]]
+    assert result['maps/flat-field.json']['ranges']==[['a',8,3]]
