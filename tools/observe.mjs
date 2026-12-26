@@ -12,7 +12,10 @@ export function observer(profile) {
     if (tick===last || tick<1) return
     const objects=vectors.map((v,k)=>{
       const a=get(v+4), n=get(v+16), list=[]
-      if(n<0 || n>4096) return list
+      // A large infantry force must remain visible to replay comparisons.
+      // Reject corrupt counts explicitly instead of reporting an empty army.
+      if(!Number.isInteger(n) || n<0 || n>65536 || (n && (!a || a+4*n>0x100000000)))
+        throw RangeError('Invalid object vector '+v.toString(16)+' count '+n)
       for(let i=0;i<n;++i) {
         const p=get(a+4*i)
         if (!p || get(p)!==tables[k]) continue
