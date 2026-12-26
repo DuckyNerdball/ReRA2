@@ -1472,3 +1472,23 @@ python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/source-wasm
 移动窗口的启动器等待从 5.463 秒降至 0，窗口总时间从 224.833 秒降至 218.394 秒。
 排空后速度从 0.480 增至 0.495 步/秒。单次对照受其他测试负载影响。
 Wasm 占 184.019 秒，仍是主要开销。第 110 步前尚无人进入目标格。
+
+### 在连续执行的步兵代码内合并重复属性读取
+
+普通调度器在 0x5034a0 可以调用 path_check。连续执行的 0x503190 和 0x503453
+路径会直接经过这 33 个块。开发实验把同一个受保护的查询放到两条路径内部，
+按实际执行块数扣减预算。检查失败则保留入口，恢复普通分派。路径和辅助函数
+分别验证所有提前退出、时间片预算、别名、虚函数变化、栈和寄存器。
+
+```sh
+python3.11 -B tests/path-traces.py
+python3.11 -B tests/detach-miss.py
+python3.11 -B tests/trace-getter.py build/standalone-src build/benchmarks/trace-getter -j 8
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/trace-getter/ra2.wasm --chrome build/benchmarks/trace-getter-pair --fixed-clock
+```
+
+并发 Chrome 从同一份 SOV01T 万人存档回放 110 步，所有存活 E2 的编号和位置摘要
+逐步一致。第 110 步前均无人进入目标格。基线 5e26e043 与实验 8f15334b 的移动窗口
+分别为 206.201 和 226.442 秒，其中 Wasm 175.932 和 195.177 秒。第 66 步 Wasm
+耗时从 5.474 增至 6.711 秒。排空后每秒 0.524 和 0.477 步，吞吐下降约 9%。
+本次实验不能证明反复读取本身是主要瓶颈。仅保留测试，正式模块不变。

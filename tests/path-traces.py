@@ -1,5 +1,6 @@
 """Exercise each trace exit and slice boundary in the emitted C++ dispatcher."""
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -89,7 +90,10 @@ routes = [(INFANTRY_PREFIX,), (INFANTRY_OCCUPANT,)]
 for n in (1, 3, 5):
     routes.append((INFANTRY_PREFIX,) + (INFANTRY_CELL, INFANTRY_NEXT)*(n-1)
                   + (INFANTRY_CELL, INFANTRY_END))
-for index, segments in enumerate(routes):
+import hot_blocks
+fuse = runpy.run_path(str(root/'tests/trace-getter.py'))['fuse']
+variants = [(segments, False) for segments in routes] + [(segments, True) for segments in routes[1:]]
+for index, (segments, fused) in enumerate(variants):
     trace = sum(segments, ())
     function, case = register_trace(segments[0], occupants=len(segments)>1)
     source.append(f'namespace infantry{index} {{')
@@ -107,12 +111,46 @@ for index, segments in enumerate(routes):
     """)
     for pc in sorted(set(trace + INFANTRY_NEXT)):
         source.append(f'void hot_{pc:08x}(X86 *c) {{run(c,{pc});}}')
+    if fused:
+        function = fuse(hot_blocks, function)
+        source.append("""
+        int path_check(X86 *c, uint32_t &last) {
+            if(!stop) return 0; // rejected getter, retry with original dispatch
+            for(int n=1;n<=33;n++) {
+                last=c->eip;
+                run(c,last);
+                if(c->eip==1) return n;
+            }
+            return 33;
+        }
+        """)
     source.append(function)
+    if fused:
+        start = trace.index(hot_blocks.PATH_CHECK[0])
+        source.append(f"""
+        void fallback() {{
+            X86 cpu{{}};
+            cpu.eip=path[0];
+            calls=stop=memory=0;
+            uint32_t previous=0;
+            int i=0;
+            for(;i<8192;++i){{
+                if(calls)break;
+                {case}
+                assert(false);
+            }}
+            assert(calls=={start} && i=={start});
+            assert(previous==path[i-1] && cpu.eip==path[i]);
+        }}
+        """)
+    else:
+        source.append('void fallback(){}')
     sizes = ','.join(str(len(segment)) for segment in segments)
     source.append('constexpr unsigned sizes[]={' + sizes + '};')
     source.append(f'constexpr unsigned n={len(trace)};')
     source.append("""
     void test(){
+        fallback();
         for(unsigned budget=1;budget<=n+1;budget++)for(stop=1;stop<=n+1;stop++){
             X86 cpu{};
             cpu.eip=path[0]; cpu.r[7]=47; cpu.flags[5]=5;
@@ -172,7 +210,7 @@ source.append(f'''void test(){{
     }}
 }}
 }}''')
-source.append('int main(){region::test();follow::test();'+''.join(f'infantry{i}::test();' for i in range(len(routes)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+source.append('int main(){region::test();follow::test();'+''.join(f'infantry{i}::test();' for i in range(len(variants)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))
