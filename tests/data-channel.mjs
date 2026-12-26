@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
 // Runs in an isolated blank Chrome tab. Exchange descriptions in memory.
-async function replay(linkURL,protocolURL) {
+async function replay(linkURL,protocolURL,onlineURL) {
   const {createLink}=await import(linkURL)
   const {createSession}=await import(protocolURL)
   const check=(ok,msg)=>{if (!ok) throw Error(msg)}
@@ -97,7 +97,34 @@ async function replay(linkURL,protocolURL) {
     for (const game of games) game.close()
     results.push({mode,generation,frames:history.length,waits})
   }
-  return {browser:navigator.userAgent,results}
+  const {onlineLink}=await import(onlineURL)
+  const scope={mode:'online',session:'local-test',revision:2}
+  const live=[],received=[],paths=[]
+  for (const other of [1,2]) {
+    const pair={}
+    for (const local of [0,other]) {
+      const seat=local===0?other:0
+      pair[local]=onlineLink({scope,local,seat,eligible:()=>true,
+        openPeer(config) {
+          check(config.iceServers.length===1&&config.iceServers[0].urls.startsWith('stun:'),'unexpected TURN')
+          return new RTCPeerConnection({iceServers:[]})
+        },
+        signal:m=>pair[seat].handle({...m,session:scope.session,seat:local}),
+        receive:(bytes,from)=>received.push([local,from,...bytes])})
+      live.push(pair[local])
+    }
+  }
+  await until(()=>live.every(l=>l.state==='open'))
+  live.forEach((l,i)=>check(l.send(Uint8Array.of(i)),'send'))
+  await until(()=>received.length===4)
+  check(JSON.stringify(received.sort())==='[[0,1,1],[0,2,3],[1,0,0],[2,0,2]]','seat')
+  for(const link of live) {
+    const stats=await link.stats()
+    check(stats.localType==='host'&&stats.remoteType==='host','loopback route')
+    paths.push([stats.localType,stats.remoteType])
+  }
+  for(const link of live)link.close()
+  return {browser:navigator.userAgent,results,paths}
 }
 
 // Use Chrome's stdio pipe so the test needs no listening server or debugger port.
@@ -106,6 +133,8 @@ async function moduleURL(name) {
   return 'data:text/javascript;base64,'+bytes.toString('base64')
 }
 const args=await Promise.all(['data-channel','protocol'].map(moduleURL))
+const online=await readFile(new URL('../web/online-link.mjs',import.meta.url),'utf8')
+args.push('data:text/javascript;base64,'+Buffer.from(online.replace('./data-channel.mjs',args[0]).replace('./protocol.mjs',args[1])).toString('base64'))
 const profile=await mkdtemp(join(tmpdir(),'w1-'))
 const chrome=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ['--headless=new','--disable-background-networking','--no-first-run','--remote-debugging-pipe',
@@ -137,7 +166,7 @@ try {
   const {result,exceptionDetails}=await call('Runtime.evaluate',{
     expression:'('+replay+')(...'+JSON.stringify(args)+')',awaitPromise:true,returnByValue:true
   },sessionId)
-  if (exceptionDetails) throw Error(result.description)
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description?.slice(0,220) ?? exceptionDetails.text)
   console.log(result.value)
 } finally {
   clearTimeout(timer)

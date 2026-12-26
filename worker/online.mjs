@@ -56,6 +56,28 @@ function keys(obj,...fields) {
   check(Object.keys(obj).length===fields.length && fields.every(k=>Object.hasOwn(obj,k)))
 }
 
+const relayTTL=3600
+const relayCooldown=60000
+async function issueTurn({TURN_KEY_ID:id,TURN_KEY_API_TOKEN:token},signal) {
+  check(id && token)
+  const response=await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/'+encodeURIComponent(id)+'/credentials/generate-ice-servers',{
+    method:'POST',redirect:'manual',signal,
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({ttl:relayTTL})
+  })
+  check(response.ok)
+  const {iceServers}=await response.json()
+  const servers=[]
+  for (const {urls,username,credential} of iceServers) {
+    const turn=[].concat(urls).filter(url=>typeof url==='string' && /^turns?:/.test(url))
+    if (!turn.length) continue
+    check(typeof username==='string' && username && typeof credential==='string' && credential)
+    servers.push({urls:turn,username,credential})
+  }
+  check(servers.length)
+  return servers
+}
+
 export class Room {
   constructor(ctx,env) {
     this.env=env
@@ -137,7 +159,30 @@ export class Room {
       }
     }
   }
+  async relay(host,guest,{revision,to,generation}) {
+    const reply={session:this.session,revision,seat:to,generation:generation+1}
+    const current=()=>this.started && this.revision===revision &&
+      this.members[0]===host && this.members[to]===guest && guest.generation===generation &&
+      [host,guest].every(p=>p.expires>Date.now() && p.ws.readyState===1)
+    const fail=()=>{ if (current()) host.ws.send(JSON.stringify({op:'relay-error',...reply})) }
+    // Each of the seven guest seats has its own quota, shared across offer generations.
+    if (Date.now()<guest.nextRelay) return fail()
+    guest.nextRelay=Date.now()+relayCooldown
+    guest.issuing=true
+    try {
+      const signal=AbortSignal.timeout(10000)
+      const [a,b]=await Promise.allSettled([issueTurn(this.env,signal),issueTurn(this.env,signal)])
+      if (!current()) return
+      if (a.status!=='fulfilled' || b.status!=='fulfilled') return fail()
+      guest.relayGeneration=reply.generation
+      const message={op:'relay',...reply,ttl:relayTTL}
+      guest.ws.send(JSON.stringify({...message,seat:0,iceServers:b.value}))
+      host.ws.send(JSON.stringify({...message,iceServers:a.value}))
+    } catch { fail() }
+    finally { guest.issuing=false }
+  }
   handle(p,m,creator) {
+    if (p.expires<=Date.now()) return this.leave(p)
     const seat=this.members.indexOf(p)
     if (seat<0) {
       check(!p.name && !this.started && this.members.length<8)
@@ -164,6 +209,18 @@ export class Room {
     }
     check(m.revision===this.revision)
     const fields=['op','revision']
+    if (m.op==='relay') {
+      keys(m,...fields,'to','generation','reason')
+      check(this.started && !seat && p.ws.readyState===1 && Number.isInteger(m.to) && m.to>0)
+      const guest=this.members[m.to]
+      check(guest && guest.expires>Date.now() && guest.ws.readyState===1 && !guest.issuing)
+      check(m.generation>=0 && m.generation===guest.generation && Number.isSafeInteger(m.generation+1))
+      check(guest.relayGeneration===m.generation ? m.reason==='renew' :
+        (guest.relayGeneration===undefined || guest.relayGeneration<m.generation) &&
+        ['failed','timeout'].includes(m.reason))
+      void this.relay(p,guest,m)
+      return
+    }
     if (['offer','answer','ice'].includes(m.op)) {
       keys(m,...fields,'to','generation','value')
       check(Number.isInteger(m.to) && (seat===0 ? m.to>0 : m.to===0))

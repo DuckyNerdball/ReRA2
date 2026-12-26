@@ -1,11 +1,43 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFileSync} from 'node:fs'
-const {Miniflare}=createRequire(import.meta.url)('miniflare')
+const {Miniflare,Response}=createRequire(import.meta.url)('miniflare')
+const calls=[]
+let gate,invalid=false
 const mf=new Miniflare({
-  cf:false,modules:true,script:readFileSync(new URL('../worker/online.mjs',import.meta.url),'utf8'),
+  bindings:{TURN_KEY_ID:'mock',TURN_KEY_API_TOKEN:'test'},
+  async outboundService(req) {
+    const id=calls.push([req.url,req.method,req.headers.get('Authorization'),await req.json()])
+    await gate
+    return Response.json({iceServers:[
+      {urls:'stun:example.test'},
+      {urls:['stun:example.test','turn:example.test','turns:example.test'],
+        username:'user'+id,credential:invalid && id%2?'':'password'+id,extra:'ignored'}
+    ]})
+  },
+  cf:false,modules:true,script:readFileSync(new URL('../worker/online.mjs',import.meta.url),'utf8')+`
+    // Advance the seat's cooldown without waiting a minute between mock attempts.
+    export class TestRoom extends Room {
+      handle(p,m,creator) {
+        if (m.op==='expire') {
+          this.members[1].expires=0
+          p.ws.send('{"op":"expired"}')
+          return
+        }
+        if (m.op==='advance') {
+          this.members[1].nextRelay-=60000
+          return
+        }
+        super.handle(p,m,creator)
+      }
+      async relay(host,...args) {
+        await super.relay(host,...args)
+        host.ws.send('{"op":"done"}')
+      }
+    }
+  `,
   compatibilityDate:'2025-09-01',host:'127.0.0.1',
-  durableObjects:{DIRECTORY:'Directory',ROOM:'Room'}
+  durableObjects:{DIRECTORY:'Directory',ROOM:'TestRoom'}
 })
 const origin='https://online.test',build='b'.repeat(64),map='a'.repeat(64)
 const path=origin+'/online/v1/ra2/'+build+'/'
@@ -30,7 +62,7 @@ async function connect(action,name) {
   ws.accept()
   const send=(op,fields)=>ws.send(JSON.stringify({op,...fields}))
   send(action==='create'?'create':'join',{name,...(action==='create'?{map}:{})})
-  return {send,ws,async next(op='room') {
+  return {send,ws,assertEmpty:()=>assert.equal(queue.length,0),async next(op='room') {
     const m=queue.shift()||await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error('timeout '+op)),2000)
       waiting.push(value=>{clearTimeout(timer);resolve(value)})
@@ -87,17 +119,97 @@ try {
   revision=updated.scope.revision
   a.send('start',{revision})
   await a.next('error')
+  const relay={revision,to:1,generation:0,reason:'failed'}
+  a.send('offer',{...offer,revision})
+  await c.next('offer')
+  a.send('relay',relay)
+  await a.next('error')
   await ready()
   a.send('start',{revision})
   await both('start')
   assert.equal((await list(1))[0].host,'B')
   assert.equal((await request(session)).status,404)
+  c.send('relay',{...relay,to:0})
+  await c.next('error')
+  for (const bad of [{revision:0},{to:0},{to:2},{generation:1},{reason:'renew'},{reason:'disconnected'},{ttl:999}]) {
+    a.send('relay',{...relay,...bad})
+    await a.next('error')
+  }
+  assert.equal(calls.length,0)
+  let release
+  gate=new Promise(resolve=>{release=resolve})
+  a.send('relay',relay)
+  a.send('relay',relay)
+  await a.next('error')
+  release()
+  const [host,guest]=await both('relay')
+  await a.next('done')
+  const expected={op:'relay',session,revision,generation:1,ttl:3600}
+  for (const [msg,seat] of [[host,1],[guest,0]]) {
+    const {iceServers,...info}=msg
+    assert.deepEqual(info,{...expected,seat})
+    assert.deepEqual(iceServers,[{urls:['turn:example.test','turns:example.test'],
+      username:iceServers[0].username,credential:iceServers[0].credential}])
+  }
+  assert.notEqual(host.iceServers[0].credential,guest.iceServers[0].credential)
+  assert.equal(calls.length,2)
+  for (const call of calls) assert.deepEqual(call,[
+    'https://rtc.live.cloudflare.com/v1/turn/keys/mock/credentials/generate-ice-servers',
+    'POST','Bearer test',{ttl:3600}])
+  a.send('relay',relay)
+  await a.next('error')
+  a.send('offer',{...offer,revision,generation:1})
+  await c.next('offer')
+  a.send('relay',{...relay,generation:1})
+  await a.next('error')
+  a.send('relay',{...relay,generation:1,reason:'renew'})
+  assert.deepEqual(await a.next('relay-error'),{op:'relay-error',session,revision,seat:1,generation:2})
+  assert.equal(calls.length,2)
+  await a.next('done')
+  const renew={...relay,generation:1,reason:'renew'}
+  a.send('advance')
+  a.send('relay',renew)
+  for (const msg of await both('relay')) assert.equal(msg.generation,2)
+  await a.next('done')
+
+  // A newer direct offer supersedes both outstanding credential requests.
+  a.send('offer',{...offer,revision,generation:3})
+  await c.next('offer')
+  gate=new Promise(resolve=>{release=resolve})
+  a.send('advance')
+  a.send('relay',{...relay,generation:3,reason:'timeout'})
+  a.send('offer',{...offer,revision,generation:4})
+  await c.next('offer')
+  release()
+  await a.next('done')
+
+  // If only one credential is usable, neither participant receives it.
+  invalid=true
+  a.send('advance')
+  a.send('relay',{...relay,generation:4})
+  assert.deepEqual(await a.next('relay-error'),{op:'relay-error',session,revision,seat:1,generation:5})
+  await a.next('done')
+  assert.equal(calls.length,8)
+  a.send('offer',{...offer,revision,generation:5})
+  await c.next('offer')
+  invalid=false
+  gate=new Promise(resolve=>{release=resolve})
+  a.send('advance')
+  a.send('relay',{...relay,generation:5})
+  a.send('expire')
+  await a.next('expired')
+  release()
+  await a.next('done')
+  assert.equal(calls.length,10)
+  a.send('relay',{...relay,generation:5})
+  await a.next('error')
   const closed=new Promise(resolve=>a.ws.addEventListener('close',resolve))
   c.send('leave')
   await closed
+  c.assertEmpty()
   b.send('ready',{revision:1,ready:true})
   assert.equal((await b.next()).players.length,1)
   b.send('leave')
   await list(0)
-  console.log('F3 online rooms OK')
+  console.log('F3 online rooms and W2 mock TURN OK')
 } finally { await mf.dispose() }
