@@ -418,6 +418,12 @@ export async function run({id,config,audioContext,module,files,container,signal,
     const message=document.createElement('p')
     message.textContent=e.message
     container.prepend(message)
+    if(sync) {
+      const back=document.createElement('button')
+      back.textContent=settings.language==='zh-CN'?'返回':'Back'
+      back.onclick=()=>container.dispatchEvent(new Event('gameexit'))
+      message.append(' ',back)
+    }
   })
 }
 

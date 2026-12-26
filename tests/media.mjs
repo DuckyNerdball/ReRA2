@@ -105,3 +105,18 @@ await close()
 await close()
 assert.deepEqual(states,['resume','suspend','resume','close'])
 console.log('DirectSound, movie PCM and foreground clock OK')
+
+// Losing focus must not block an opponent's simulation barrier.
+const peer={sync:{},keys:new Set([1]),now:()=>time}
+const stopPeer=bindMedia(peer,context,page)
+visible=false
+page.dispatchEvent(new Event('blur'))
+assert.equal(peer.foreground,undefined)
+assert.equal(peer.keys.size,0)
+time+=300
+assert.equal(peer.now(),time)
+visible=true
+page.dispatchEvent(new Event('focus'))
+assert.equal(peer.now(),time)
+await stopPeer()
+assert.deepEqual(states.slice(-4),['resume','suspend','resume','close'])

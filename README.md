@@ -18,6 +18,16 @@ python3 tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
 node tools/audit-stage.mjs ../source-site --offline --all-choices
 ```
 
+## 本机网际大厅预览
+
+在安装了全局 Wrangler 和其依赖 Miniflare 的开发机运行
+`NODE_PATH="$(npm root -g)/wrangler/node_modules" node tools/serve-online.mjs`。
+在两个并排的 Chrome 窗口打开 [本机预览](http://127.0.0.1:8943/)，选择相同的 RA2
+或 Yuri，进入 Internet。使用不同昵称，一人建房，另一人刷新加入，双方准备后由房主开始。
+此服务使用本机目录和 WebRTC，关闭服务后房间清空。普通静态服务器没有网际大厅服务。
+预览仅验证固定地图双人开局、车辆移动与基地车展开。其他指令可能导致对局中断。
+下载版保留 LAN 入口。详见[联网测试范围](reports/F4/README.md)。
+
 ## 本机下载版
 
 运行 `python3 build/download/start.py` 后，用 Chrome 或 Edge 打开

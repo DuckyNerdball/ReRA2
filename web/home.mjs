@@ -3,6 +3,8 @@ import {menuSource} from './bink.mjs'
 import {openMods} from './mod-ui.mjs'
 import {applyMods,readMods,modProfile} from './mods.mjs'
 import {openSkirmish} from './skirmish-ui.mjs'
+import {duelStore} from './online-duel.mjs'
+import {openInternet} from './internet.mjs'
 import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
 import {campaignUI,omegaMaps} from './campaign-ui.mjs'
@@ -128,7 +130,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     status.textContent = [current.warning,screenWarning].filter(Boolean).join(text('。',' '))
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
-  async function start(id,campaign) {
+  async function start(id,campaign,bind) {
     if(modErrors[id]) {status.textContent=modErrors[id];return}
     get('.missions[open]')?.close()
     const screen=fullscreen(settings.fullscreen)
@@ -147,7 +149,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       session.container.dataset.loading=text('正在载入战场','Loading battlefield')+' · '+names[id]
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
-      session.config = await launch({id,campaign,index,store,mods:mods[id],installations:local,signal,run,
+      const sync=bind?.(signal)
+      const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
+      session.config = await launch({id,campaign,index,store:sync?duelStore(store):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})
       await screen
       if (!signal.aborted) apply(session)
@@ -289,6 +293,25 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
       lan.setAttribute('aria-haspopup','dialog')
+      if(!local && !index[id]?.installed) {
+        const online=action(panel,'mode online',text('网际大厅','Internet'),()=>{
+          if(mods[id]?.packs.some(p=>p.enabled)){
+            status.textContent=text('请先禁用模组再进入网际大厅。','Disable mods before joining an Internet room.')
+            return
+          }
+          openInternet(id,index[id],settings.language,(campaign,bind)=>{
+            start(id,campaign,bind)
+            const match=active
+            return ()=>{
+              if(match && active===match){
+                leave()
+                status.textContent=text('联机已中断。','Match disconnected.')
+              }
+            }
+          })
+        },!!error||!!modErrors[id]||id==='mental-omega'||!index[id]?.saves)
+        online.setAttribute('aria-haspopup','dialog')
+      }
       const extras=element('div','extras')
       if(!error && id!=='mental-omega' && mods[id]) {
         const count=mods[id].packs.filter(p=>p.enabled).length

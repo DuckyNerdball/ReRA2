@@ -51,7 +51,7 @@ async function list(count) {
   }
   assert.fail('directory timeout')
 }
-async function connect(action,name) {
+async function connect(action,name,capacity) {
   const {webSocket:ws}=await request(action)
   const queue=[],waiting=[]
   ws.addEventListener('message',({data})=>{
@@ -61,7 +61,7 @@ async function connect(action,name) {
   })
   ws.accept()
   const send=(op,fields)=>ws.send(JSON.stringify({op,...fields}))
-  send(action==='create'?'create':'join',{name,...(action==='create'?{map}:{})})
+  send(action==='create'?'create':'join',{name,...(action==='create'?{map,capacity}:{})})
   return {send,ws,assertEmpty:()=>assert.equal(queue.length,0),async next(op='room') {
     const m=queue.shift()||await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error('timeout '+op)),2000)
@@ -77,6 +77,15 @@ try {
   assert.equal((await mf.dispatchFetch(path+'list',{headers:local})).status,200)
   assert.equal((await mf.dispatchFetch(path+'list',{headers:{...local,Origin:'https://other.test'}})).status,403)
   assert.equal((await mf.dispatchFetch(path+'create',{headers:local})).status,403)
+  const duelHost=await connect('create','Duel',2)
+  const duel=(await duelHost.next()).scope.session
+  const duelGuest=await connect(duel,'Guest')
+  await Promise.all([duelHost.next(),duelGuest.next()])
+  const extra=await connect(duel,'Third')
+  await extra.next('error')
+  extra.ws.close()
+  duelHost.send('leave')
+  await list(0)
   const a=await connect('create','A'),b=await connect('create','B')
   const {scope:{session}}=await a.next()
   await b.next()

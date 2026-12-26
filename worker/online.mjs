@@ -185,11 +185,15 @@ export class Room {
     if (p.expires<=Date.now()) return this.leave(p)
     const seat=this.members.indexOf(p)
     if (seat<0) {
-      check(!p.name && !this.started && this.members.length<8)
+      check(!p.name && !this.started && this.members.length<(this.capacity??8))
       check(typeof m.name==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(m.name))
       check(!this.members.some(peer=>peer.name===m.name))
       if (creator) {
-        keys(m,'op','name','map')
+        if(Object.hasOwn(m,'capacity')){
+          keys(m,'op','name','map','capacity')
+          check(Number.isInteger(m.capacity)&&m.capacity>=2&&m.capacity<=8)
+          this.capacity=m.capacity
+        }else keys(m,'op','name','map')
         check(m.op==='create' && hash(m.map) && !this.revision)
         this.map=m.map
       } else {

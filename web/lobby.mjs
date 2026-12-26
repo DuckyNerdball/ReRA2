@@ -11,7 +11,7 @@ function localOrigin(value) {
   return url.origin
 }
 
-const css=`
+export const lobbyCSS=`
 dialog.lobby{width:min(38rem,94vw);padding:0;background:linear-gradient(130deg,color-mix(in srgb,var(--accent) 9%,#171b22),#171b22 44%);border-top:3px solid var(--accent);font-size:.96rem}
 .lobby .body{padding:clamp(1rem,4vw,1.65rem);display:grid;gap:1rem;min-width:0;grid-template-columns:100%}
 .lobby .row{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;justify-content:space-between}
@@ -111,7 +111,7 @@ export function openLobby(game,language='en') {
   const foot=group('row foot',el('span','hint',t(
     'Rooms and ready checks only. Matches are not available yet.',
     '目前支持组房和准备，暂不能开始对战。')),close)
-  dialog.append(el('style','',css),group('body',heading,error,browser,roomPanel,details,foot))
+  dialog.append(el('style','',lobbyCSS),group('body',heading,error,browser,roomPanel,details,foot))
 
   const errors={
     full:t('That room is full.','房间已满。'),

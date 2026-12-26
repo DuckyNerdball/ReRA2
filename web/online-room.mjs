@@ -14,8 +14,8 @@ export async function listRooms(game,build,signal) {
 
 // Topology only. A started room must still agree on its full protocol configuration.
 export function onlineRoom({game,build,name,map,session,receive,checkpoint,onRoom,onState,onEnd,
-  openPeer,eligible=()=>true}) {
-  if(!/^[A-Za-z0-9_-]{1,64}$/.test(name)||(!session&&!/^[a-f0-9]{64}$/.test(map))||
+  openPeer,capacity=8,eligible=()=>true}) {
+  if(!Number.isInteger(capacity)||capacity<2||capacity>8||!/^[A-Za-z0-9_-]{1,64}$/.test(name)||(!session&&!/^[a-f0-9]{64}$/.test(map))||
      (session!==undefined&&!/^[a-f0-9]{64}$/.test(session)))throw Error('invalid room')
   const url=endpoint(game,build,session??'create')
   url.protocol=url.protocol==='https:'?'wss:':'ws:'
@@ -37,7 +37,7 @@ export function onlineRoom({game,build,name,map,session,receive,checkpoint,onRoo
   }
   socket.onopen=()=>{
     if(ended)return
-    send(session?{op:'join',name}:{op:'create',name,map})
+    send(session?{op:'join',name}:{op:'create',name,map,...(capacity===8?{}:{capacity})})
     heartbeat=setInterval(()=>{if(socket.readyState===WebSocket.OPEN)send({op:'ping'})},20000)
   }
   socket.onclose=socket.onerror=()=>{

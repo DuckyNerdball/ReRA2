@@ -26,13 +26,14 @@ export function bindMedia(session,context,page=window) {
     if (!active) {
       paused=clock()
       session.keys?.clear()
-      session.foreground=new Promise(resolve=>{wake=resolve})
+      // A peer waiting on our input cannot follow a local focus pause.
+      if(!session.sync)session.foreground=new Promise(resolve=>{wake=resolve})
       return context.suspend()
     }
     elapsed+=clock()-paused
     paused=undefined
     delete session.foreground
-    wake()
+    wake?.()
     return context.resume()
   }
   let music=1,effects=1
@@ -128,7 +129,7 @@ export function bindMedia(session,context,page=window) {
       if (len) enqueue(m,pcmBuffer(context,{channels:2,rate:44100,bits:16,pcm:part.subarray(0,len)}))
     }
   }
-  Object.assign(session,{audio,movie,pcm,setVolumes,now:()=> (paused??clock())-elapsed})
+  Object.assign(session,{audio,movie,pcm,setVolumes,now:session.sync?clock:()=> (paused??clock())-elapsed})
   page.addEventListener('blur',focus)
   page.addEventListener('focus',focus)
   page.document.addEventListener('visibilitychange',focus)
