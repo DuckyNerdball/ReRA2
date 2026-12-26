@@ -61,10 +61,11 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         shutil.copyfile('web/mission-queue.mjs',queue)
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
-        if os.environ.get('ARMY_BURST')=='1':
-            text=text.replace('  if (campaign) await installCampaign','  session.armyBurst=true\n  if (campaign) await installCampaign')
+        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent')}
+        if (army['stream'] or army['adjacent']) and not army['burst']:
+            raise ValueError('ARMY_STREAM and ARMY_ADJACENT require ARMY_BURST=1')
         for marker,hook in [
-            ('  if (campaign) await installCampaign', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session)"),
+            ('  if (campaign) await installCampaign', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session,"+json.dumps(army)+")"),
             ('      if(pc===0x20504 && stats)', '      if(!meta.launcher && !session.campaignPoll)session.measureArmy(host,x,pc,host.get(address))')
         ]:
             if text.count(marker)!=1:

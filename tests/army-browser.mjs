@@ -3,7 +3,7 @@ import {Saves} from './saves.mjs'
 import {campaignRequest} from './campaign.mjs'
 import {movement} from './conscript-move.mjs'
 
-export async function restoreArmy(files,session) {
+export async function restoreArmy(files,session,options) {
   const saved=new Saves(files.store,'ra2',{release:'probe',saves:{
     build:'15bca0a009183e6cef5743538c806896f8622d5ec419979c962197a35f5603eb',
     content:'5d4e4acd949c0f4ba3f34fc2dc61c50b7d713428ccaa08234814e0ff48885a4f'
@@ -15,7 +15,8 @@ export async function restoreArmy(files,session) {
   files.saves=saved
   const results=window.army={lines:[],phases:{},slices:{},frame:0}
   let move,start,edges={},prior={}
-  const loading={}
+  const loading={},steps=[]
+  let lastMs
   function cost(phase){
     const current=session.timings
     const delta={}
@@ -68,9 +69,15 @@ export async function restoreArmy(files,session) {
       }
     }
     if(frame===results.frame){move?.pump?.(frame,x);return}
+    if(options?.burst){
+      const ms=session.timings.wasmMs
+      if(lastMs!==undefined)steps.push([results.frame,Math.round(ms-lastMs)])
+      lastMs=ms
+    }
     results.frame=frame
-    move??=movement(host,frame,10000,record,session.armyBurst)
+    move??=movement(host,frame,10000,record,options)
     if(move(frame)){
+      if(steps.length)record('SLOWEST_WASM_MS',JSON.stringify(steps.sort((a,b)=>b[1]-a[1]).slice(0,8)))
       results.done=true
       results.timings={...session.timings}
     }
