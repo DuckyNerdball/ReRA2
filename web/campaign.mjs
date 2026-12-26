@@ -77,10 +77,14 @@ function routeDialogs(session,route,mission,done) {
     if (box.resourceId!==route[0]?.[0] || !route.length) return
     const id=route[0][1], control=box.items.find(item=>item.id===id)
     if (!control) throw Error('找不到战役控件 '+id)
-    const ready=session.now()+1500
+    // WM_INITDIALOG has returned. Let the guest accept input as soon as
+    // the button is visible and enabled, with a timeout for unavailable items.
+    const deadline=session.now()+1500
     pending=()=>{
-      if (session.now()<ready) return
-      if (!control.visible || control.style&0x8000000) throw Error('无法选择任务 '+mission)
+      if (!control.visible || control.style&0x8000000) {
+        if (session.now()<deadline) return
+        throw Error('无法选择任务 '+mission)
+      }
       const dx=control.w>>1,dy=control.h>>1
       const x=session.mouseX=box.x+control.x+dx
       const y=session.mouseY=box.y+control.y+dy

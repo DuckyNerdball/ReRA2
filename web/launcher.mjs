@@ -1,4 +1,4 @@
-import {Files, key, preferences} from './files.mjs'
+import {Files, key, preferences, sessionFiles} from './files.mjs'
 import {Saves} from './saves.mjs'
 import {rangeMounts} from './ranges.mjs'
 
@@ -110,11 +110,16 @@ export async function launch({id,index,store,installations,signal,run,options,co
     rangeMounts(config.menu,store,(url,start,size)=>fetch(url,{
       signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
     }))
-  const [module,entries] = await Promise.all([
-    request(config.wasm,signal).then(r=>r.arrayBuffer()).then(bytes=>WebAssembly.compile(bytes)),
-    resources
+  const game=id==='mental-omega'?'mo':id
+  const [module,entries,overlay,settings] = await Promise.all([
+    request(config.wasm,signal).then(async response=>{
+      const mime=response.headers.get('Content-Type')?.split(';')[0].trim()
+      return mime==='application/wasm' && WebAssembly.compileStreaming ?
+        WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer())
+    }),
+    resources,sessionFiles(store,game),preferences(store)
   ])
-  const files = new Files(id==='mental-omega'?'mo':id,entries,store)
+  const files = new Files(game,entries,overlay)
   if (profile.saves) {
     if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
         config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
@@ -124,7 +129,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
       if (!signal.aborted) container.dispatchEvent(new CustomEvent('saveerror',{detail:e.message}))
     }
   }
-  const current = runtimeOptions(await preferences(store),config)
+  const current = runtimeOptions(settings,config)
   signal.throwIfAborted()
   await run({id,config,audioContext,module,files,signal,container,options,campaign,...current})
   return config

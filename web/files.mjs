@@ -128,6 +128,30 @@ export class Files {
   }
 }
 
+// A game session mounts the set of installation overrides present at launch.
+// Do not enumerate every OPFS cache block for each FindFirstFile, or probe a
+// missing override for each MIX read. Map imports take effect on next launch.
+// Save management retains its own live index. Never cache mutable file bytes.
+export async function sessionFiles(store,game) {
+  const prefix=game+'/'
+  const names=new Set((await store.keys()).filter(k=>k.startsWith(prefix)))
+  return {
+    keys:()=>Array.from(names),
+    get(k) {
+      if (k.startsWith(prefix) && !names.has(k) && !/\.(ini|sav)$/i.test(k)) return
+      return store.get(k)
+    },
+    async put(k,file) {
+      await store.put(k,file)
+      if (k.startsWith(prefix)) names.add(k)
+    },
+    async remove(k) {
+      await store.remove(k)
+      names.delete(k)
+    }
+  }
+}
+
 export async function preferences(store, value) {
   if (value !== undefined) await store.put('settings.json', new Blob([JSON.stringify(value)]))
   return JSON.parse(await (await store.get('settings.json'))?.text() ?? '{}')
