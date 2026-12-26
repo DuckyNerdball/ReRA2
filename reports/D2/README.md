@@ -96,3 +96,22 @@ node tests/campaign-batch.mjs build/ready-yuri >build/yuri-check.jsonl
 本次还附上 [YR 浏览器补充观测](browser-yuri.jsonl)，同一版本 all02umd.map 在浏览器运行时出现 0x6ddf3e → 0x447110。复现本次补译时，如 Wasm 摘要一致，可在生成 YR trace 前将这条记录追加到本地 yuri-check.jsonl。本次 RA2 9 个不同目标增补 191 块，YR 6 个目标增补 110 块。
 
 先核对测试记录的模块摘要、版本和原翻译清单。对于尚未在可信缓存中出现的目标，检查间接分派指令，再验证已知虚表中相应槽位的值等于实际跳转地址。OleSaveToStream 的客机回调仅匹配 web/storage.mjs 实际调用的 IPersistStream 方法。未匹配的跳转拒绝补译。独立输出只包含缺失的已验证目标和翻译器追踪到的后继块。重建时在原先 tools/aot.py 参数上追加相应的 `--merge` 文件，再复测。补译成功本身不算开局通过。
+
+### RA2 盟军第一关拖框卡死
+
+英文 1920×1080 等到第 950 步后在左下角和战场内拖框。原版构建在
+0x6aad27 → 0x49c3f0 停止。0x49be56 将回调地址压栈并调用 0x6aa610。
+补译 18 块后同样操作结束时为第 983 步，继续推进到 1044，F10 正常。
+[新构建三关记录](selection-ra2.jsonl)。其余 23 关仅保留上版开场证据。
+新构建使用独立存档命名空间。
+
+```sh
+../RecompCore/build/venv/bin/python tools/selection.py build/final-ra2 build/selection-ra2
+python3 tools/stage.py build/test-input build/selection-ra2 --release local1
+mkdir -p build/selection-logs
+STAGED_TREE=build/test-input TRACE_DIR=build/selection-logs node tests/campaign-batch.mjs build/selection-ra2 --sample > build/selection.jsonl
+cp build/final-logs/yuri-*.json build/selection-logs/
+python3 tools/stage.py build/selection-local build/selection-ra2 build/next-yuri --release local1 --evidence reports/D2/final.jsonl --evidence build/selection.jsonl --traces build/selection-logs --ra2-callback-base build/final-ra2
+# Serve the new tree locally on 8942 before this test.
+LANGUAGE=en BOX_SELECT=1 MISSION=all01t.map node tests/browser-aot.mjs ra2 8942 1920x1080
+```

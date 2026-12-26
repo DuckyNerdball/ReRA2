@@ -66,7 +66,26 @@ def verified_missions(game, wasm, evidence, mounted):
     return sorted(name for name, ok in results.items() if ok)
 
 
-def build_profile(package, output, release, catalogue, index, include_video, evidence, traces):
+def previous_openings(base, package, game, evidence, mounted, wasm):
+    """Keep the comparison separate from exact-build opening evidence."""
+    for name in ('mount.json','meta.json','pe.bin','server.bin','launcher/debug.wasm',
+                 'launcher/meta.json','launcher/pe.bin'):
+        if (base/name).read_bytes() != (package/name).read_bytes():
+            raise ValueError('callback patch changed '+name)
+    before, after = (json.loads((p/'src/manifest.json').read_bytes()) for p in (base, package))
+    if not before.keys() < after.keys():
+        raise ValueError('expected an additive callback patch')
+    for name, pcs in before.items():
+        if (after[name] != pcs or
+            (base/'src'/name).read_bytes() != (package/'src'/name).read_bytes()):
+            raise ValueError('callback patch changed '+name)
+    old = sha256((base/'debug.wasm').read_bytes()).hexdigest()
+    tested = {r['mission'] for r in evidence if r['game']==game and r['wasm']==wasm}
+    prior = set(verified_missions(game,old,evidence,mounted))-tested
+    return dict(wasm=old, missions=sorted(prior))
+
+
+def build_profile(package, output, release, catalogue, index, include_video, evidence, traces, callback_base=None):
     mount = json.loads((package/'mount.json').read_bytes())
     game = mount['game']
     if game not in ('ra2', 'yuri') or game in index or mount['image'] != 'assets.bin':
@@ -124,13 +143,16 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
     missions = verified_missions(game, hashes['debug.wasm'], evidence, {m['path'] for m in mounts})
     if missions:
         index[game]['campaign'] = missions
+        if callback_base and game=='ra2':
+            index[game]['previousOpenings'] = previous_openings(callback_base,package,game,evidence,
+                                                               {m['path'] for m in mounts},hashes['debug.wasm'])
         if traces:
             index[game]["workingSet"] = hashes["debug.wasm"]
             for path, data in manifests(traces, menu, game, hashes['debug.wasm'], missions).items():
                 write(profile/path, data)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -140,7 +162,7 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
         output = Path(work)/'tree'
         index = {}
         for p in packages:
-            build_profile(p,output,release,catalogue,index,include_video,evidence,traces)
+            build_profile(p,output,release,catalogue,index,include_video,evidence,traces,callback_base)
         if not index:
             raise ValueError('empty release')
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs'))]:
@@ -160,6 +182,7 @@ if __name__ == '__main__':
     p.add_argument('--evidence', type=Path, action='append', default=[],
                    help='JSON lines produced by tests/campaign-batch.mjs')
     p.add_argument('--traces',type=Path,help='directory of cold staged campaign traces')
+    p.add_argument('--ra2-callback-base',type=Path,help='retain earlier menu choices after adding callback blocks')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base)

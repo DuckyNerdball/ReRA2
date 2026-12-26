@@ -156,7 +156,10 @@ export async function home({index,store,run,chooseDirectory}) {
       button.disabled = !!error
       button.onclick = ()=>start(id)
       card.append(heading,info,button)
-      if (!error) campaignUI(card,id,index[id].campaign,start,settings.language)
+      if (!error) {
+        const {campaign=[],previousOpenings}=index[id]
+        campaignUI(card,id,[...campaign,...(previousOpenings?.missions??[])],start,settings.language)
+      }
       const select=card.querySelector('label select')
       if(select && selected.get(id)) select.value=selected.get(id)
       if (!error && index[id].saves) saveUI(card,id,index[id],store,start,settings.language)

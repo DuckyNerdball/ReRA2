@@ -56,11 +56,11 @@ try {
     for (const type of ['mouseMoved','mousePressed','mouseReleased'])
       await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
   }
-  assert(['800x600','1024x768'].includes(resolution))
+  assert(['800x600','1024x768','1280x720','1920x1080'].includes(resolution))
   if(process.env.LANGUAGE) {
     const language=process.env.LANGUAGE
     assert(['en','zh-CN'].includes(language))
-    await until(()=>evaluate("document.querySelector('#options').onclick!==null"))
+    await until(()=>evaluate("document.querySelector('#options')?.onclick!=null"))
     await evaluate(`document.querySelector('#options').click()
       document.querySelector('[data-lang="${language}"]').click()
       document.querySelector('form').requestSubmit()`)
@@ -73,7 +73,7 @@ try {
     })
   }
   if (resolution!=='800x600') {
-    await until(()=>evaluate("document.querySelector('#options').onclick!==null"))
+    await until(()=>evaluate("document.querySelector('#options')?.onclick!=null"))
     await evaluate(`document.querySelector('#options').click()
       document.querySelector('form').resolution.value='${resolution}'
       document.querySelector('form').requestSubmit()`)
@@ -169,13 +169,51 @@ try {
         }
       })`)
     await click(point)
-    let previous,start
+    let previous,start,dragTick
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
       if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
+      if(process.env.BOX_SELECT==='1') {
+        const tick=samples.at(-1)[0]
+        if (tick<950) return
+        if (dragTick===undefined) {
+          const [x,y,w,h]=await evaluate(`(()=>{
+            const canvas=document.querySelector('canvas')
+            canvas.scrollIntoView({block:'center'})
+            const r=canvas.getBoundingClientRect()
+            return [r.left,r.top,r.width,r.height]
+          })()`)
+          async function mouse(type,dx,dy,buttons){
+            await call('Input.dispatchMouseEvent',{type,x:x+dx*w,y:y+dy*h,button:'left',buttons,clickCount:1})
+          }
+          if (process.env.SHOT) {
+            const png=await evaluate("document.querySelector('canvas').toDataURL()")
+            await writeFile(process.env.SHOT,Buffer.from(png.split(',')[1],'base64'))
+          }
+          await mouse('mouseMoved',.06,.73,0)
+          await mouse('mousePressed',.06,.73,1)
+          for(let i=1;i<=6;i++) {
+            await mouse('mouseMoved',.06+.09*i/6,.73+.13*i/6,1)
+            await delay(40)
+          }
+          await mouse('mouseReleased',.15,.86,0)
+          await delay(350)
+          await mouse('mouseMoved',.04,.14,0)
+          await mouse('mousePressed',.04,.14,1)
+          for(let i=1;i<=10;i++) {
+            await mouse('mouseMoved',.04+.82*i/10,.14+.75*i/10,1)
+            await delay(40)
+          }
+          await mouse('mouseReleased',.86,.89,0)
+          dragTick=await evaluate('framesSeen.at(-1)[0]')
+          return
+        }
+        if (tick<dragTick+60) return
+        console.log('BOX_SELECT',dragTick,tick)
+      }
       if(duration && start===undefined) {
         if(profiling) await call('Profiler.start')
         start=samples.length
