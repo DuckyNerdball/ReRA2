@@ -27,7 +27,17 @@ def link(main,ares,out):
         if size and sum(i.size for i in image.md.disasm(data,pc))==size:
             callbacks.add(pc+size)
     for path in (ares/'src').glob('blocks*.cpp'):
-        callbacks.update(int(x,16) for x in re.findall(rb'MOV EAX,0x([4-7][a-f0-9]{5}) \*/',path.read_bytes()) if any(lo <= int(x,16) < hi for lo,hi in code))
+        # A sign/borrow mask selects a resume address or zero. In particular
+        # the Foehn hook at 0x31290ef can resume directly at RET 0x62fe43.
+        instructions=re.findall(rb'/\* [0-9a-f]{8} (.*?) \*/',path.read_bytes())
+        previous=None
+        for instruction in instructions:
+            match=re.fullmatch(rb'(MOV|AND) EAX,0x([4-7][a-f0-9]{5})',instruction)
+            if match and (match[1]==b'MOV' or previous in (b'SBB EAX,EAX',b'SAR EAX,0x1f')):
+                target=int(match[2],16)
+                if any(lo<=target<hi for lo,hi in code):
+                    callbacks.add(target)
+            previous=instruction
     units=blocks(tr,image,0,code,len(known)+35000,dict.fromkeys(known),sorted(callbacks),incremental=True)
     if not sites.keys()<=units.keys() or len(units)>=len(known)+35000:raise ValueError('incomplete site coverage')
     engine=tr.Translator(image,set(),SimpleNamespace(eager_flags=True,x87_direct=True))

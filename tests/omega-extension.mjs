@@ -21,6 +21,13 @@ assert.equal(x.run(0),0x20500)
 assert.equal(x.retval(),0x6ad2ba)
 console.log('Ares_AllowSinglePlay passed')
 if(process.argv.includes('--attach')){
+  // FNOBODY can resume at the RET after POP ESI. Entering the previous
+  // block would pop a second word and lose the caller's return address.
+  const stack=x.stack()
+  x.enterGuest(0x62fe43,1)
+  host.put(x.stack(),0x20500)
+  assert.equal(x.run(0),0x20500,'Foehn conditional resume')
+  assert.equal(x.stack(),stack)
   x.attach(meta.entry,meta.base)
   for(let i=0;i<100000;i++){
     const pc=x.run(i)

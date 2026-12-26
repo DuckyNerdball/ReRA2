@@ -35,12 +35,18 @@ python3.11 tools/serve-stage.py build/omega-site --port 8993
 ```sh
 PORT=8993 node tests/omega-browser.mjs campaign
 PORT=8993 node tests/omega-browser.mjs campaign SBLEED
+PORT=8993 node tests/omega-browser.mjs campaign EPEACE
+PORT=8993 node tests/omega-browser.mjs campaign FNOBODY
 PORT=8993 node tests/omega-browser.mjs skirmish
 ```
 
 ## 验证范围
 
-浏览器检查盟军第一关、苏军第一关和标准地图 Action Reaction 是否能推进到第 30 步。
+浏览器检查盟军、苏军、厄普西隆、焚风各自第一关和标准地图 Action Reaction 是否能推进到第 30 步。
+焚风第一关 FNOBODY 会经过条件回调。旧的生成器遗漏了用借位或符号掩码选择的返回地址，
+因此在第一步报错 `0x20520 → 0x62fe43`。修复后生成 1,445 个挂接点和 4,704 个额外的尤里代码块。
+已有旧源码包需要更新 MO 的翻译源码和目标摘要。仅重新编译旧包不会补齐入口。
+`node tests/omega-extension.mjs build/omega --attach` 还检查该入口返回时的栈位置。
 当前遭遇战使用固定的单个电脑对手。该测试不覆盖完整通关、联机、存读档或其他模式。
 meta.json 中的 unsupported 记录仍未翻译的指令入口。若遇到未覆盖的调用，运行时仍报告地址。
 
@@ -55,3 +61,11 @@ python3.11 -B tools/source_site.py build/omega-site build/omega-data --extract-d
 ```
 
 编译和组装方法见独立包内的 README.md。生成的源码包无需原版程序、DLL、资源包或旧版 Wasm 即可编译。
+
+## 本机回归记录
+
+独立包默认编译和隔离开发构建的 MO 模块 SHA-256 均为
+`9cdb67fb6bbd7e6d1987b0d0c75eb6ef092cb0edb83c3e183e021eb49aee669a`。
+Chrome 首次观测到达到测试阈值时，盟军、苏军、厄普西隆和焚风分别为第 32、32、35、123 步，
+Action Reaction 为第 33 步。8940 站点返回相同摘要，焚风再次运行到第 126 步。
+这些数字是测试结束时的模拟步数，不代表帧率。
