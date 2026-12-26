@@ -60,8 +60,12 @@ def verified_missions(game, wasm, evidence, mounted):
         archive = 'mapsmd03.mix' if game == 'yuri' else (
             'maps02.mix' if name.startswith('sov') else 'maps01.mix')
         first, last = row.get('firstTick'), row.get('lastTick')
+        events = row.get('events', [])
+        direct = any('verified-difficulty:'+str(d) in events and
+                     'battle:'+{'all':'ALL1','sov':'SOV1','trn':'TUT1'}.get(name[:3],'?')+':'+str(d) in events
+                     for d in range(3)) and not any(e in events for e in ('dialog:226','dialog:256','dialog:148'))
         results[name] = (results.get(name, True) and archive in mounted
-                         and row.get('passed') is True and 'dialog:148' in row.get('events', [])
+                         and row.get('passed') is True and (direct or 'dialog:148' in events)
                          and type(first) is int and type(last) is int and 0 <= first < last)
     return sorted(name for name, ok in results.items() if ok)
 
@@ -73,7 +77,7 @@ def previous_openings(base, package, game, evidence, mounted, wasm):
         if (base/name).read_bytes() != (package/name).read_bytes():
             raise ValueError('callback patch changed '+name)
     before, after = (json.loads((p/'src/manifest.json').read_bytes()) for p in (base, package))
-    if not before.keys() < after.keys():
+    if not (before.keys() < after.keys() if game=='ra2' else before==after):
         raise ValueError('expected an additive callback patch')
     for name, pcs in before.items():
         if (after[name] != pcs or
@@ -143,7 +147,7 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
     missions = verified_missions(game, hashes['debug.wasm'], evidence, {m['path'] for m in mounts})
     if missions:
         index[game]['campaign'] = missions
-        if callback_base and game=='ra2':
+        if callback_base:
             index[game]['previousOpenings'] = previous_openings(callback_base,package,game,evidence,
                                                                {m['path'] for m in mounts},hashes['debug.wasm'])
         if traces:
@@ -152,7 +156,7 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
                 write(profile/path, data)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -162,7 +166,8 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
         output = Path(work)/'tree'
         index = {}
         for p in packages:
-            build_profile(p,output,release,catalogue,index,include_video,evidence,traces,callback_base)
+            base = yuri_base if json.loads((p/'mount.json').read_bytes())['game']=='yuri' else callback_base
+            build_profile(p,output,release,catalogue,index,include_video,evidence,traces,base)
         if not index:
             raise ValueError('empty release')
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
@@ -183,6 +188,7 @@ if __name__ == '__main__':
                    help='JSON lines produced by tests/campaign-batch.mjs')
     p.add_argument('--traces',type=Path,help='directory of cold staged campaign traces')
     p.add_argument('--ra2-callback-base',type=Path,help='retain earlier menu choices after adding callback blocks')
+    p.add_argument('--yuri-base',type=Path,help='earlier openings with identical Yuri blocks')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base)

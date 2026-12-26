@@ -17,6 +17,12 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const offset = x.initGuest(entry, launcher || !x.guestCapacity ? 224 : 320)
   const mem = new Uint8Array(x.memory.buffer,offset,x.guestCapacity?.() ?? (224<<20))
   mem.set(image,base)
+  if (!launcher && session.battle) {
+    const {slot,difficulty}=session.battle
+    const code=new DataView(new TextEncoder().encode(slot).buffer).getUint32(0,true)
+    if (!x.setBattle?.(code,difficulty)) throw Error('Campaign API unavailable')
+    session.event?.('battle:'+slot+':'+difficulty)
+  }
   const view = new DataView(mem.buffer,mem.byteOffset,mem.length)
   const str = p => new TextDecoder().decode(mem.subarray(p,mem.indexOf(0,p)))
   const put = (p,v) => view.setUint32(p,v,true)

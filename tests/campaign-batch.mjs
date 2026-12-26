@@ -31,9 +31,10 @@ function run(mission) {
     let log
     try {
       log=execFileSync(process.execPath,[driver,dir],{
-        env:{MEDIA:'skip',MISSION:mission,STAGED_TREE:process.env.STAGED_TREE},stdio:'pipe',encoding:'utf8',timeout:360000
+        env:{MEDIA:'skip',DIFFICULTY:process.env.DIFFICULTY,MISSION:mission,STAGED_TREE:process.env.STAGED_TREE},stdio:'pipe',encoding:'utf8',timeout:360000
       })
     } catch(e) {
+      if(process.env.DEBUG) console.error(e.stdout?.slice(-500),e.stderr?.slice(-500))
       const status={passed:false,requested:!!e.stdout?.includes('Guest requested '+mission)}
       const miss=e.stdout?.match(/Missing block (0x[\da-f]+) -> (0x[\da-f]+)/)
       if (miss) return {...status,error:'missing-block',caller:miss[1],target:miss[2]}

@@ -21,25 +21,17 @@ for (const game of ['ra2','yuri']) {
   for (const mission of campaigns[game]) {
     const request=campaignRequest(game,{mission})
     const files=new Files(game,['maps01.mix','maps02.mix','mapsmd03.mix'].map(n=>[n,new Blob()]),{keys:async()=>[]})
-    const events=[],sent=[]
-    let now=0
-    const session={now:()=>now,event:e=>events.push(e)}
+    const session={}
     await installCampaign(files,session,request)
     const text=await files.base.get(game==='ra2'?'battle.ini':'battlemd.ini').text()
     const slot=({all:'ALL1',sov:'SOV1',trn:'TUT1'})[request.side]
     const section=text.split('['+slot+']')[1].split('[')[0]
     assert(section.includes('Scenario='+mission+'\r\n'))
-    const emblem=({all:1770,sov:1772,trn:1771})[request.side]
-    for (const [resourceId,id] of [[226,1667],[256,1672],[148,emblem]]) {
-      const button={id,hwnd:12,x:10,y:20,w:10,h:8,visible:true}
-      session.onDialog({resourceId,items:[button],hwnd:7,x:50,y:60},(...args)=>sent.push(args))
-      now+=2000
-      session.campaignPoll()
-      assert.deepEqual(sent.at(-1),resourceId===148?[7,514,0,84<<16|65]:[12,514,0,4<<16|5])
-    }
-    assert.equal(session.campaignPoll,null)
-    assert.deepEqual(events,['press:1667','press:1672','press:'+emblem])
+    assert.deepEqual(session.battle,{slot,difficulty:1})
+    assert.equal(session.onDialog,undefined)
+    for(const difficulty of [-1,5,1.5,'2',null])
+      assert.throws(()=>campaignRequest(game,{mission,difficulty}))
     await assert.rejects(installCampaign(files,session,request),/自定义/)
   }
 }
-console.log('40 campaign requests, mount isolation and dialog routing passed')
+console.log('40 campaign requests, mount isolation and direct battle configuration passed')

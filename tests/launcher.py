@@ -59,10 +59,12 @@ async function until(f){
 }
 check(requests.length===0 && buttons.length===3 && !one('input[type=file]'))
 const campaign=one('nav select')
-check(campaign.options.length===2 && document.querySelectorAll('nav select').length===1)
+check(campaign.options.length===1 && one('nav [name=difficulty]').value==='1')
 campaign.value='all02s.map'
-one('nav label + button').click()
+one('nav [name=difficulty]').value='2'
+one('nav .launch').click()
 await until(()=>sessions.at(-1)?.current)
+check(sessions.at(-1).campaign.difficulty===2)
 check(sessions.at(-1).campaign.mission==='all02s.map')
 const streams=new Map()
 for (const name of ['CONTENTS','GameType','Scenario Number','Internal Version'])

@@ -160,7 +160,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
-if (mission) await installCampaign(files,session,campaignRequest(game,{mission}))
+if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
   // verified portable package in the launcher.
@@ -334,19 +334,26 @@ async function execute(dir) {
     assert(workers.has('kernel32.dll!Sleep'))
   }
   if (nonzero) {
-    assert.deepEqual(events.slice(3,7),['window','ddraw','primary','frame'])
+    assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,7),['window','ddraw','primary','frame'])
     if (video) assert(session.copied>0,'missing Bink copy')
     else {
       assert(!session.copied && !session.menuCopies,'unexpected video copy')
       assert(ra2 ? archives.every(name=>!entries[name]) : session.skipped,'missing skip')
     }
   }
-  if (frames) assert.deepEqual(events.slice(3,6),['window','ddraw','primary'])
+  if (frames) assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,6),['window','ddraw','primary'])
   if (scripted) {
     if (loadSave) {
       assert(seen.has('ole32.dll!StgOpenStorage') && scenarioProbe,'missing guest load')
       assert.deepEqual(events.filter(e=>e.startsWith('press:')),['press:1667','press:1673','press:1039'])
-    } else assert(scenarioProbe,'guest did not probe '+mission)
+    } else {
+      assert(scenarioProbe,'guest did not probe '+mission)
+      assert(!events.some(e=>/^(press:|dialog:(226|256|148)$)/.test(e)))
+      const scenario=host.get(ra2?0xa3d290:0xa8b230)
+      const difficulty=session.battle.difficulty
+      assert.deepEqual([host.get(scenario+0x610),host.get(scenario+0x60c)],[2-difficulty,difficulty])
+      events.push('verified-difficulty:'+difficulty)
+    }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
     writeFileSync(root+'/events.json',JSON.stringify(events))
     console.log(mission??'Loaded save','guest ticks',firstTick,lastTick)

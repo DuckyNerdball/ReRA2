@@ -164,7 +164,7 @@ try {
       if(!select)return
       select.value=${JSON.stringify(mission)}
       if(!select.value)throw Error('unverified mission')
-      const button=select.parentElement.nextElementSibling
+      const button=select.closest('.missions').querySelector('.launch')
       button.scrollIntoView()
       const r=button.getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
@@ -245,9 +245,10 @@ try {
     }
     const times=await evaluate('loadTimes')
     const field=times.field
-    const chosen=times['press:1770']??times['press:1772']??times['press:1771']
+    const chosen=Object.entries(times).find(([key])=>key.startsWith('battle:'))?.[1]
+    assert(!times['dialog:226'] && !times['dialog:256'] && !times['dialog:148'])
     console.log('LOAD',JSON.stringify({profile,mission,clickToField:field-times.click,
-      choiceToField:field-chosen,clickToMenu:times['dialog:226']-times.click}))
+      apiToField:chosen?field-chosen:undefined}))
     if(profiling) {
       const {profile:{nodes}}=await call('Profiler.stop')
       const costs=new Map()

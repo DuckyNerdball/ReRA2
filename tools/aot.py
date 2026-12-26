@@ -64,6 +64,15 @@ def dispatcher(pcs):
     template = (ROOT/'web/startup.cpp.in').read_text()
     cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
     declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
+    # Replace two table entries only. No per-block launch checks in the hot loop.
+    hooks = {0x5138db: 'battleMenu<fn_005138db,0x5138f9,R_EBP,0x513905>',
+             0x513bcd: 'battleFaction<fn_00513bcd,0xa35d64,0xa40b1c,0x513cbb>',
+             0x52dc8c: 'battleMenu<fn_0052dc8c,0x52dcaa,R_ESI,0x52dcb6>',
+             0x52df48: 'battleFaction<fn_0052df48,0xa83cfc,0xa8eb64,0x52e036>'}
+    for i, pc in enumerate(pcs):
+        if pc in hooks:
+            cases[i] = f'{{{pc}, {hooks[pc]}}},'
+    declarations.append((ROOT/'web/battle.h').read_text())
     main = template.replace('@BLOCKS@', '\n'.join(declarations)).replace('@CASES@', '\n'.join(cases))
     main += '\nbool extend_block(X86*,uint32_t) { return false; }\n'
     for name in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',
@@ -103,7 +112,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False)
             subprocess.run([*flags,'-c',path,'-o',obj],check=True)
             return obj
         main = src/'main.cpp'
-        if render_probe or fast_ra2:
+        if render_probe or fast_ra2 or not json.loads((dest/'meta.json').read_bytes())['launcher']:
+            exports = exports + ['setBattle']
             # Reuse existing translation units without modifying the original
             # source package. Only the diagnostic dispatcher needs refreshing.
             pcs = sorted(pc for chunk in parts.values() for pc in chunk)

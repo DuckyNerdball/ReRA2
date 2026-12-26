@@ -7,12 +7,13 @@ export const campaigns=Object.freeze({
   ra2:Object.freeze([...names('all','tsuusututsts'),...names('sov','ttusutsuutss'),...names('trn','tt')]),
   yuri:Object.freeze([...names('all','uuuduus','md'),...names('sov','usudult','md')])
 })
-const slots={all:['ALL1',1770],sov:['SOV1',1772],trn:['TUT1',1771]}
+const slots={all:'ALL1',sov:'SOV1',trn:'TUT1'}
 
 export function campaignRequest(game,choice={}) {
   if (!Object.hasOwn(campaigns,game)) throw Error('当前版本不支持战役选择')
-  const {mission,save}=choice
-  if (Object.keys(choice).some(k=>!['mission','save'].includes(k)) ||
+  const {mission,save,difficulty}=choice
+  if (difficulty!==undefined && (!mission || !Number.isInteger(difficulty) || difficulty<0 || difficulty>2)) throw Error('无效战役难度')
+  if (Object.keys(choice).some(k=>!['mission','save','difficulty'].includes(k)) ||
       mission!==undefined && save!==undefined) throw Error('战役请求冲突')
   if (save!==undefined) {
     if (typeof save!=='string' || !/^[a-z0-9_-]{1,64}\.sav$/i.test(save)) throw Error('无效存档名')
@@ -20,7 +21,7 @@ export function campaignRequest(game,choice={}) {
   }
   if (mission===undefined) return Object.freeze({game,kind:'continuous'})
   if (!campaigns[game].includes(mission)) throw Error('该版本没有这个任务')
-  return Object.freeze({game,kind:'new',mission,side:mission.slice(0,3)})
+  return Object.freeze({game,kind:'new',mission,side:mission.slice(0,3),...(difficulty===undefined?{}:{difficulty})})
 }
 
 // Only change the selected faction's initial scenario. The guest remains
@@ -30,9 +31,9 @@ export function campaignMounts(request) {
   const {game,mission,side}=campaignRequest(request.game,{mission:request.mission})
   const ra2=game==='ra2'
   const sides=ra2?['trn','all','sov']:['all','sov']
-  const lines=['[Battles]',...sides.map((id,i)=>(i+1)+'='+slots[id][0])]
+  const lines=['[Battles]',...sides.map((id,i)=>(i+1)+'='+slots[id])]
   for (const id of sides) {
-    const slot=slots[id][0]
+    const slot=slots[id]
     const scenario=id===side?mission:campaigns[game].find(m=>m.startsWith(id))
     lines.push('','['+slot+']','CD='+(ra2?Number(id==='sov'):2),
       'Scenario='+scenario,'FinalMovie=','Description=DESC:'+slot)
@@ -67,7 +68,8 @@ export async function installCampaign(files,session,request) {
     if ((await files.find(name.replace('.ini','*.ini'))).length) throw Error('已有自定义战役配置，无法自动选关')
     files.base.set(name,blob)
   }
-  routeDialogs(session,[[226,1667],[256,1672],[148,slots[side][1]]],mission)
+  const {difficulty=1}=campaignRequest(game,{mission,difficulty:request.difficulty})
+  session.battle={slot:slots[side],difficulty}
 }
 
 function routeDialogs(session,route,mission,done) {
