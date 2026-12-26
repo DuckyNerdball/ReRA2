@@ -108,3 +108,22 @@ Rates use the intervals between those changes. Neither sample meets 120 FPS.
 |---|---:|---:|---:|---:|---:|---|---:|---:|---:|
 | [RA2](ra2-next-all02s.json) | 267 | 166336498 | 229 | 101054921 | 49 | 1–25 | 30 | 780.7 | 37.15 |
 | [YR](yuri-all02umd.json) | 627 | 241036189 | 589 | 170775625 | 29 | 1–15 | 16 | 601.4 | 24.94 |
+
+### Local package audit
+
+Run `node tools/audit-stage.mjs build/scenes --all-openings` on the private
+tree. Omit the last option for an incomplete sweep. Both precompiled modules
+per game must compile with only the host's supported imports. The audit checks
+code hashes, data headers, save metadata, all block digests, whole object
+hashes and the absence of unexpected files under objects/. The two-profile
+skip tree contains 82 objects, 912,288,873 bytes from 1,248,354,084 logical
+bytes across 95 mounts. Deduplication saves 336,065,211 bytes.
+
+**Local test only.** This check cannot establish rights, mission completion,
+frame rate, mod compatibility, or production readiness. No credentials or
+cloud operations are used. The static shell expects same-origin range reads at
+`/objects/sha256/<prefix>/<digest>`. For any later authorized bucket handoff
+preserve the `objects/` prefix, original bytes, HTTP 206 and Content-Range.
+Keep site code, generated sources, compiled modules, local installation files,
+personal settings, saves and traces outside the resource bucket. Local-only
+content must stay local. Never sync the entire build directory.

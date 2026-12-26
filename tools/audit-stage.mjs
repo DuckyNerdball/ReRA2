@@ -1,0 +1,67 @@
+// Local integrity audit. No network access. Supply a trusted stage.py tree.
+import assert from 'node:assert/strict'
+import {readFileSync,readdirSync,lstatSync} from 'node:fs'
+import {join,dirname} from 'node:path'
+import {createHash} from 'node:crypto'
+import {campaigns} from '../web/campaign.mjs'
+
+const root=process.argv[2]
+const read=path=>readFileSync(join(root,path))
+const json=path=>JSON.parse(read(path))
+const hash=data=>createHash('sha256').update(data).digest('hex')
+const versions=json('versions.json')
+const allowed=new Set(['env.invoke_viij','env.invoke_ii','env.invoke_vi','env.invoke_vii',
+  'env._emscripten_throw_longjmp','wasi_snapshot_preview1.fd_close','wasi_snapshot_preview1.fd_write',
+  'wasi_snapshot_preview1.fd_seek'])
+const objects=new Set()
+let total=0,logical=0
+for (const game of ['ra2','yuri']) {
+  const {config,release,saves,campaign=[]}=versions[game]
+  assert.deepEqual(json('releases/'+release+'/index.json'),versions)
+  const profile=json(config)
+  assert.equal(profile.profile,game)
+  assert.equal(profile.release,release)
+  assert.deepEqual(profile.saves,saves)
+  const {menu,wasm}=profile
+  assert.deepEqual(json(join(dirname(config),'mounts.json')),menu)
+  const base=dirname(wasm)
+  const checks=json(join(base,'checksums.json'))
+  for (const file of [game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
+    const bytes=read(join(base,file))
+    assert.equal(hash(bytes),checks[file],file)
+    if(file.endsWith('.bin')) assert.equal(bytes.readUInt16LE(),0)
+    if(file.endsWith('.wasm')) {
+      const module=new WebAssembly.Module(bytes)
+      for(const {module:m,name,kind} of WebAssembly.Module.imports(module))
+        assert(kind==='function' && allowed.has(m+'.'+name),m+'.'+name)
+      assert(WebAssembly.Module.exports(module).some(x=>x.name==='run'))
+    }
+  }
+  for (const {path,digest,size} of menu.mounts) {
+    assert(!/[/\\]|\.(dll|exe|sav|ini)$/i.test(path))
+    assert(/^[a-f0-9]{64}$/.test(digest))
+    const key='objects/sha256/'+digest.slice(0,2)+'/'+digest
+    const obj=menu.objects[digest]
+    assert.equal(size,obj.size)
+    const bytes=read(key)
+    assert.equal(bytes.length,size)
+    assert.equal(hash(bytes),digest)
+    const blocks=[]
+    assert.equal(menu.blockSize,262144)
+    for(let p=0;p<size;p+=menu.blockSize) blocks.push(hash(bytes.subarray(p,p+menu.blockSize)))
+    assert.deepEqual(blocks,obj.blocks)
+    logical+=size
+    if (!objects.has(key)) total+=size
+    objects.add(key)
+  }
+  assert.equal(new Set(campaign).size,campaign.length)
+  assert(campaign.every(m=>campaigns[game].includes(m)))
+  if (process.argv.includes('--all-openings')) assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())
+  console.log(game,checks[game+'.wasm'],menu.mounts.length,'mounts',campaign.length,'openings')
+}
+for (const name of readdirSync(join(root,'objects'),{recursive:true})) {
+  const key=join('objects',name)
+  const info=lstatSync(join(root,key))
+  assert(info.isDirectory() || info.isFile() && objects.has(key),'unexpected object '+key)
+}
+console.log(JSON.stringify({objects:objects.size,bytes:total,logicalBytes:logical,deduplicated:logical-total}))
