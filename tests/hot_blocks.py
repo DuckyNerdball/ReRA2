@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from hot_blocks import HOT, specialize
+from hot_blocks import HOT, specialize, army_blocks
 
 a,b,*rest = sorted(HOT)
 main = '''
@@ -59,6 +59,31 @@ with TemporaryDirectory() as tmp:
     assert '#define recomp_jump' in (work/'part.cpp').read_text()
     assert 'static constexpr uint32_t g_dirty_count = 0;' in (work/'x86.h').read_text()
     specialize(root,{'part.cpp':list(HOT)},main,root,work)
+    subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+    subprocess.run([work/'test'],check=True)
+    # Exercise a predicted virtual receiver, a direct return path and an
+    # unexpected receiver. Runtime EIP always wins over the prediction.
+    pcs=[0x6ecc07,0x501cb0]
+    (root/'part.cpp').write_text("""#include <setjmp.h>
+void fn_006ecc07(X86 *c) {
+    c->eip=--c->remaining ? 0x501cb0u : 0x1234u;
+}
+void fn_00501cb0(X86 *c) {
+    recomp_call(c, 0x6ecc07u);
+}
+""")
+    probe=main.split('int main()')[0]+"""
+int main(){
+    cpu={0x6ecc07,4097};
+    if(run()!=0x20504 || previous!=0x501cb0 || cpu.remaining!=1) return 1;
+    if(run()!=0x1234 || previous!=0x6ecc07 || cpu.remaining!=0) return 2;
+}
+"""
+    parts={'part.cpp':pcs}
+    specialize(root,parts,probe,root,work,army_blocks(parts).intersection(pcs))
+    code=(work/'main.cpp').read_text()
+    for pc in pcs:
+        assert f'goto L{pc};' in code
     subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
     subprocess.run([work/'test'],check=True)
 print('Hot dispatch exits, previous PC and 8192-block yield OK')

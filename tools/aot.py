@@ -154,7 +154,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
         if fast_ra2 or static_arena:
-            from hot_blocks import HOT, YURI_HOT, ARMY_HOT, specialize
+            from hot_blocks import HOT, YURI_HOT, army_blocks, specialize
             meta = json.loads((dest/'meta.json').read_bytes())
             if (fast_ra2 and meta['game']!='ra2') or meta['launcher']:
                 raise ValueError('expected the RA2 main program')
@@ -162,7 +162,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
                 raise ValueError('expected the Yuri main program')
             hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
             if fast_army:
-                hot = hot | ARMY_HOT
+                hot = hot | army_blocks(parts)
             specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp),hot)
             src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]

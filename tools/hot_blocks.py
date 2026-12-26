@@ -21,6 +21,26 @@ ARMY_HOT = {
 }
 
 
+# SOV01 object removal walks the abstract object list. The infantry handler
+# calls each base implementation. Guard every virtual call and return by
+# the EIP computed by the translated block, including uncommon receivers.
+DETACH_RANGES = (
+    (0x4c8460,0x4c86c9), (0x501cb0,0x501cd8), (0x636ba0,0x636be9),
+    (0x6d2d10,0x6d3038), (0x468a70,0x468a8a),
+)
+DETACH_EDGES = {
+    0x6ecc07:0x501cb0, 0x501cd5:0x6ecc17, 0x4c86b6:0x501cc3, 0x4c86c1:0x501cc3,
+    0x6d3030:0x4c8478, 0x636be5:0x6d2d28, 0x636bda:0x6d2d28, 0x5d3c08:0x636bb4,
+    0x6d2e9d:0x41b410, 0x41b410:0x6d2ea7,
+}
+
+
+def army_blocks(parts):
+    points = set(DETACH_EDGES) | set(DETACH_EDGES.values())
+    return ARMY_HOT | {pc for pcs in parts.values() for pc in pcs
+                       if pc in points or any(a<=pc<b for a,b in DETACH_RANGES)}
+
+
 # Yuri ALL07SMD, sampled at translated block slice boundaries during redraw.
 # Include intermediate branch targets so pixel loops stay inside the dispatcher.
 YURI_HOT = {
@@ -66,6 +86,10 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
             targets = {int(t,16) for t in re.findall(r'recomp_jump\(c, 0x([0-9a-f]+)u\)',body)}
+            if 0x6ecc07 in hot:
+                targets.update(int(t,16) for t in re.findall(r'recomp_call\(c, 0x([0-9a-f]+)u\)',body))
+                if pc in DETACH_EDGES:
+                    targets.add(DETACH_EDGES[pc])
             for target in sorted(hot.intersection(targets)):
                 cases.append(f'if(i<8191 && cpu.eip=={target}) {{++i;goto L{target};}}')
             cases.append('continue;')
