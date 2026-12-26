@@ -79,6 +79,18 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
                 if text.count(marker)!=1:
                     raise ValueError('unrecognized guest dispatch')
                 text=text.replace(marker,marker+'\n'+extra)
+        if os.environ.get('ARMY_SEARCH_TIME')=='1':
+            shutil.copyfile('tests/search-time.mjs',stage/'search-time.mjs')
+            text="import {searchTimer} from './search-time.mjs'\n"+text
+            for marker, extra in (
+                ('    const env={invoke_viij:', '    const search=meta.launcher?null:(session.search=searchTimer())\n    const env={searchEvent:search?.event,invoke_viij:'),
+                ('      const pc=x.run(session.now())', '      search?.begin(host.pool.current,begin)\n      const pc=x.run(session.now())'),
+                ('      if (stats) stats.wasmMs+=performance.now()-begin',
+                 '      if (stats) {const end=performance.now(); search.end(end); stats.wasmMs+=end-begin}'),
+            ):
+                if text.count(marker)!=1:
+                    raise ValueError('unknown search timing boundary')
+                text=text.replace(marker,extra)
         if os.environ.get('ARMY_STEPS'):
             army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:

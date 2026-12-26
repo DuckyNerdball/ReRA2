@@ -117,6 +117,7 @@ export async function restoreArmy(files,session,options) {
       }
     }
     if(frame===results.frame){move?.pump?.(frame,x);return}
+    if(session.search)record('SEARCH',JSON.stringify(session.search.finish(results.frame)))
     if(sampled.has(results.frame))recordStep(results.frame)
     if(options?.burst){
       const ms=session.timings.wasmMs

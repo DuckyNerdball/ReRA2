@@ -1621,3 +1621,37 @@ a2a7ee6b 连续 110 步的存活 E2 编号与坐标摘要一致。均有 6,318 �
 174.062 秒，排空后 0.522 → 0.527 步/秒。第 106 步的 Wasm 耗时
 5.588 → 5.451 秒，第 90 步反而从 5.377 增至 5.388 秒。单次对照的吞吐差
 约 1%，没有消除周期性慢步。保留独立实验，正式版不启用。
+
+### 逐步计量完整路径搜索
+
+仅在隔离版的 0x427370 入口和 0x427d0f、0x427d2e 两条返回路径插入计时回调。
+按客机线程与栈指针对齐一次搜索的开始和结束，只累计该线程执行 x.run 的区间。
+计时包含区间内的探针开销，排除跨时间片的宿主等待和其他线程运行时间。
+按返回的指针是否为空分组，非空不意味着单位最终抵达。只在同一步内统计
+重复起终点和同一单位指针的重复起终点。统计不作为复用授权，未改变客机决策。
+SEARCH 记录的步号指首次观测该步至下一步之间的运行区间，第 0 步包含读档。
+移动窗口从第 2 步命令排空开始，至第 110 步首次观测为止。
+
+```sh
+node tests/search-time-check.mjs
+python3.11 -B tests/search-time.py build/standalone-src build/benchmarks/search-time
+d=build/benchmarks/search-time
+ARMY_SEARCH_TIME=1 ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_GROUND=1 ARMY_CENSUS=1 ARMY_ROSTER=1 ARMY_FIXED_CLOCK=1 ARMY_WINDOW=110 ARMY_SAVE=build/benchmarks/sov01t-zone.r2save TEST_STAGE=build/cloudflare/site MISSION=sov01t.map FOREGROUND=0 python3.11 -B tests/render-stage.py "$d/ra2.wasm" 1024x768 > "$d/run.log" 2>&1
+python3.11 -B tests/search-summary.py "$d/run.log"
+python3.11 -B tests/army-compare.py build/benchmarks/flat-cell-pair/base.log "$d/run.log" --logs
+```
+
+与 b53a31bc 固定时钟对照的 110 步存活 E2 编号和坐标摘要逐步相同。
+下表只使用诊断版同一次运行内部的时间比例，不比较两次运行的吞吐量。
+
+| 区间 | 步数 | Wasm 秒 | 搜索秒 | 搜索占比 | 搜索外 Wasm 毫秒/步 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 全移动窗口 | 108 | 169.685 | 91.717 | 54.05% | 721.93 |
+| 步号除以 8 余 2 | 14 | 63.028 | 40.444 | 64.17% | 1613.18 |
+| 其余 | 94 | 106.657 | 51.273 | 48.07% | 589.19 |
+
+184,157 次搜索中，183,355 次返回非空，耗时 90.480 秒。802 次空结果共耗时
+1.237 秒，其中 1.234 秒集中在第 2 步。123,648 次搜索在同一步内有过相同
+起终点，仅 50,052 次的发起对象也相同。对象相同仍不能保证地图占位和通行
+条件不变。仅处理失败重试无法解决后续周期峰值。应继续拆分搜索之外的移动
+开销，尤其是每八步出现的那批工作。移动窗口另有 13.745 秒耗在宿主调用中。
