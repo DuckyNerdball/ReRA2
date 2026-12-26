@@ -90,3 +90,6 @@ python3 tools/serve-stage.py ../dev-site --port 8945
 node tests/briefing-browser.mjs 1024x768 8940 all02s.map
 node tests/briefing-browser.mjs 1024x768 8940 all02umd.map
 ```
+
+开发构建可加 `--profile-names` 保留 Wasm 函数名，供 Chrome CPU 采样使用。
+函数名包含内部实现信息，采样模块只在本机使用。发布构建不接受该选项。

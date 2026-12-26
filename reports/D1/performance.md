@@ -1099,3 +1099,25 @@ python3.11 -B tests/army-compare.py build/benchmarks/audio-delta/ra2.wasm \
 每次对照均有 110 步存活动员兵编号和位置摘要一致，单步峰值 4,094 人。
 两种改法的实际耗时都增加，均已撤回。不能从落在属性查询中的切片数推断
 这些块占用的 CPU 时间，尤其在内联执行时。
+
+### 正常时钟与 CPU 采样
+
+在 1024×768 的两个 Chrome 实例同时回放 SOV01T 万人存档，速度 4。
+发布版与启用寻路和音频循环的开发版分别测得 0.538、0.657 步/秒。
+两边第 18 步均有 4,094 名预置步兵改变位置，但第 28 步位置摘要首次不同，
+即使名单计数同为 10,035 也不能据此计算加速比。
+
+另一次正常时钟回放使用下列命令。先创建新的输出目录构建模块，再设置测试元数据。
+
+```sh
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/cpu-names --target ra2 --development --path-queries --audio-loops --profile-names -j 8
+printf '{"game":"ra2"}\n' >build/benchmarks/cpu-names/meta.json
+ARMY_CPU_OUT="$PWD/build/benchmarks/cpu-names/cpu.json" ARMY_SAVE="$PWD/build/benchmarks/sov01t-zone.r2save" TEST_STAGE=build/cloudflare/site ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_CENSUS=1 ARMY_GROUND=1 ARMY_ROSTER=1 FOREGROUND=0 MISSION=sov01t.map python3.11 -B tests/render-stage.py build/benchmarks/cpu-names/ra2.wasm 1024x768 >build/benchmarks/cpu-names/cost.log 2>&1
+```
+
+保留函数名后，所有标准 Wasm 段均与同选项的无名称开发版相同。以 2 ms 间隔请求
+Chrome 从指令队列排空后采样到回放结束，实际 162.30 秒得到 54,293 个样本。
+其中 42,420 个落在 Wasm run 内部（78.1%），2,289 个在宿主 processGuest，
+1,608 个在 now。内联路径也归入 run，无法单凭这个比例确定分派本身的耗时。
+本轮移动 0.672 步/秒，Wasm 调用 143.71 秒，像素转换与绘制合计 99.2 毫秒。
+采样后段与独立 MO 测试重叠，结果仅用于定位热点。

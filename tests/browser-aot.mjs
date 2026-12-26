@@ -339,16 +339,40 @@ try {
       throw Error('Campaign click missed '+point.join(',')+' '+hit)
     }
     if(process.env.ARMY_SAVE){
-      let seen=0
+      const cpuOutput=process.env.ARMY_CPU_OUT
+      let seen=0,sampling=false
+      if(cpuOutput){
+        await call('Profiler.enable')
+        await call('Profiler.setSamplingInterval',{interval:2000})
+      }
       const result=await until(async()=>{
         const [error,lines,done]=await evaluate(`[window.army?.error || document.querySelector('main p')?.textContent ||
           (!document.body.classList.contains('playing') && document.querySelector('[role=status]')?.textContent),
           window.army?.lines.slice(${seen})??[],window.army?.done]`)
         if(error && !error.startsWith('Loading '))throw Error(error)
         for(const line of lines){console.log(...line);seen++}
+        if(cpuOutput && !sampling && lines.some(line=>line[0]==='DRAIN')){
+          assert(!done,'movement finished before CPU sampling')
+          await call('Profiler.start')
+          sampling=true
+        }
         if(done)return evaluate('({timings:army.timings,focusLost})')
       },1800)
       if(foreground)assert(!result.focusLost)
+      if(cpuOutput){
+        assert(sampling,'missing order drain during CPU sampling')
+        const {profile:{nodes,startTime,endTime}}=await call('Profiler.stop')
+        const hits=new Map()
+        for(const {hitCount,callFrame:{url,functionName}} of nodes){
+          if(!hitCount)continue
+          const key=(url.startsWith('wasm:')||url.endsWith('.wasm')?'wasm ':'host ')+(functionName||'(anonymous)')
+          hits.set(key,(hits.get(key)??0)+hitCount)
+        }
+        const counts=[...hits].sort((a,b)=>b[1]-a[1])
+        await writeFile(cpuOutput,JSON.stringify({durationMs:(endTime-startTime)/1000,counts})+'\n',{flag:'wx'})
+        console.log('CPU',JSON.stringify(counts.slice(0,12)))
+        assert(counts.some(([name])=>name.startsWith('wasm ')),'no Wasm CPU samples')
+      }
       if(process.env.ARMY_PROFILE_OUT)await writeFile(process.env.ARMY_PROFILE_OUT,await evaluate('JSON.stringify(army.phases)'),{flag:'wx'})
       console.log('ARMY',JSON.stringify(result))
       return

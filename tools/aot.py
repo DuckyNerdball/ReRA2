@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -200,6 +200,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             paths.append(ROOT/'web/expand565.cpp')
             exports = exports + ['rgbaBuffer','convertPairs']
         objects = list(pool.map(compile_one, paths))
+        if profile_names:
+            flags.append('--profiling-funcs')
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
                         '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=656MB' if omega else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
                         '-o',Path(tmp)/'debug.wasm'],check=True)
