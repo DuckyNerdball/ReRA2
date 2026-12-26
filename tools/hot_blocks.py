@@ -197,6 +197,42 @@ DETACH_MISS = (ARMY_TRACES[-2] + (0x6d2ed6,) + (0x6d2ed0,0x6d2ed6)*7 + ARMY_TRAC
 DETACH_DIGEST = '05ed917f4efe7be469ae1f3430ee0cb2d869b7471853b35edbd9e9c95f082c83'
 
 
+PATH_CHECK = ARMY_TRACES[0]
+PATH_DIGEST = '43f21d8d0fa4b0f177aa1950bddefb5a3c355972fed78282893f578db99910a4'
+
+
+def path_check(bodies):
+    if not set(PATH_CHECK) <= bodies.keys():
+        return ''
+    source = ''.join(bodies[pc] for pc in PATH_CHECK)
+    if sha256(source.encode()).hexdigest() != PATH_DIGEST:
+        return ''
+    # All eight getter calls use the same slot and read only the object.
+    # A return address aliasing either read region could change later calls.
+    return """
+static inline bool path_check(X86 *c) {
+    const uint32_t obj=c->r[5], sp=c->r[4];
+    if(obj==c->r[6] || sp<0x10004 || sp>GUEST_SIZE)return false;
+    auto separate=[sp](uint32_t a,uint32_t n){
+        return a>=0x10000 && a<=GUEST_SIZE-n && (a>=sp || a+n<=sp-4);
+    };
+    if(!separate(obj,0x5ac) || rd32(obj+0x588))return false;
+    const uint32_t vt=rd32(obj);
+    if(!separate(vt,0x170) || rd32(vt+0x16c)!=0x594770)return false;
+    const uint32_t kind=rd32(obj+0x98);
+    switch(kind){
+        case 0xffffffff: case 7: case 8: case 9: case 17:
+        case 11: case 25: case 5: return false;
+    }
+    wr32(sp-4,0x5035e6);
+    c->r[0]=kind; c->r[1]=obj; c->r[2]=vt;
+    hot_005035e6(c);
+    hot_00503603(c);
+    return true;
+}
+"""
+
+
 def detach_miss(bodies):
     if not set(DETACH_MISS) <= bodies.keys():
         return ''
@@ -311,7 +347,7 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             raise ValueError('changed dispatch helper '+name)
         helpers.append(f'#define {name}(c,t) ((c)->eip=(t))')
     functions, cases, outgoing = [], [], {}
-    detach = {}
+    guarded = {}
     for name, pcs in parts.items():
         text = (src/name).read_text()
         (work/name).write_text(replace_once(text,'#include <setjmp.h>', '\n'.join(helpers)))
@@ -319,8 +355,8 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in DETACH_MISS:
-                detach[pc] = body
+            if pc in DETACH_MISS or pc in PATH_CHECK:
+                guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
             for trace in ARMY_TRACES:
@@ -343,13 +379,15 @@ def specialize(src, parts, main, kit, work, hot=HOT):
         (work/'main.cpp').write_text(main)
         return
     cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
-    fast = detach_miss(detach)
-    if fast:
+    for trace, emit in ((DETACH_MISS, detach_miss), (PATH_CHECK, path_check)):
+        fast = emit(guarded)
+        if not fast:
+            continue
         functions.append(fast)
-        head, last = DETACH_MISS[0], DETACH_MISS[-1]
-        budget = len(DETACH_MISS)
+        head, last = trace[0], trace[-1]
+        budget = len(trace)
         index = cases.index(f'case {head}: L{head}:')+1
-        cases.insert(index, f'if(i<={8192-budget} && detach_miss(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
+        cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')

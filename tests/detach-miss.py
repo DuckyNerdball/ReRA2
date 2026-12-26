@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
-from hot_blocks import DETACH_MISS, detach_miss
+from hot_blocks import DETACH_MISS, PATH_CHECK, detach_miss, path_check
 
 src = ROOT/'build/standalone-src/src/ra2/main'
 bodies = {}
 for file, pcs in json.loads((src/'manifest.json').read_text()).items():
-    selected = set(pcs).intersection(DETACH_MISS)
+    selected = set(pcs).intersection(DETACH_MISS + PATH_CHECK)
     if not selected:
         continue
     text = (src/file).read_text()
@@ -21,6 +21,10 @@ for file, pcs in json.loads((src/'manifest.json').read_text()).items():
         bodies[pc] = text[start:text.index('\n}', start)+2]
 fast = detach_miss(bodies)
 assert fast and not detach_miss({}) and not detach_miss({**bodies, DETACH_MISS[0]: 'changed'})
+
+path = path_check(bodies)
+assert path and not path_check({}) and not path_check({**bodies, PATH_CHECK[0]: 'changed'})
+fast += path
 
 prefix = r'''
 #include <cassert>
@@ -43,13 +47,51 @@ void recomp_return(X86*){}
 void recomp_jump(X86*c,uint32_t t){c->eip=t;}
 #define recomp_call recomp_jump
 #define recomp_shim_call recomp_jump
+#define hot_005035e6 fn_005035e6
+#define hot_00503603 fn_00503603
 #define hot_006ecc17 fn_006ecc17
 '''
 reference = 'void original(X86*c){\n' + '\n'.join(
     f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in DETACH_MISS) + '\n}'
+reference += '\nvoid path_original(X86*c){\n' + '\n'.join(
+    f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in PATH_CHECK) + '\n}'
 checks = r'''
 int main(){
     const uint32_t sp=0xc00000, obj=0x840000, table=0x810000, target=0x920000;
+    wr32(obj,table);
+    wr32(table+0x16c,0x594770);
+    wr32(obj+0x5a8,target);
+    X86 entry={{1,2,3,4,sp,obj,target,8},0x503453,1,1,1,1,1,1};
+    auto fallback=[](X86 state){
+        X86 original=state;
+        uint32_t a=state.r[4]-4, saved=rd32(a);
+        assert(!path_check(&state));
+        assert(!memcmp(&original,&state,sizeof(X86)) && rd32(a)==saved);
+    };
+    for(uint32_t kind: {5u,7u,8u,9u,11u,17u,25u,0xffffffffu}){
+        wr32(obj+0x98,kind);
+        fallback(entry);
+    }
+    for(uint32_t kind: {0u,1u,6u,10u,16u,18u,24u,26u,0xfffffffeu}){
+        wr32(obj+0x98,kind);
+        for(unsigned byte=0;byte<256;byte++){
+            wr32(target+0xc14,byte);
+            X86 a=entry,b=entry;
+            wr32(sp-4,0xaaaaaaaa);
+            path_original(&a);
+            uint32_t expected=rd32(sp-4);
+            wr32(sp-4,0xaaaaaaaa);
+            assert(path_check(&b));
+            assert(!memcmp(&a,&b,sizeof(X86)) && rd32(sp-4)==expected);
+        }
+    }
+    for(uint32_t addr: {obj+0x99,table+0x16e}){
+        X86 state=entry; state.r[4]=addr+4; fallback(state);
+    }
+    X86 self=entry; self.r[6]=obj; fallback(self);
+    wr32(obj+0x588,1); fallback(entry); wr32(obj+0x588,0);
+    wr32(table+0x16c,0x594771); fallback(entry); wr32(table+0x16c,0);
+    wr32(obj+0x98,0); wr32(obj+0x5a8,0);
     wr32(0xac0d64,0x800000);
     wr32(0x800000+12,obj);
     wr32(obj,table);
@@ -100,4 +142,4 @@ with TemporaryDirectory() as tmp:
     exe = file.with_suffix('')
     subprocess.run(['c++','-std=c++17','-O2',file,'-o',exe],check=True)
     subprocess.run([exe],check=True)
-print('Detach: original registers, flags, stack bytes, branch and alias fallbacks OK')
+print('Path and detach: original registers, flags, stack bytes, branch and alias fallbacks OK')
