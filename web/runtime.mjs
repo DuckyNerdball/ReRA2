@@ -60,8 +60,8 @@ function display(container,session,signal,settings) {
     const dirty=update(bytes,pitch,area)
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
-      session.sample?.()
     }
+    session.sample?.(dirty)
   }
   const ui=()=>session.desktops.get(2)
   function target() {
@@ -130,7 +130,21 @@ async function execute({parent,child},session,files,signal) {
     session.desktops.set(meta.launcher?1:2,host.ui)
     if (!meta.launcher && session.report) {
       const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
-      session.sample=()=>session.report(host.get(address))
+      // Attribute only waits from the single-player frame pacer. Other
+      // threads also call Sleep, and requested delay is not elapsed time.
+      const returns=meta.game==='ra2'?[0x540b32,0x540b39]:[0x55e332,0x55e339]
+      let presents=0,sleeps=0,requestedMs=0
+      session.waitSample=()=>{
+        if (returns.includes(host.get(x.stack()))) {
+          sleeps++
+          requestedMs+=host.arg(0)
+        }
+      }
+      session.sample=dirty=>{
+        presents++
+        if (dirty) session.report({tick:host.get(address),presents,sleeps,requestedMs,
+          width:dirty[2],height:dirty[3]})
+      }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
@@ -146,6 +160,7 @@ async function execute({parent,child},session,files,signal) {
       }
       const pc=x.run(session.now()), name=meta.imports[pc]
       if (!meta.launcher && name==='user32.dll!PeekMessageA') session.campaignPoll?.()
+      if (!meta.launcher && name==='kernel32.dll!Sleep') session.waitSample?.()
       if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
       if (meta.launcher && name==='kernel32.dll!CreateProcessA') {
         if (host.str(host.arg(1)).toLowerCase()!==child.meta.executable.toLowerCase()) throw Error('启动目标不匹配')
@@ -186,7 +201,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
   }
   if (location.hash==='#measure') {
-    session.report=tick=>container.dispatchEvent(new CustomEvent('primary-update',{detail:tick,bubbles:true}))
+    session.report=detail=>container.dispatchEvent(new CustomEvent('primary-update',{detail,bubbles:true}))
   }
   if (campaign) await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)

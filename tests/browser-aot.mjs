@@ -137,7 +137,8 @@ try {
       }
       if(${duration}) requestAnimationFrame(observePaint)
       document.addEventListener('primary-update',e=>{
-        if(e.detail>0 && e.detail<100000) framesSeen.push([e.detail,performance.now()])
+        const {tick}=e.detail
+        if(tick>0 && tick<100000) framesSeen.push([tick,performance.now(),e.detail])
       })`)
     const point=await until(()=>evaluate(`(()=>{
       const card=document.querySelectorAll('section')[${profile==='yuri'?1:0}]
@@ -150,6 +151,22 @@ try {
       const r=button.getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
     })()`))
+    await evaluate(`window.loadTimes={}
+      document.addEventListener('click',()=>loadTimes.click=performance.now(),{once:true,capture:true})
+      const node=document.querySelector('main')
+      const observer=new MutationObserver(records=>{
+        for(const {target} of records) {
+          const event=target.dataset?.event
+          if(event && !(event in loadTimes)) loadTimes[event]=performance.now()
+        }
+      })
+      observer.observe(node,{attributes:true,attributeFilter:['data-event'],subtree:true})
+      document.addEventListener('primary-update',e=>{
+        if(e.detail.tick>0 && e.detail.tick<100000 && !loadTimes.field) {
+          loadTimes.field=performance.now()
+          observer.disconnect()
+        }
+      })`)
     await click(point)
     let previous,start
     const frames=await until(async()=>{
@@ -165,6 +182,11 @@ try {
       if(duration && (!samples[start] || samples.at(-1)[1]-samples[start][1]<duration)) return
       if(samples.at(-1)[0]>=samples[0][0]+10) return samples.slice(start)
     },360)
+    const times=await evaluate('loadTimes')
+    const field=times.field
+    const chosen=times['press:1770']??times['press:1772']??times['press:1771']
+    console.log('LOAD',JSON.stringify({profile,mission,clickToField:field-times.click,
+      choiceToField:field-chosen,clickToMenu:times['dialog:226']-times.click}))
     if(profiling) {
       const {profile:{nodes}}=await call('Profiler.stop')
       const costs=new Map()
@@ -186,7 +208,12 @@ try {
       const intervals=sampled.slice(1).map(([,t],i)=>t-sampled[i][1]).sort((a,b)=>a-b)
       const median=intervals[Math.floor(intervals.length/2)]
       const rafHz=median?1000/median:null
+      const delta=key=>frames.at(-1)[2][key]-frames[0][2][key]
+      const ticks=frames.at(-1)[0]-frames[0][0]
       console.log('TIMING',JSON.stringify({profile,mission,elapsed,changes:frames.length,foreground,visible,rafHz,rafCount:sampled.length,
+        ticks,ticksPerSecond:1000*ticks/elapsed,presents:delta('presents'),
+        pacerSleeps:delta('sleeps'),requestedMs:delta('requestedMs'),
+        tinyUpdates:frames.slice(1).filter(([, ,d])=>d.width<=64 && d.height<=64).length,
         changedAtRafPerSecond:1000*changes.size/elapsed,
         updatesPerSecond:1000*gaps.length/elapsed,p95:gaps[Math.ceil(gaps.length*.95)-1],
         worst:gaps.at(-1),late:gaps.filter(x=>x>1000/120).length,distinctAtRaf:changes.size}))
