@@ -2,7 +2,7 @@
 
 ## 本地独立 Wasm 验证包
 
-本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包跳过视频。
+本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，其他过场视频仍跳过。
 
 ```sh
 node tools/audit-stage.mjs build/local-standalone --all-choices --offline
@@ -11,7 +11,7 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 
 在 Chrome 打开 [本机入口](http://127.0.0.1:8940/)，选择版本和战役。无需原版安装目录或运行时编译器。浏览器需要支持 WebAssembly 和 OPFS。停止服务可按 Ctrl+C。
 
-首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。Mental Omega 尚未安装。运行时默认等比铺满浏览器，F10 中可返回启动页。
+首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。本机已检测到 Mental Omega 3.3.0 和 3.3.6 补丁，当前运行时尚不支持 Ares。运行时默认等比铺满浏览器，F10 中可返回启动页。
 
 在游戏卡片下选择 **Download offline**。等待 **Play offline** 出现后，可在同一 Chrome 用户配置中从原网址断网打开。两个版本分别下载，启动时优先进入最近安装的一版，再从封面切换。请保持域名和端口相同。清除站点数据会同时删除本地存档，请先导出。详见[离线验证](reports/D4/README.md)。
 
@@ -21,12 +21,15 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 - [逐关记录](reports/campaign.csv)、[地图](reports/D3/README.md)和[存档](reports/S1/README.md)分别跟踪开局、计分和跨进程恢复。任务通关与连续衔接仍未验收。
 - [性能实测](reports/D1/performance.md)未达到所有场景 120 FPS。当前目录不作为公开发布版本。
 
-当前使用 `build/direct-ra2` 和 `build/direct-yuri`。本次抽测 RA2 三关和 Yuri 两关，另 35 关沿用旧版菜单记录。`--all-choices` 只核对菜单完整性，`--all-openings` 仍要求每关都在当前版本验证。保留原始构建 `build/final-ra2` 和 `build/next-yuri`。启动模块和主程序的源码分别在各包的 `launcher/src` 和 `src` 下。复现时使用下方工具链，先复制到新目录，避免覆盖已验证模块。资源树单独生成。
+当前使用 `build/drag-ra2` 和 `build/drag-yuri`。本次抽测 RA2 三关和 Yuri 两关，另 35 关沿用旧版菜单记录。`--all-choices` 只核对菜单完整性，`--all-openings` 仍要求每关都在当前版本验证。保留原始构建 `build/final-ra2` 和 `build/next-yuri`。启动模块和主程序的源码分别在各包的 `launcher/src` 和 `src` 下。复现时使用下方工具链，先复制到新目录，避免覆盖已验证模块。资源树单独生成。
 
 ```sh
-python3 tools/stage.py build/recheck build/direct-ra2 build/direct-yuri --release local1 \
+python3 tools/stage.py build/recheck build/drag-ra2 build/drag-yuri --release local1 \
   --evidence reports/D2/final.jsonl --evidence reports/D2/direct.jsonl \
-  --traces build/direct-logs --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri
+  --evidence reports/D2/drag.jsonl --traces build/drag-logs \
+  --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri \
+  --previews build/map-previews --menu-clip build/menu-yuri.webm \
+  --mo-dirs ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch
 ```
 
 本地核对清单位于 `build/r2-inventory.json`，包含 82 个对象的完整键、大小、SHA-256 及游戏内引用路径，合计 912,288,873 字节。清单仅供本地复核。重新打包后用以下命令生成新的清单，输出路径应在站点目录外且尚不存在。
@@ -34,6 +37,8 @@ python3 tools/stage.py build/recheck build/direct-ra2 build/direct-yuri --releas
 ```sh
 node tools/audit-stage.mjs build/local-standalone --offline --all-choices --inventory build/r2-inventory-new.json
 ```
+
+本地服务运行时可执行 `node tools/check-ranges.mjs build/r2-inventory.json http://127.0.0.1:8940/`，逐段核对 HTTP 206、范围、长度、编码和完整对象 SHA-256。本机 359 个请求全部通过。此检查会读取全部 912,288,873 字节。仅在资源已获授权并上传后，才可将地址替换为自己的 HTTPS 站点进行同源验收。
 
 Cloudflare 未连接。后续仅对拥有分发授权的资源操作。资源目录为 `build/local-standalone/objects/`，对象键保留 `objects/sha256/` 前缀。网页通过同源路径读取，要求 HTTP 206 且返回正确的 Content-Range。请勿上传整个构建目录、生成代码或个人文件。
 
