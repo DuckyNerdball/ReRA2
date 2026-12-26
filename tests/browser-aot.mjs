@@ -272,7 +272,7 @@ try {
           window.army?.lines.slice(${seen})??[],window.army?.done]`)
         if(error && !error.startsWith('Loading '))throw Error(error)
         for(const line of lines){console.log(...line);seen++}
-        if(done)return evaluate('({top:army.top,total:army.total,timings:army.timings,focusLost})')
+        if(done)return evaluate('({timings:army.timings,focusLost})')
       },1800)
       if(foreground)assert(!result.focusLost)
       console.log('ARMY',JSON.stringify(result))

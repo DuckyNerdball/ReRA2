@@ -14,7 +14,19 @@ export async function restoreArmy(files,session) {
   if(save!=='sov01t.sav')throw Error('Expected isolated SOV01 test save')
   files.saves=saved
   const results=window.army={lines:[],slices:{},frame:0}
-  let move
+  let move,start
+  function record(...args){
+    results.lines.push(args)
+    if(args[0]==='START')start=args[1]
+    if(args[0]==='DRAIN')results.lines.push(['ISSUE steps/s',1000*(args[1]-start)/args[3]])
+    if(args[0]==='START'||args[0]==='DRAIN'||args[0]==='POST steps/s'){
+      const phase={'START':'setup','DRAIN':'orders','POST steps/s':'movement'}[args[0]]
+      const top=Object.entries(results.slices).sort((a,b)=>b[1]-a[1]).slice(0,16)
+      const total=Object.values(results.slices).reduce((a,b)=>a+b,0)
+      results.lines.push(['SLICES',phase,JSON.stringify({top,total})])
+      results.slices={}
+    }
+  }
   session.measureArmy=(host,x,pc,frame)=>{
     if(!frame || frame>=100000 || results.done)return
     if(pc===0x20504){
@@ -23,12 +35,10 @@ export async function restoreArmy(files,session) {
     }
     if(frame===results.frame)return
     results.frame=frame
-    move??=movement(host,frame,10000,(...args)=>results.lines.push(args))
+    move??=movement(host,frame,10000,record)
     if(move(frame)){
       results.done=true
       results.timings={...session.timings}
-      results.top=Object.entries(results.slices).sort((a,b)=>b[1]-a[1]).slice(0,16)
-      results.total=Object.values(results.slices).reduce((a,b)=>a+b,0)
     }
   }
   return campaignRequest('ra2',{save})
