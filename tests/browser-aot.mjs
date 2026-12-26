@@ -389,6 +389,12 @@ try {
       const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').at(-1))")
       assert(modules.includes(process.env.EXPECT_MODULE),'expected campaign module was not requested')
     }
+    if(process.env.LOAD_PROFILE==='1')console.log('STARTUP',JSON.stringify(await evaluate(`(()=>{
+      const top=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,12)
+      const {slices,imports}=window.loadProfile
+      return {first:framesSeen[0][2],slices:top(slices),imports:top(imports),
+        total:Object.values(slices).reduce((a,b)=>a+b,0)}
+    })()`)))
     const times=await evaluate('loadTimes')
     const field=times.field
     const chosen=Object.entries(times).find(([key])=>key.startsWith('battle:'))?.[1]

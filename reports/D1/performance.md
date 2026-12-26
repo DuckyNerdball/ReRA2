@@ -272,3 +272,12 @@ python3 tests/render-stage.py build/benchmarks/sov01t-hot.wasm 1024x768
 继续游戏。两次均检查带摘要的专用模块请求。普通第一关 1024×768、速度 4，
 开局及恢复后分别为 31.21 和 31.17 步/秒。点击到战场分别为 18.14 和 14.28 秒。
 恢复仅对无 Mod 且通过版本校验、元数据标记为 sov01t.map 的战役存档启用。
+
+### SOV01T 加载采样
+
+用 `LOAD_PROFILE=1 MISSION=sov01t.map REVISIT=resume SAMPLE_MS=1200 python3 tests/render-stage.py build/benchmarks/loading/debug.wasm 1024x768`
+在临时副本中统计首个模拟步前的切片退出和导入调用。新开局和继续游戏均频繁经过
+0x674f04 等相邻翻译块。将其加入内联调度，保留原始指令与切片预算。
+无头 Chrome 各一次，新开局从 17.95 降至 16.61 秒，继续游戏从 14.42 降至
+12.66 秒。对应 Wasm 时间从 12.32 和 8.21 秒降至 10.08 和 5.71 秒。
+这些是带采样开销的加载时间，不代表游戏中的模拟速度。

@@ -24,7 +24,8 @@ ARMY_HOT = {
 # SOV01 object removal walks the abstract object list. The infantry handler
 # calls each base implementation. Guard every virtual call and return by
 # the EIP computed by the translated block, including uncommon receivers.
-DETACH_RANGES = (
+ARMY_RANGES = (
+    (0x674ea0,0x674fef),  # Common to fresh and resumed SOV01 loading.
     (0x4c8460,0x4c86c9), (0x501cb0,0x501cd8), (0x636ba0,0x636be9),
     (0x6d2d10,0x6d3038), (0x468a70,0x468a8a),
 )
@@ -38,7 +39,7 @@ DETACH_EDGES = {
 def army_blocks(parts):
     points = set(DETACH_EDGES) | set(DETACH_EDGES.values())
     return ARMY_HOT | {pc for pcs in parts.values() for pc in pcs
-                       if pc in points or any(a<=pc<b for a,b in DETACH_RANGES)}
+                       if pc in points or any(a<=pc<b for a,b in ARMY_RANGES)}
 
 
 # Yuri ALL07SMD, sampled at translated block slice boundaries during redraw.

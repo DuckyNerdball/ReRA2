@@ -28,7 +28,7 @@ python3 tools/stage.py build/recheck build/drag-ra2 build/drag-yuri --release lo
   --evidence reports/D2/final.jsonl --evidence reports/D2/direct.jsonl \
   --evidence reports/D2/drag.jsonl --traces build/drag-logs \
   --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri \
-  --sov01-module build/benchmarks/detach/debug.wasm --previews build/map-previews --menu-clip build/menu-yuri.webm \
+  --sov01-module build/benchmarks/loading/debug.wasm --previews build/map-previews --menu-clip build/menu-yuri.webm \
   --mo-dirs ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch
 ```
 

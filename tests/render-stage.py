@@ -37,6 +37,19 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('runtime.mjs','launcher.mjs','startup.mjs'):
         (stage/name).unlink()
         shutil.copyfile(Path('web')/name,stage/name)
+    if os.environ.get('LOAD_PROFILE')=='1':
+        runtime=stage/'runtime.mjs'
+        marker='      if (stats) stats.wasmMs+=performance.now()-begin'
+        text=runtime.read_text()
+        if text.count(marker)!=1:
+            raise ValueError('unrecognized dispatch loop')
+        runtime.write_text(text.replace(marker,marker+"""
+      if(stats && !host.get(address)){
+        const profile=window.loadProfile??={slices:{},imports:{}}
+        const counts=pc===0x20504?profile.slices:profile.imports
+        const key=pc===0x20504?x.last().toString(16):name
+        counts[key]=(counts[key]??0)+1
+      }"""))
     if os.environ.get('ARMY_SAVE'):
         if game!='ra2' or movies or os.environ.get('MISSION')!='sov01t.map' or os.environ.get('OFFLINE_TEST_DIR'):
             raise ValueError('use a disposable RA2 SOV01T profile')
