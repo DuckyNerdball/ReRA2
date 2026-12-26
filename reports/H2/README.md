@@ -96,3 +96,15 @@ Adjacent ranges are joined and the last partial block is preserved. These
 are observed transfer lists, not complete dependencies for offline play.
 The runtime still fetches uncached ranges on demand. Keep the object store
 intact. Stage generation rejects missing traces and mismatched Wasm hashes.
+
+### Merged-build browser retry
+
+Both second missions passed using the merged standalone Wasm, an empty
+profile, no video archives and the stage transport. Both F10 checks passed.
+The samples count changed primary updates, including the initial change.
+Rates use the intervals between those changes. Neither sample meets 120 FPS.
+
+| Cold visit | Requests | Total bytes | Object requests | Object bytes | Objects | Simulation ticks | Updates | ms | Updates/s |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| [RA2](ra2-next-all02s.json) | 267 | 166336498 | 229 | 101054921 | 49 | 1–25 | 30 | 780.7 | 37.15 |
+| [YR](yuri-all02umd.json) | 627 | 241036189 | 589 | 170775625 | 29 | 1–15 | 16 | 601.4 | 24.94 |
