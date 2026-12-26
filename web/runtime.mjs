@@ -120,7 +120,19 @@ function display(container,session,signal,settings) {
       ui().post(box.hwnd,0x200,0,(session.mouseY-box.y)<<16|(session.mouseX-box.x)&65535)
     }
   }
-  container.addEventListener('pointerleave',stopScroll,{signal})
+  // A fast exit may skip the final pointermove. Preserve the edge while
+  // the game has focus, but never feed another instance or a dialog.
+  container.addEventListener('pointerleave',e=>{
+    if(e.pointerType!=='mouse' || e.buttons || session.sync || !document.hasFocus() ||
+       document.querySelector('dialog[open]'))return stopScroll()
+    const rect=container.getBoundingClientRect()
+    if(e.clientX>rect.left && e.clientX<rect.right-1 &&
+       e.clientY>rect.top && e.clientY<rect.bottom-1)return stopScroll()
+    if(ui() && !target()?.items)pointer({type:'pointermove',pointerType:'mouse',
+      clientX:e.clientX,clientY:e.clientY,buttons:0,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey})
+  },{signal})
+  window.addEventListener('keydown',e=>{if(e.key==='Escape')stopScroll()},{signal})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScroll()},{signal})
   window.addEventListener('blur',stopScroll,{signal})
   canvas.addEventListener('blur',stopScroll,{signal})
   canvas.addEventListener('pointercancel',()=>mouseState(session.keys,{buttons:0}),{signal})

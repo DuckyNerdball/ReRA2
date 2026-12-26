@@ -53,6 +53,8 @@ async function scrollBattle(game) {
     await until(()=>tick>=settled)
     const before=image(),at=tick
     move(y)
+    if(y!==r.top+r.height/2)canvas.parentElement.dispatchEvent(new PointerEvent('pointerleave',{
+      pointerType:'mouse',clientX:r.left+r.width/2,clientY:y<r.top+10?-2:innerHeight+2}))
     await until(()=>tick>=at+8)
     center()
     return offset(before,image())
