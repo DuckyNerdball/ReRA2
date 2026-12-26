@@ -1,3 +1,4 @@
+import {key as mountKey} from './files.mjs'
 import {configureMatch} from './skirmish.mjs'
 import {themeRead} from './options.mjs'
 import {gdi} from './gdi.mjs'
@@ -15,6 +16,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const now = session.now ?? (()=>performance.now())
   const cwd = 'C:\\Game'
   const exe = executable.toUpperCase()
+  const commandLine = !launcher && session.omega ? exe+' -CD -SPEEDCONTROL' : exe
   const offset = x.initGuest(entry, launcher || !x.guestCapacity ? 224 : 320)
   const mem = new Uint8Array(x.memory.buffer,offset,x.guestCapacity?.() ?? (224<<20))
   mem.set(image,base)
@@ -31,6 +33,11 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   }
   const view = new DataView(mem.buffer,mem.byteOffset,mem.length)
   const str = p => new TextDecoder().decode(mem.subarray(p,mem.indexOf(0,p)))
+  function widePath(p){
+    let path=''
+    for(;view.getUint16(p,true);p+=2)path+=String.fromCharCode(view.getUint16(p,true))
+    return path
+  }
   const put = (p,v) => view.setUint32(p,v,true)
   const get = p => view.getUint32(p,true)
   for (const slot of Object.keys(imports)) put(+slot,+slot)
@@ -38,7 +45,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const dcState={},storageState={}
   const regions = new Map(), released = new Map()
   let filter = 0
-  const environment = new Map()
+  const environment = new Map(), folders = new Set()
   const registry = session.registry ??= new Registry()
   const mutexes = new Map()
   const timers = new Map()
@@ -56,6 +63,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   // Keep the DLL, DirectDraw surfaces (64..128 MiB) and thread stacks separate.
   const lowLimit=server?.base??0x4000000, highLimit=mem.length-(32<<20)
   let afterDLL=server ? server.base+session.server.byteLength : 0x4000000
+  if(session.omega && !launcher)afterDLL=0x3200000
   function alloc(size, alignment=16) {
     const length=Math.ceil(Math.max(size,1)/16)*16
     // A large MIX allocation can strand the rest of the low heap.
@@ -210,15 +218,45 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       }
       return x.reply(p,4)
     }
+    case 'kernel32.dll!SetProcessAffinityMask':
+      // Single-threaded Wasm provides only processor zero.
+      if(arg(0)!==0xffffffff || arg(1)!==1){t.error=87;return x.reply(0,2)}
+      return x.reply(1,2)
+    case 'kernel32.dll!GetCurrentProcessId': return x.reply(1,0)
+    case 'kernel32.dll!GetCurrentProcess': return x.reply(-1,0)
+    case 'kernel32.dll!InitializeSListHead':
+      mem.fill(0,arg(0),arg(0)+8)
+      return x.reply(0,1)
+    case 'kernel32.dll!InterlockedFlushSList': {
+      const head=get(arg(0))
+      put(arg(0),0)
+      if(head)put(arg(0)+4,(get(arg(0)+4)+65536)&0xffff0000)
+      return x.reply(head,1)
+    }
+    case 'kernel32.dll!InitializeCriticalSectionAndSpinCount':
+      mem.fill(0,arg(0),arg(0)+24)
+      put(arg(0)+4,-1)
+      put(arg(0)+20,arg(1))
+      return x.reply(1,2)
+    case 'kernel32.dll!GetProcessHeap':
+      heaps.add(0x20a00)
+      return x.reply(0x20a00,0)
+    case 'kernel32.dll!GetStartupInfoW':
     case 'kernel32.dll!GetStartupInfoA':
       mem.fill(0,arg(0),arg(0)+68)
       put(arg(0),68)
       return x.reply(0,1)
     case 'kernel32.dll!GetStdHandle':
       return x.reply(0,1)
+    case 'kernel32.dll!GetCommandLineW': {
+      const p=alloc(2*(commandLine.length+1))
+      for(let i=0;i<commandLine.length;i++)view.setUint16(p+2*i,commandLine.charCodeAt(i),true)
+      view.setUint16(p+2*commandLine.length,0,true)
+      return x.reply(p,0)
+    }
     case 'kernel32.dll!GetCommandLineA':
     case 'kernel32.dll!GetEnvironmentStrings': {
-      const bytes = new TextEncoder().encode(name.endsWith('LineA') ? exe : 'TEMP=C:/TEMP')
+      const bytes = new TextEncoder().encode(name.endsWith('LineA') ? commandLine : 'TEMP=C:/TEMP')
       const p = alloc(bytes.length+2)
       mem.set(bytes,p)
       return x.reply(p,0)
@@ -233,12 +271,18 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       return x.reply(0,0)
     case 'kernel32.dll!SetHandleCount': return x.reply(arg(0),1)
     case 'kernel32.dll!FreeEnvironmentStringsA': return x.reply(1,1)
+    case 'kernel32.dll!GetModuleFileNameW':
     case 'kernel32.dll!GetModuleFileNameA': {
       if (arg(0) && arg(0)!==base && arg(0)!==server?.base) throw Error('unknown module')
       const bytes = new TextEncoder().encode(cwd+String.fromCharCode(92)+(arg(0)===server?.base?server.name:exe))
       const n = Math.min(bytes.length,arg(2))
-      mem.set(bytes.subarray(0,n),arg(1))
-      if (n<arg(2)) mem[arg(1)+n]=0
+      if(name.endsWith('W')){
+        for(let i=0;i<n;i++)view.setUint16(arg(1)+2*i,bytes[i],true)
+        if(n<arg(2))view.setUint16(arg(1)+2*n,0,true)
+      }else{
+        mem.set(bytes.subarray(0,n),arg(1))
+        if(n<arg(2))mem[arg(1)+n]=0
+      }
       return x.reply(n,3)
     }
     case 'kernel32.dll!FindResourceA': {
@@ -248,6 +292,15 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     }
     case 'kernel32.dll!LoadResource': return x.reply(arg(1),2)
     case 'kernel32.dll!LockResource': return x.reply(arg(0),1)
+    case 'kernel32.dll!LoadLibraryExW':
+    case 'kernel32.dll!GetModuleHandleW': {
+      const load=name.endsWith('ExW')
+      if(!load && !arg(0))return x.reply(base,1)
+      const path=widePath(arg(0))
+      if(/^kernel32(\.dll)?$/i.test(path))return x.reply(0x20000,load?3:1)
+      t.error=126
+      return x.reply(0,load?3:1)
+    }
     case 'kernel32.dll!GetModuleHandleA':
       if (arg(0)) {
         const dll = new TextDecoder().decode(mem.subarray(arg(0),mem.indexOf(0,arg(0)))).toLowerCase()
@@ -255,6 +308,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
         throw Error('named module '+dll)
       }
       return x.reply(base,1)
+    case 'kernel32.dll!IsValidCodePage': return x.reply(Number([1252,437].includes(arg(0))),1)
     case 'kernel32.dll!GetACP': return x.reply(1252,0)
     case 'kernel32.dll!GetOEMCP': return x.reply(437,0)
     case 'kernel32.dll!GetCPInfo':
@@ -292,14 +346,14 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       if (arg(0)===0x20600 && proc==='DllGetVersion') { imports[0x20604]='comctl32.dll!DllGetVersion'; return x.reply(0x20604,2) }
       if (attached && arg(0)===server.base && Object.hasOwn(server.exports,proc))
         return x.reply(server.exports[proc],2)
-      if (arg(0)!==0x20000 || !['IsProcessorFeaturePresent','GetDiskFreeSpaceExA'].includes(proc)) throw Error('procedure '+proc)
+      if (arg(0)!==0x20000 || !['IsProcessorFeaturePresent','GetDiskFreeSpaceExA'].includes(proc)) {t.error=127;return x.reply(0,2)}
       const address = proc==='IsProcessorFeaturePresent'?0x20100:0x20104
       imports[address]='kernel32.dll!'+proc
       return x.reply(address,2)
     }
     case 'kernel32.dll!IsProcessorFeaturePresent':
-      if (arg(0)>1) throw Error('unsupported CPU feature')
-      return x.reply(0,1)
+      // The MO translation models scalar SSE in the guest XMM register bank.
+      return x.reply(Number(!!session.omega && arg(0)===6),1)
     case 'kernel32.dll!SetUnhandledExceptionFilter': {
       const old = filter
       filter = arg(0)
@@ -362,6 +416,23 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       if (!--obj.refs) session.named.delete(obj.label)
       mutexes.delete(arg(0))
       return x.reply(1,1)
+    case 'user32.dll!MessageBoxA':
+      throw Error(str(arg(2))+' '+str(arg(1)))
+    case 'user32.dll!MessageBoxW':
+      throw Error(widePath(arg(2))+' '+widePath(arg(1)))
+    case 'kernel32.dll!CreateDirectoryW': {
+      let path
+      try{path=mountKey(widePath(arg(0)))}catch{t.error=3;return x.reply(0,2)}
+      if(folders.has(path)){t.error=183;return x.reply(0,2)}
+      if(path.includes('/') && !folders.has(path.slice(0,path.lastIndexOf('/')))){t.error=3;return x.reply(0,2)}
+      folders.add(path)
+      return x.reply(1,2)
+    }
+    case 'kernel32.dll!GetCurrentDirectoryW':
+      if(arg(0)<=cwd.length)return x.reply(cwd.length+1,2)
+      for(let i=0;i<cwd.length;i++)view.setUint16(arg(1)+2*i,cwd.charCodeAt(i),true)
+      view.setUint16(arg(1)+2*cwd.length,0,true)
+      return x.reply(cwd.length,2)
     case 'kernel32.dll!GetCurrentDirectoryA':
       if (arg(0)<=cwd.length) return x.reply(cwd.length+1,2)
       mem.set(new TextEncoder().encode(cwd),arg(1))
@@ -392,9 +463,10 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       if (arg(1)) environment.set(str(arg(0)).toUpperCase(),str(arg(1)))
       else environment.delete(str(arg(0)).toUpperCase())
       return x.reply(1,2)
+    case 'kernel32.dll!CreateFileW':
     case 'kernel32.dll!CreateFileA': {
       const write=!!(arg(1)&0x40000000), disposition=arg(4)
-      const path=str(arg(0))
+      const path=name.endsWith('W')?widePath(arg(0)):str(arg(0))
       if (!write && disposition!==3 || disposition<1 || disposition>5) {
         t.error=87
         return x.reply(-1,7)
@@ -491,6 +563,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       const a=view.getBigUint64(arg(0),true), b=view.getBigUint64(arg(1),true)
       return x.reply(a<b?-1:a>b?1:0,2)
     }
+    case 'kernel32.dll!GetSystemTimeAsFileTime':
     case 'ole32.dll!CoFileTimeNow':
       view.setBigUint64(arg(0),fileTime(new Date()),true)
       return x.reply(0,1)

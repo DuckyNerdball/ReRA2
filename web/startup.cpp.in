@@ -74,7 +74,11 @@ void spawnThread(uint32_t slot, uint32_t id, uint32_t entry, uint32_t param,
 }
 void setGuestCapacity(uint32_t);
 uint8_t *initGuest(uint32_t entry, uint32_t requestedMiB) {
+#ifdef RECOMP_OMEGA
+    const uint32_t size = 640u << 20;
+#else
     const uint32_t size = (requestedMiB == 320 ? 320u : 224u) << 20;
+#endif
     setGuestCapacity(size);
 #if RECOMP_STATIC_GUEST_ARENA
     // The module is instantiated once per guest. Its BSS starts zeroed.

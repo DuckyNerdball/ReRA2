@@ -41,7 +41,21 @@ if (staged) assert.deepEqual(staged.volume,volume)
 const mounts = staged?.mounts ?? Object.entries(entries).map(([name,ranges]) =>
   [name,new Blob(ranges.map(([a,b])=>disk.slice(a,b)))])
 if (!video) for (const name of archives) mounts.push([name,new Blob([new Uint8Array(10)])])
-const files = new Files(game,mounts,await localStore(root+'/user'))
+const omega=process.env.OMEGA
+let files = new Files(game,mounts,await localStore(root+'/user'))
+const launcherFiles=files
+if(omega){
+  assert(!ra2 && !!mission!==direct)
+  const {directory}=await import('./omega-directory.mjs')
+  const {omegaContent}=await import('../web/omega-content.mjs')
+  const source=await omegaContent({base:directory(process.env.HOME+'/Downloads/MentalOmega330Mod'),
+    patch:directory(process.env.HOME+'/Downloads/MentalOmega336Patch'),yuri:mounts})
+  const choice=direct?{kind:'skirmish',map:source.maps.findIndex(m=>m.path.endsWith('/actionreaction.map')),
+    mode:'Standard',players:[{country:0,color:2},{country:3,color:1,ai:1}]}:{kind:'new',mission}
+  const prepared=await source.prepare(choice,await localStore(root+'/user'))
+  files=prepared.files
+  console.log('MO',prepared.scenario)
+}
 // The local RA2 inventory has [Intro] Play=no. Select the diagnostic
 // path explicitly in its disposable overlay without transcoding the INI.
 if (staged) await staged.prepare(files)
@@ -243,8 +257,9 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
 const gameType=Number(process.env.GAME_TYPE??1)
 const teams=!!process.env.TEAM,tournament=!!process.env.TOURNAMENT
 const testMap=tournament?174:gameType===9?29:ra2?1:23
-const testFile=process.env.RANDOM_MAP?'random01.map':tournament?'game.yrm':gameType===9?'xmp03t4.map':ra2?'mp06t2.map':'xmp06t2.map'
-if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:testMap,mode:gameType,
+const testFile=omega?'spawnmap.ini':process.env.RANDOM_MAP?'random01.map':tournament?'game.yrm':gameType===9?'xmp03t4.map':ra2?'mp06t2.map':'xmp06t2.map'
+if (direct){
+  const options={game,kind:'skirmish',map:testMap,mode:gameType,
   random:process.env.RANDOM_MAP?{seed:356,size:Number(process.env.MAP_SIZE??68),players:4,climate:'TEMPERATE',light:1,ore:5,terrain:1}:undefined,
   speed:4,credits:10000,units:5,shortGame:true,crates:false,superWeapons:false,redeploy:true,
   players:[
@@ -252,7 +267,10 @@ if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:testMa
     {country:3,color:1,ai:1,position:teams?1:-1,team:teams?1:-1},
     ...(teams && process.env.RANDOM_MAP?[{country:1,color:0,ai:2,team:0}]:[]),
     ...(tournament?[0,3,4,5,6,7].map((color,i)=>({country:i,color,position:i+2,ai:1,team:i%2})):[])
-  ]})
+  ]}
+  if(omega)session.match=(await import('../web/skirmish.mjs')).skirmishRequest(game,options)
+  else await installCampaign(files,session,options)
+}
 const stream=process.env.ARMY_STREAM==='1'
 if(stream)assert(loadSave && ra2 && process.env.CONSCRIPTS==='10000')
 const stress=process.env.CONSCRIPTS && await import('./conscript.mjs')
@@ -261,7 +279,12 @@ if(stress) {
   if(mission)await stress.prepareConscripts(files,Number(process.env.CONSCRIPTS),process.env.ARMY_EXACT==='1',
     process.env.ARMY_GROUND_FILE && JSON.parse(readFileSync(process.env.ARMY_GROUND_FILE)))
 }
-if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
+if(omega){
+  session.omega=true
+  if(direct)session.match.omega=true
+  else session.battle={slot:'ALL1',difficulty:1}
+}
+else if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || pauseTest || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
   // verified portable package in the launcher.
@@ -333,7 +356,13 @@ async function execute(dir) {
   const x = new WebAssembly.Instance(new WebAssembly.Module(file('debug.wasm')),{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}}).exports
   x._initialize?.()
   if(pair?.pointer && !meta.launcher)x.enablePeerFeedback()
-  const host = startup(x,meta,file('pe.bin'),files,session)
+  const host = startup(x,meta,file('pe.bin'),meta.launcher?launcherFiles:files,session)
+  if(omega && !meta.launcher){
+    const {attachOmega}=await import('../web/omega-runtime.mjs')
+    const extension=JSON.parse(readFileSync(omega+'/meta.json'))
+    const data=readFileSync(omega+'/data.bin')
+    console.log('Ares initialized',await attachOmega(x,host,meta,{extension,data},session.now))
+  }
   if (!meta.launcher) events.push('imports','entry:'+'0x'+meta.entry.toString(16))
   if (!meta.launcher) extra=extensions(dir,x.memory,host.mem.byteOffset,meta.imports,host.ui.callbacks)
   session.desktops.set(meta.launcher?1:2,host.ui)
@@ -353,7 +382,7 @@ async function execute(dir) {
   let sampledFrame, pathPrevious
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const before=profile && move && performance.now()
-    const pc = x.run(tick)
+    const pc=x.run(tick)
     if(profile && move)profile(pc===0x20504?hex(x.last()):meta.imports[pc],host.get(frameAddress),performance.now()-before)
     if (sync && (startCommand||pair.battle&&seeds.length===2)) {
       const pending=sync()
@@ -565,7 +594,8 @@ async function execute(dir) {
     assert(workers.has('kernel32.dll!ReleaseMutex'))
     assert(workers.has('kernel32.dll!Sleep'))
   }
-  if (nonzero) {
+  if(omega && !meta.launcher)assert(nonzero && frames>0,'MO produced no visible frames')
+  if (nonzero && !omega) {
     assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,7),['window','ddraw','primary','frame'])
     if (video) assert(session.copied>0,'missing Bink copy')
     else {
@@ -573,7 +603,7 @@ async function execute(dir) {
       assert(ra2 ? archives.every(name=>!entries[name]) : session.skipped,'missing skip')
     }
   }
-  if (frames) assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,6),['window','ddraw','primary'])
+  if (frames && !omega) assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,6),['window','ddraw','primary'])
   if (scripted) {
     if (direct) {
       assert(scenarioProbe,'expected selected scenario')
@@ -588,7 +618,7 @@ async function execute(dir) {
         assert.equal(host.get(base+196),1)
         if(match.random)assert.equal(host.get(base+200),0)
       }
-      assert.deepEqual([28,36,48,56,60,68,100,132].map(n=>host.get(base+n)),[testMap,10000,2,5,match.players.length-1,1,3,1])
+      assert.deepEqual([28,36,48,56,60,68,100,132].map(n=>host.get(base+n)),[omega?0:testMap,10000,2,5,match.players.length-1,1,3,1])
       assert.deepEqual([42,43,ra2?168:232,41].map(n=>host.mem[base+n]),[1,0,1,0])
     } else if (loadSave) {
       assert(seen.has('ole32.dll!StgOpenStorage') && scenarioProbe,'missing guest load')

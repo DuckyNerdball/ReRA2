@@ -1,25 +1,17 @@
 // Local read-only integration check. No game programs are executed.
 import assert from 'node:assert/strict'
 import {openAsBlob} from 'node:fs'
-import {readFile,readdir} from 'node:fs/promises'
+import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {omegaContent} from '../web/omega-content.mjs'
 
 const [base=join(homedir(),'Downloads/MentalOmega330Mod'),patch=join(homedir(),'Downloads/MentalOmega336Patch'),
   fixture='build/drag-yuri']=process.argv.slice(2).filter(v=>v!=='--all-maps')
-function directory(root){
-  return {kind:'directory',async *values(){
-    for(const item of await readdir(root,{withFileTypes:true})){
-      const path=join(root,item.name)
-      if(item.isDirectory())yield {...directory(path),name:item.name}
-      if(item.isFile())yield {kind:'file',name:item.name,getFile:()=>openAsBlob(path)}
-    }
-  }}
-}
+import {directory} from './omega-directory.mjs'
 const assets=await openAsBlob(join(fixture,'assets.bin'))
 const {entries}=JSON.parse(await readFile(join(fixture,'mount.json')))
-const yuri=['language.mix','langmd.mix','ra2.mix','ra2md.mix','multimd.mix'].map(name=>{
+const yuri=['ra2.tlb','blowfish.tlb','language.mix','langmd.mix','ra2.mix','ra2md.mix','multimd.mix'].map(name=>{
   const [[start,end]]=entries[name]
   return [name,assets.slice(start,end)]
 })
@@ -47,8 +39,8 @@ for(const m of missions){
 const {files}=await prepare({kind:'new',mission:'AREDDAWN'},store)
 assert.equal(files.base.get('expandmo97.mix').size,301654753)
 assert.equal(files.base.get('expandmo95.mix').size,326735460)
-assert.equal(files.base.get('ra2md.mix'),yuri[3][1])
-assert.ok(!files.base.has('multimd.mix') && ![...files.base.keys()].some(k=>/\.(dll|exe)$/.test(k)))
+assert.equal(files.base.get('ra2md.mix'),new Map(yuri).get('ra2md.mix'))
+assert.ok(files.base.get('multimd.mix')===files.base.get('multimo.mix') && ![...files.base.keys()].some(k=>/\.(dll|exe)$/.test(k)))
 assert.deepEqual(await files.find('*.sav'),[])
 await files.commitSave('slot.sav',new TextEncoder().encode('mo'))
 assert.equal(await db.get('mo/slot.sav').text(),'mo')
@@ -96,7 +88,7 @@ if(process.argv.includes('--all-maps')){
   assert.equal(built,708)
   console.log(built,'single-player maps merged')
 }
-await assert.rejects(omegaContent({...input,yuri:yuri.slice(1)}),/language.mix/)
+await assert.rejects(omegaContent({...input,yuri:yuri.filter(([name])=>name!=='language.mix')}),/language.mix/)
 controller.abort()
 await assert.rejects(prepare(choice,store),{name:'AbortError'})
 console.log(missions.length,'mission configs,',maps.length,'map paths,',prepared,'single-player modes and save isolation OK')

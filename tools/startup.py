@@ -52,7 +52,7 @@ def virtual_entries(image,code,bodies,span=256):
             yield target
 
 
-def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=None, incremental=False):
+def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=None, incremental=False, emit=translate_block):
     kit.RESUMABLE_STACKS = True
     engine = kit.Translator(image, set(), SimpleNamespace(eager_flags=True, x87_direct=True))
     image.md.detail = True
@@ -137,7 +137,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
                 if ins.operands[0].type == cs.x86.X86_OP_IMM:
                     edges.add(ins.operands[0].imm)
         if pc not in result:
-            result[pc] = '\n'.join(translate_block(kit, engine, run))
+            result[pc] = '\n'.join(emit(kit, engine, run))
         todo.extendleft(int(t,16) for t in re.findall(r"TAIL_FN[(]([0-9a-f]+)[)]", result[pc]))
     return result
 

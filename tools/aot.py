@@ -127,6 +127,11 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
+    omega = (src/'extension.cpp').is_file() and (dest/'license_ares.txt').is_file()
+    if omega:
+        if static_arena:
+            raise ValueError('MO requires the large dynamic arena')
+        flags.append('-DRECOMP_OMEGA=1')
     if fast_yuri and (fast_ra2 or not static_arena):
         raise ValueError("Yuri hot dispatch requires its own static arena build")
     if static_arena:
@@ -194,7 +199,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             exports = exports + ['rgbaBuffer','convertPairs']
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
-                        '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
+                        '-sINITIAL_HEAP=16MB' if static_arena else '-sINITIAL_HEAP=656MB' if omega else '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
                         '-o',Path(tmp)/'debug.wasm'],check=True)
         (Path(tmp)/'debug.wasm').replace(dest/'debug.wasm')
 

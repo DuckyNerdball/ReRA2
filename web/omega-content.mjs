@@ -3,7 +3,7 @@
 import {Files, key, sessionFiles} from './files.mjs'
 
 const game='mental-omega'
-const inherited=['language.mix','langmd.mix','ra2.mix','ra2md.mix']
+const inherited=['ra2.tlb','blowfish.tlb','language.mix','langmd.mix','ra2.mix','ra2md.mix']
 const archives=['expandmo95.mix','expandmo96.mix','expandmo97.mix','expandmo99.mix',
   'mapsmo03.mix','movmo03.mix','multimo.mix']
 const allowed=/^(?:version|resources\/gameoptions\.ini|ini\/(?:battleclient|mentalomegamaps)\.ini|ini\/(?:game options|map code)\/[\w -]+\.ini|mapsmo\/[\w -]+\/[\w -]+\.map)$/
@@ -14,7 +14,7 @@ const integer=(value,max)=>{
   return value
 }
 
-async function collect(source,signal,onlyYuri=false){
+export async function collect(source,signal,onlyYuri=false){
   const result=new Map()
   async function add(path,file){
     signal?.throwIfAborted()
@@ -164,6 +164,9 @@ export async function omegaContent({base,patch,yuri,signal}){
   const mounts=[]
   for(const path of inherited)mounts.push([path,await read(retail,path,signal)])
   for(const path of archives)mounts.push([path,await read(['expandmo97.mix','expandmo99.mix'].includes(path)?update:data,path,signal)])
+  for(const [name,file] of [...mounts]){
+    if(archives.includes(name))mounts.push([name.replace("mo","md"),file])
+  }
   const battle=await parse(update,'ini/battleclient.ini')
   const catalog=await parse(update,'ini/mentalomegamaps.ini')
   const options=await parse(update,'resources/gameoptions.ini')

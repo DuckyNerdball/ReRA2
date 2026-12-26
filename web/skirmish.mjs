@@ -36,13 +36,13 @@ export function configureMatch(x,mem,get,put,match) {
   const s=ra2?0xa3d298:0xa8b238, saved=ra2?0xa3d3d4:0xa8b3c4
   const table=ra2?0xa3d8dc:0xa8b8cc
   const {map,mode,credits,units,speed,players,shortGame,crates,superWeapons,redeploy}=match
-  if (get(s)!==5 || map>=get(table+12)) throw Error("Map catalog mismatch")
-  const row=get(get(table)+map*4)
-  const name=match.random?new TextEncoder().encode('RANDOM01.MAP\0'):mem.slice(row+88,mem.indexOf(0,row+88)+1)
+  if (get(s)!==5 || (match.omega?0:map)>=get(table+12)) throw Error("Map catalog mismatch")
+  const row=get(get(table)+(match.omega?0:map)*4)
+  const name=match.omega?new TextEncoder().encode('SPAWNMAP.INI\0'):match.random?new TextEncoder().encode('RANDOM01.MAP\0'):mem.slice(row+88,mem.indexOf(0,row+88)+1)
   if (name.length<2 || name.length>256) throw Error('Unknown map')
   mem.set(name,table+20)
   mem.set(name,get(s-8)+(ra2?0x83c:0x125c))
-  for (const [i,offset,value] of [[0,24,mode],[4,28,map],[8,48,6-speed],[12,36,credits],[16,56,units]]) {
+  for (const [i,offset,value] of [[0,24,mode],[4,28,match.omega?0:map],[8,48,6-speed],[12,36,credits],[16,56,units]]) {
     put(s+offset,value)
     put(saved+i,value)
   }
