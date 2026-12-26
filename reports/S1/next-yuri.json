@@ -1,0 +1,22 @@
+{
+  "game": "yuri",
+  "build": "next-yuri",
+  "wasmSha256": "d80e502bb5099ab18978ea08ef4709a441ecd66670712aed804dd0ba38991312",
+  "driver": "tests/save-roundtrip.mjs",
+  "missions": [
+    {"mission":"all01umd.map","slot":"all01umd.sav","packageBytes":1141277,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all02umd.map","slot":"all02umd.sav","packageBytes":1731109,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all03umd.map","slot":"all03umd.sav","packageBytes":1337885,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all04dmd.map","slot":"all04dmd.sav","packageBytes":1293854,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all05umd.map","slot":"all05umd.sav","packageBytes":1169444,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all06umd.map","slot":"all06umd.sav","packageBytes":961569,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"all07smd.map","slot":"all07smd.sav","packageBytes":1734685,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov01umd.map","slot":"sov01umd.sav","packageBytes":1156125,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov02smd.map","slot":"sov02smd.sav","packageBytes":1384986,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov03umd.map","slot":"sov03umd.sav","packageBytes":1017373,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov04dmd.map","slot":"sov04dmd.sav","packageBytes":1141285,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov05umd.map","slot":"sov05umd.sav","packageBytes":1869346,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov06lmd.map","slot":"sov06lmd.sav","packageBytes":879645,"identical":true,"firstTick":1,"lastTick":11},
+    {"mission":"sov07tmd.map","slot":"sov07tmd.sav","packageBytes":1554461,"identical":true,"firstTick":1,"lastTick":11}
+  ]
+}

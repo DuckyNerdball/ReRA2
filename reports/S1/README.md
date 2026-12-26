@@ -43,7 +43,7 @@ GAME=yuri MEDIA=skip SKIRMISH=1 LOAD_SAVE="本地自动档路径" ../RecompCore/
 ```sh
 node tests/save-roundtrip.mjs build/next-ra2
 node tests/save-roundtrip.mjs build/next-ra2 all02s.map
-node tests/save-roundtrip.mjs build/ready-yuri all02umd.map
+node tests/save-roundtrip.mjs build/next-yuri all02umd.map
 node tests/save-roundtrip.mjs build/ready-yuri
 ```
 
@@ -51,5 +51,9 @@ node tests/save-roundtrip.mjs build/ready-yuri
 - YR 遭遇战保存 save0029.sav，原档 772096 字节。双进程测试的 .r2save 包为 772615 字节，暂停计数始终为 348，读回后从 348 推进到 358。
 - RA2 遭遇战的 ready-ra2 构建在 0x5ff63f → 0x53b530 缺少保存面板路径。核对 0x53b857 的 EDX 回调赋值后，使用同一批翻译源码、D2 诊断钩子和独立目录补译 0x53b530 与 0x4b9b90 两批，共 85 块。暂停计数始终为 360，保存 save2833.sav 共 881152 字节。在另一空目录中将本地原档封装后导入，未扩编的 ready-ra2 成功从 360 推进到 370。
 - 合入这 85 块后，依次在只读 next-ra2 包复测遭遇战和战役，两项均通过完整双进程测试。遭遇战 save0822.sav 封装后为 881158 字节，暂停和恢复首帧均为 360，随后推进至 370。战役 all02s.sav 封装后为 987670 字节，恢复后从 1 推进至 11。两组导入前后的存档包均逐字节一致。
+
+## 尤里版全部战役自动档
+
+[逐关结果](next-yuri.json) 与 [D2 开局记录](../D2/next.jsonl) 中的尤里版 Wasm 摘要和任务清单一致。对 next-yuri 的盟军 7 关、苏军 7 关逐一重新开局并保存，14/14 通过。每关分别在空目录导入本次生成的自动档，包字节完全相同，恢复首帧均为 1，随后推进至 11。未修改测试判定或补译模块。上方命令中的 all02umd.map 可替换为结果表中任一 mission。记录的字节数包含封装清单和校验值，独立对局的存档内容与大小可能不同。
 
 本地复测未覆盖发布版浏览器实际战场、中途战役任务触发进度、单位和队列对比、恢复后再次保存、跨端双向迁移或 MO。
