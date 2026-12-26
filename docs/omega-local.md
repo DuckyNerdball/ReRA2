@@ -34,12 +34,13 @@ python3.11 tools/serve-stage.py build/omega-site --port 8993
 
 ```sh
 PORT=8993 node tests/omega-browser.mjs campaign
+PORT=8993 node tests/omega-browser.mjs campaign SBLEED
 PORT=8993 node tests/omega-browser.mjs skirmish
 ```
 
 ## 验证范围
 
-浏览器检查盟军第一关和标准地图 Action Reaction 是否能推进到第 30 步。
+浏览器检查盟军第一关、苏军第一关和标准地图 Action Reaction 是否能推进到第 30 步。
 当前遭遇战使用固定的单个电脑对手。该测试不覆盖完整通关、联机、存读档或其他模式。
 meta.json 中的 unsupported 记录仍未翻译的指令入口。若遇到未覆盖的调用，运行时仍报告地址。
 

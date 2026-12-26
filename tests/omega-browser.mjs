@@ -1,6 +1,6 @@
 import {runChrome} from './rtc-chrome.mjs'
 
-async function play(mode){
+async function play(mode,mission){
   const q=s=>document.querySelector(s)
   let tick=0
   const deadline=performance.now()+330000
@@ -18,7 +18,7 @@ async function play(mode){
   })
   q('section:not([hidden]) .'+mode).click()
   const select=q('.missions[open] .directory select')
-  const choice=[...select.options].find(o=>mode==='campaign'?o.value==='AREDDAWN':/Action.*Reaction/i.test(o.text))
+  const choice=[...select.options].find(o=>mode==='campaign'?o.value===mission:/Action.*Reaction/i.test(o.text))
   if(!choice)throw Error('MO fixture unavailable')
   select.value=choice.value
   select.onchange()
@@ -27,5 +27,5 @@ async function play(mode){
   return {mode,map:choice.text,tick}
 }
 const mode=process.argv[2]??'skirmish'
-console.log(await runChrome('('+play+')('+JSON.stringify(mode)+')',
+console.log(await runChrome('('+play+')('+JSON.stringify(mode)+','+JSON.stringify(process.argv[3]??'AREDDAWN')+')',
   'http://127.0.0.1:'+(process.env.PORT??8940)+'/#measure',360000))
