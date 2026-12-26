@@ -26,7 +26,7 @@ async function run(game,directory,installed) {
     view.style.cssText='position:absolute;top:0;left:'+i*49+'%;transform-origin:top left;transform:scale(.35)'
     view.width=1024
     view.height=768
-    view.src=(installed===i?'/download':'')+'/index.html#measure'
+    view.src=(installed.includes(i)?'/download':'')+'/index.html#measure'
     const loaded=new Promise(r=>view.onload=r)
     document.body.append(view)
     await loaded
@@ -36,7 +36,7 @@ async function run(game,directory,installed) {
     doc.addEventListener('primary-update',e=>{client.frame=e.detail.tick})
     const cover=await until(()=>pick(i,'nav>button[data-game="'+game+'"]'),'covers')
     cover.click()
-    if(installed===i) {
+    if(installed.includes(i)) {
       const win=view.contentWindow
       win.showDirectoryPicker=undefined
       win.HTMLInputElement.prototype.click=function(){window.folder=this}
@@ -109,18 +109,32 @@ async function run(game,directory,installed) {
 
 const root=process.env.TEST_STAGE?pathToFileURL(process.env.TEST_STAGE+'/'):stage
 const download=process.env.TEST_DOWNLOAD && pathToFileURL(process.env.TEST_DOWNLOAD+'/site/')
+const matrix=process.argv.includes('--matrix')
+if(matrix && (!download || !process.argv.includes('--lan') || process.argv.includes('--assisted')))
+  throw Error('Use --matrix with TEST_DOWNLOAD and --lan')
 const {url,dispose}=await rtcStage(null,root,download)
 
-async function mixed(game,expression) {
+async function mixed(game,expression,count) {
   const index=JSON.parse(await readFile(new URL('versions.json',download)))
   const dir=await mkdtemp(fileURLToPath(new URL('../lan-install-',root)))
   try {
     for(const {path,digest} of index[game].required)
       await link(new URL('objects/sha256/'+digest.slice(0,2)+'/'+digest,root),dir+'/'+path)
     return await runChrome('window.matchTest='+expression+';true',url,200000,async(_,call)=>{
-      const {result}=await call('Runtime.evaluate',{expression:'new Promise(r=>{const id=setInterval(()=>{if(window.folder){clearInterval(id);r(window.folder)}},50);setTimeout(()=>{clearInterval(id);r(null)},30000)})',awaitPromise:true})
-      if(!result.objectId)throw Error('Missing installation picker')
-      await call('DOM.setFileInputFiles',{objectId:result.objectId,files:[dir]})
+      for(let picker=0;picker<count;picker++){
+        const {result}=await call('Runtime.evaluate',{expression:`new Promise(resolve=>{
+          const timeout=setTimeout(()=>{clearInterval(id);resolve(null)},30000)
+          const id=setInterval(()=>{
+            if(!window.folder)return
+            clearInterval(id)
+            clearTimeout(timeout)
+            resolve(window.folder)
+            delete window.folder
+          },50)
+        })`,awaitPromise:true})
+        if(!result.objectId)throw Error('Missing installation picker '+picker)
+        await call('DOM.setFileInputFiles',{objectId:result.objectId,files:[dir]})
+      }
       const out=await call('Runtime.evaluate',{expression:'window.matchTest',awaitPromise:true,returnByValue:true})
       if(out.exceptionDetails)throw Error(out.exceptionDetails.exception.description)
       return out.result.value
@@ -131,13 +145,18 @@ let server,directory
 try {
   if(process.argv.includes('--assisted'))directory='assisted'
   else if(process.argv.includes('--lan')) {
-    server=spawn('python3',['-B','tools/lan.py','--port','0','--allow-origin',new URL(url).origin],{stdio:['ignore','pipe','inherit']})
+    const script=matrix?fileURLToPath(new URL('../lan.py',download)):'tools/lan.py'
+    server=spawn('python3',['-B',script,'--port','0','--allow-origin',new URL(url).origin],{stdio:['ignore','pipe','inherit']})
     const [line]=await once(server.stdout,'data')
     directory=new URL(String(line).trim().split(' ').pop()).origin
   }
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
-    const installed=download && directory?(game==='ra2'?0:1):-1
-    const expression='('+run+')(...'+JSON.stringify([game,directory,installed])+')'
-    console.log(installed<0?await runChrome(expression,url,200000):await mixed(game,expression))
+    const pairs=matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
+    for(const installed of pairs){
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed])+')'
+      const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
+      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,200000)
+      console.log({host,guest,...result})
+    }
   }
 } finally {server?.kill();await dispose()}
