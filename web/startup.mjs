@@ -407,9 +407,13 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     case 'kernel32.dll!ReadFile': {
       if (arg(4)) throw Error('overlapped read')
       const file=handles.get(arg(0))
-      const data=await file.read(arg(2))
+      const dst=arg(1), length=arg(2)
+      let data=file.readCached?.(mem,dst,length)
+      if (!data) {
+        data=await file.read(length)
+        mem.set(data,dst)
+      }
       if(file.theme) themeRead(file,data,t)
-      mem.set(data,arg(1))
       put(arg(3),data.length)
       return x.reply(1,5)
     }
@@ -690,7 +694,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       return x.reply(classes.delete(arg(0))?0:0x80070057,2)
     case 'kernel32.dll!SetFilePointer': {
       const file = handles.get(arg(0))
-      const start = [0,file.tell(),await file.size()][arg(3)]
+      const origin=arg(3)
+      const start=origin===0?0:origin===1?file.tell():origin===2?await file.size():NaN
       const distance = arg(2) ? (get(arg(2))|0)*4294967296+arg(1) : arg(1)|0
       const pos = start+distance
       if (!Number.isSafeInteger(pos) || pos<0) { t.error=131; return x.reply(-1,4) }

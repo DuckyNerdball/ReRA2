@@ -82,7 +82,17 @@ export class Files {
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('offset')
     }
     return {
-      async size() { return (await current()).size },
+      async size() { return stable ? initial.size : (await current()).size },
+      // For Win32 ReadFile only. Return a view into the caller's own
+      // destination, never into our immutable read-ahead buffer.
+      readCached(target, offset, count) {
+        check(count)
+        if (!stable || pos<start || Math.min(pos+count,initial.size)>start+cache.length) return
+        const bytes=cache.subarray(pos-start,pos-start+count)
+        target.set(bytes,offset)
+        pos+=bytes.length
+        return target.subarray(offset,offset+bytes.length)
+      },
       tell() { return pos },
       seek(n) { check(n); pos = n },
       async read(n) {
