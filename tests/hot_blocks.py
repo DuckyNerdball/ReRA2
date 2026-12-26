@@ -80,6 +80,14 @@ with TemporaryDirectory() as tmp:
         assert f'if (i <= {8192-len(trace)})' in (work/'main.cpp').read_text()
         subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
         subprocess.run([work/'test'],check=True)
+    # The generic fixture exits from either block with no remaining
+    # iterations. An unused third label makes the budget non-divisible.
+    for loop in ((a,b), (a,b,rest[0]), (a,)):
+        with patch('hot_blocks.PIXEL_LOOPS', (loop,)):
+            specialize(root,{'part.cpp':list(HOT)},main,root,work)
+        assert f'while(i <= {8192-len(loop)})' in (work/'main.cpp').read_text()
+        subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+        subprocess.run([work/'test'],check=True)
     # Exercise a predicted virtual receiver, a direct return path and an
     # unexpected receiver. Runtime EIP always wins over the prediction.
     pcs=[0x6ecc07,0x501cb0]

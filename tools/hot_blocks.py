@@ -116,13 +116,22 @@ def army_blocks(parts):
 
 # Yuri ALL07SMD, sampled at translated block slice boundaries during redraw.
 # Include intermediate branch targets so pixel loops stay inside the dispatcher.
-YURI_HOT = {
-    0x4912d7,0x4912da,0x4912e4,0x494baa,0x494bb9,0x494bc9,0x494bd7,
-    0x498094,0x498098,0x4980a7,0x4980cb,0x4980e6,0x49811a,0x49811e,
-    0x498121,0x49812c,0x49812f,0x49813a,0x49813d,
+# Each list is in forward execution order, with only the loop head as
+# a backedge. Unexpected exits and smaller budgets use normal dispatch.
+PIXEL_LOOPS = (
+    (0x4912da,0x4912e4,0x4912d7),
+    (0x494bb9,0x494bc9,0x494bd7,0x494c02,0x494c15,0x494c18,0x494c25,0x494c28),
+    (0x498094,0x4980a7,0x4980cb,0x4980e6,0x49811a,0x49811e,0x498121,0x49812c,0x49812f,0x49813a,0x49813d),
+    (0x492d40,0x492d4e,0x492d53,0x492d66,0x492d71,0x492d74),
+    (0x756b29,0x756b33,0x756b56),
+    (0x7dfa93,),
+)
+
+YURI_HOT = {pc for loop in PIXEL_LOOPS for pc in loop} | {
+    0x494baa,0x498098,
     0x5657a0,0x5657b4,0x5657bb,0x5657c8,0x5657d5,
     0x568300,0x56831a,0x568324,0x56832a,0x568337,
-    0x7dfa1b,0x7dfa2d,0x7dfa3d,0x7dfa53,0x7dfa60,0x7dfa79,0x7dfa80,0x7dfa93,0x7dfabe,
+    0x7dfa1b,0x7dfa2d,0x7dfa3d,0x7dfa53,0x7dfa60,0x7dfa79,0x7dfa80,0x7dfabe,
 }
 
 
@@ -174,6 +183,25 @@ def trace_cases(trace):
     return lines + ['}']
 
 
+def pixel_cases(loop, outgoing):
+    # Reserve a conservative upper bound once per pixel. Keep all original
+    # block bodies, including guest arithmetic flags, reads and stores.
+    head = loop[0]
+    lines = [f'if (i <= {8192-len(loop)}) {{', 'do {']
+    for pos, pc in enumerate(loop):
+        if pos:
+            lines.append(f'P{pc}:')
+        lines.append(f'hot_{pc:08x}(&cpu); ++i; previous={pc};')
+        for target in sorted(outgoing[pc]):
+            if target == head:
+                lines.append(f'if(cpu.eip=={target}) continue;')
+            elif target in loop[pos+1:]:
+                lines.append(f'if(cpu.eip=={target}) goto P{target};')
+        lines.append('break;')
+    # The outer for loop increments i after continue.
+    return lines + [f'}} while(i <= {8192-len(loop)});', '--i; continue;', '}']
+
+
 def specialize(src, parts, main, kit, work, hot=HOT):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
@@ -188,7 +216,7 @@ def specialize(src, parts, main, kit, work, hot=HOT):
         if f'void {name}(X86 *c, uint32_t target) {{ c->eip = target; }}' not in main:
             raise ValueError('changed dispatch helper '+name)
         helpers.append(f'#define {name}(c,t) ((c)->eip=(t))')
-    functions, cases = [], []
+    functions, cases, outgoing = [], [], {}
     for name, pcs in parts.items():
         text = (src/name).read_text()
         (work/name).write_text(replace_once(text,'#include <setjmp.h>', '\n'.join(helpers)))
@@ -201,10 +229,14 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             for trace in ARMY_TRACES:
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
+            for loop in PIXEL_LOOPS:
+                if pc == loop[0] and hot.issuperset(loop):
+                    cases.append(loop)
             cases.append(f'hot_{pc:08x}(&cpu); previous={pc};')
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
             targets = chained_targets(body, pc, 0x6ecc07 in hot)
+            outgoing[pc] = targets
             for target in sorted(hot.intersection(targets)):
                 cases.append(f'if(i<8191 && cpu.eip=={target}) {{++i;goto L{target};}}')
             cases.append('continue;')
@@ -213,6 +245,7 @@ def specialize(src, parts, main, kit, work, hot=HOT):
     if not hot:
         (work/'main.cpp').write_text(main)
         return
+    cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')
