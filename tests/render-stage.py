@@ -86,11 +86,14 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
                 ('    const env={invoke_viij:', '    const search=meta.launcher?null:(session.search=searchTimer())\n    const env={searchEvent:search?.event,invoke_viij:'),
                 ('      const pc=x.run(session.now())', '      search?.begin(host.pool.current,begin)\n      const pc=x.run(session.now())'),
                 ('      if (stats) stats.wasmMs+=performance.now()-begin',
-                 '      if (stats) {const end=performance.now(); search.end(end); stats.wasmMs+=end-begin}'),
+                 '      if (stats) {const end=performance.now(); search.end(end,pc,host,x); stats.wasmMs+=end-begin}'),
             ):
                 if text.count(marker)!=1:
                     raise ValueError('unknown search timing boundary')
                 text=text.replace(marker,extra)
+            if os.environ.get('ARMY_OUTSIDE')=='1':
+                text=text.replace("import {searchTimer}", "import {searchTimer,outsideProfile}")
+                text=text.replace("session.search=searchTimer()", "session.search=searchTimer(undefined,outsideProfile())")
         if os.environ.get('ARMY_STEPS'):
             army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:

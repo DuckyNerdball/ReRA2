@@ -1,6 +1,6 @@
 // Only active in the instrumented browser fixture. Attribute time inside
 // x.run to the guest thread that owns each search, excluding host waits.
-export function searchTimer(now=()=>performance.now()){
+export function searchTimer(now=()=>performance.now(), outside=null){
   const active=new Map(), pairs=new Set(), owners=new Set()
   let thread, start, elapsed=0, rows=[]
   function group(i){
@@ -9,12 +9,16 @@ export function searchTimer(now=()=>performance.now()){
   function charge(t){
     const search=active.get(thread)
     if(search)search.ms+=t-start
+    else if(outside)outside.charge(thread,t-start)
     elapsed+=t-start
     start=t
   }
   return {
     begin(id,t){thread=id;start=t},
-    end(t){charge(t)},
+    end(t,pc,host,x){
+      charge(t)
+      if(outside&&!active.has(thread)&&pc===0x20504)outside.sample(thread,host,x)
+    },
     event(kind,stack,a,b,c,d){
       charge(now())
       if(kind===0){
@@ -40,11 +44,60 @@ export function searchTimer(now=()=>performance.now()){
     finish(frame){
       if(active.size)throw Error('search crossing tick boundary')
       const stats={frame,wasmMs:elapsed,success:group(0),failure:group(1)}
+      if(outside)stats.outside=outside.finish(frame)
       pairs.clear()
       owners.clear()
       rows=[]
       elapsed=0
       return stats
+    }
+  }
+}
+
+// Retain candidate return addresses only, never arbitrary guest stack data.
+// A stack hit indicates a possible caller, not a guaranteed stack frame.
+export function outsideProfile(){
+  let threads={}, seed=1
+  const buckets=[{},{}]
+  function bucket(table,id){
+    return table[id]??={samples:0,exits:new Map(),callers:new Map()}
+  }
+  function top(map){
+    return [...map].sort((a,b)=>b[1]-a[1]).slice(0,60).map(([addr,n])=>[addr.toString(16),n])
+  }
+  function hit(map,addr){map.set(addr,(map.get(addr)??0)+1)}
+  let samples=[]
+  return {
+    charge(thread,ms){
+      threads[thread.id]=(threads[thread.id]??0)+ms
+    },
+    sample(thread,host,x){
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0
+      if(seed>>>25)return
+      const sp=x.stack()>>>0, words=new Set()
+      const end=Math.min(host.mem.length,sp+512)
+      for(let p=sp;p+4<=end;p+=4){
+        const value=host.get(p)
+        if(value>=0x401000&&value<0x7a0000)words.add(value)
+      }
+      samples.push([thread.id,x.last(),words])
+    },
+    finish(frame){
+      if(frame>=2){
+        const table=buckets[Number(frame%8===2)]
+        for(const [id,exit,words] of samples){
+          const b=bucket(table,id)
+          b.samples++
+          hit(b.exits,exit)
+          for(const addr of words)hit(b.callers,addr)
+        }
+      }
+      const result={threads}
+      if(frame===109)result.profiles=buckets.map(table=>Object.fromEntries(
+        Object.entries(table).map(([id,b])=>[id,{samples:b.samples,exits:top(b.exits),callers:top(b.callers)}])))
+      threads={}
+      samples=[]
+      return result
     }
   }
 }

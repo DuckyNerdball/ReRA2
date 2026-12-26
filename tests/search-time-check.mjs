@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {searchTimer} from './search-time.mjs'
+import {searchTimer,outsideProfile} from './search-time.mjs'
 
 let clock=3
 const probe=searchTimer(()=>clock)
@@ -34,3 +34,32 @@ clock=205
 probe.event(1,200,0,1)
 probe.end(206)
 assert.deepEqual(probe.finish(9).success,{ms:4,calls:1,expanded:0,duplicates:0,sameUnit:0,limit:0})
+
+// Mixed slices charge only the prefix and suffix outside the call.
+// Duplicate words in a stack are counted at most once per sample.
+const profile=outsideProfile()
+const timer=searchTimer(()=>clock,profile)
+const main={id:1}, audio={id:3}
+timer.begin(main,100)
+clock=101
+timer.event(0,200,11,123,456,30)
+timer.end(103)
+timer.begin(audio,110)
+timer.end(114)
+timer.begin(main,120)
+clock=124
+timer.event(1,200,4,500)
+timer.end(126)
+const host={mem:new Uint8Array(32),get:p=>p<16?0x427837:0}
+const x={stack:()=>0,last:()=>0x427831}
+for(let i=0;i<1024;i++)profile.sample(main,host,x)
+const timed=timer.finish(2)
+assert.deepEqual(timed.outside.threads,{1:3,3:4})
+assert.equal(timed.success.ms,6)
+assert.equal(timed.wasmMs,13)
+const final=timer.finish(109).outside
+assert.deepEqual(final.threads,{})
+const b=final.profiles[1][1]
+assert(b.samples>0)
+assert.deepEqual(b.exits,[['427831',b.samples]])
+assert.deepEqual(b.callers,[['427837',b.samples]])
