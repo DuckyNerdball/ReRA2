@@ -19,14 +19,14 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 - [逐关记录](reports/campaign.csv)、[地图](reports/D3/README.md)和[存档](reports/S1/README.md)分别跟踪开局、计分和跨进程恢复。任务通关与连续衔接仍未验收。
 - [性能实测](reports/D1/performance.md)未达到所有场景 120 FPS。当前目录不作为公开发布版本。
 
-RA2 [框选修复](reports/D2/README.md) 使用 `build/selection-ra2`，本次抽测三关，另 23 关沿用旧版菜单记录。`--all-choices` 只核对菜单完整性，`--all-openings` 仍要求每关都在当前版本验证。保留原始构建 `build/final-ra2` 和 `build/next-yuri`。启动模块和主程序的源码分别在各包的 `launcher/src` 和 `src` 下。复现时使用下方工具链，先复制到新目录，避免覆盖已验证模块。资源树单独生成。
+RA2 [框选修复](reports/D2/README.md) 使用 `build/fast-ra2`，本次抽测三关，另 23 关沿用旧版菜单记录。`--all-choices` 只核对菜单完整性，`--all-openings` 仍要求每关都在当前版本验证。保留原始构建 `build/final-ra2` 和 `build/next-yuri`。启动模块和主程序的源码分别在各包的 `launcher/src` 和 `src` 下。复现时使用下方工具链，先复制到新目录，避免覆盖已验证模块。资源树单独生成。
 
 ```sh
-cp -R build/selection-ra2 build/rebuilt-ra2
-python3 tools/aot.py build/rebuilt-ra2 --rebuild -O2
-python3 tools/stage.py build/recheck build/selection-ra2 build/next-yuri --release local1 \
-  --evidence reports/D2/final.jsonl --evidence reports/D2/selection-ra2.jsonl \
-  --traces build/selection-logs --ra2-callback-base build/final-ra2
+cp -R build/fast-ra2 build/rebuilt-ra2
+python3 tools/aot.py build/rebuilt-ra2 --rebuild -O2 --fast-ra2
+python3 tools/stage.py build/recheck build/fast-ra2 build/next-yuri --release local1 \
+  --evidence reports/D2/final.jsonl --evidence reports/D2/fast-ra2.jsonl \
+  --traces build/fast-logs --ra2-callback-base build/final-ra2
 ```
 
 Cloudflare 未连接。后续仅对拥有分发授权的资源操作。资源目录为 `build/local-standalone/objects/`，对象键保留 `objects/sha256/` 前缀。网页通过同源路径读取，要求 HTTP 206 且返回正确的 Content-Range。请勿上传整个构建目录、生成代码或个人文件。

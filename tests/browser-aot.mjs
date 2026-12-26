@@ -193,7 +193,7 @@ try {
       if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
-      if(process.env.BOX_SELECT==='1') {
+      if(process.env.BOX_SELECT==='1' && start===undefined) {
         const tick=samples.at(-1)[0]
         if (tick<950) return
         if (dragTick===undefined) {
@@ -271,6 +271,17 @@ try {
       const rafHz=median?1000/median:null
       const delta=key=>frames.at(-1)[2][key]-frames[0][2][key]
       const ticks=frames.at(-1)[0]-frames[0][0]
+      if (elapsed>=10000) {
+        const windows=[]
+        let origin=frames[0]
+        for (const frame of frames) {
+          const ms=frame[1]-origin[1]
+          if (ms<5000) continue
+          windows.push([origin[0],frame[0],Number(((frame[0]-origin[0])*1000/ms).toFixed(2))])
+          origin=frame
+        }
+        console.log('SIMULATION [first,last,steps/s]',JSON.stringify(windows))
+      }
       console.log('TIMING',JSON.stringify({profile,mission,elapsed,changes:frames.length,foreground,visible,rafHz,rafCount:sampled.length,
         ticks,ticksPerSecond:1000*ticks/elapsed,presents:delta('presents'),
         pacerSleeps:delta('sleeps'),requestedMs:delta('requestedMs'),

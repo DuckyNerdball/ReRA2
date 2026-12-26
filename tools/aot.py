@@ -90,7 +90,7 @@ def generate(cache, src, extra=()):
     print(cache, len(pcs), 'unique blocks', flush=True)
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
     exports = EXPORTS
     if render_probe:
@@ -103,7 +103,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False):
             subprocess.run([*flags,'-c',path,'-o',obj],check=True)
             return obj
         main = src/'main.cpp'
-        if render_probe:
+        if render_probe or fast_ra2:
             # Reuse existing translation units without modifying the original
             # source package. Only the diagnostic dispatcher needs refreshing.
             pcs = sorted(pc for chunk in parts.values() for pc in chunk)
@@ -111,6 +111,13 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False):
                 raise ValueError('missing or duplicate translated blocks')
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
+        if fast_ra2:
+            from hot_blocks import specialize
+            meta = json.loads((dest/'meta.json').read_bytes())
+            if meta['game']!='ra2' or meta['launcher']:
+                raise ValueError('expected the RA2 main program')
+            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp))
+            src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
@@ -208,6 +215,7 @@ def main():
                         help='write a reusable private main-program translation trace instead of a package')
     parser.add_argument('--merge',type=Path,action='append',default=[],
                         help='additional matching trusted main-program trace or cache directory')
+    parser.add_argument('--fast-ra2',action='store_true',help='inline frequently executed RA2 guest blocks')
     parser.add_argument('--render-probe',action='store_true',help='experimental main-thread redraw entry for local measurements')
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
@@ -233,7 +241,7 @@ def main():
             return save_trace(args.cache,out)
         prepare(args.cache,out,args.merge)
     for sub in ('launcher',''):
-        compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub)
+        compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub)
 
 
 def prepare(cache,out,extra=()):

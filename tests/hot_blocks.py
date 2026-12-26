@@ -1,0 +1,59 @@
+"""Check dispatch accounting without game data."""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+from hot_blocks import HOT, specialize
+
+a,b,*rest = sorted(HOT)
+main = '''
+#include <stdint.h>
+struct X86 { uint32_t eip,remaining; };
+uint32_t recomp_frame_watch, g_dirty_count, g_watch_len, g_watch_base;
+void recomp_jump(X86 *c, uint32_t target) { c->eip = target; }
+void recomp_call(X86 *c, uint32_t target) { c->eip = target; }
+void recomp_shim_call(X86 *c, uint32_t target) { c->eip = target; }
+X86 state;
+uint32_t previous;
+#define cpu state
+int run(){
+    for (int i=0; i<8192; ++i) {
+        auto pc=cpu.eip;
+        struct Block {};
+        return pc;
+    }
+    return 0x20504;
+}
+'''
+main += f'''
+int main(){{
+    for (unsigned n=1; n<=20000; n+=7){{
+        cpu={{{a},n}};
+        unsigned count=0;
+        while (run()==0x20504){{
+            count+=8192;
+            if (count>n || cpu.remaining!=n-count || previous!={b}) return 1;
+        }}
+        if (cpu.remaining || previous!=(n%2?{a}:{b})) return 2;
+    }}
+}}
+'''
+with TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    work=root/'out'
+    work.mkdir()
+    (root/'x86.h').write_text('extern uint32_t g_watch_len;\nextern uint32_t g_dirty_count;')
+    blocks=['#include <setjmp.h>']
+    for pc in sorted(HOT):
+        target=b if pc==a else a
+        blocks.append(f'''void fn_{pc:08x}(X86 *c) {{
+    if (!--c->remaining) {{ c->eip=1; return; }}
+    recomp_jump(c, 0x{target:x}u);
+}}''')
+    (root/'part.cpp').write_text('\n'.join(blocks))
+    specialize(root,{'part.cpp':list(HOT)},main,root,work)
+    subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+    subprocess.run([work/'test'],check=True)
+print('Hot dispatch exits, previous PC and 8192-block yield OK')
