@@ -19,6 +19,7 @@ for (const game of ['ra2','yuri','mental-omega']) {
   assert.equal(cover.subarray(0,8).toString('hex'),'89504e470d0a1a0a',name)
   assert(cover.readUInt32BE(16)>0 && cover.readUInt32BE(20)>0,name)
 }
+const expectedModules=new Set()
 const objects=new Set(),inventory=new Map()
 let total=0,logical=0
 for (const game of ['ra2','yuri']) {
@@ -31,11 +32,17 @@ for (const game of ['ra2','yuri']) {
   const {menu,wasm}=profile
   assert.deepEqual(json(join(dirname(config),'mounts.json')),menu)
   const base=dirname(wasm)
-  const modules=Object.values(profile.campaignModules??{})
+  const build=base.split('/').at(-1)
+  assert.equal(dirname(config).split('/').at(-1),build)
+  assert.equal(saves.build,hash(Buffer.from([game,release,build,saves.content].join('/'))),
+    'save identity must match the active build')
+  assert(!('campaignModules' in profile || 'resumeMissions' in profile))
+  assert.equal(join(wasm),join(base,game+'.wasm'))
+  const modules=[join(base,game+'.wasm'),join(base,'launcher/debug.wasm')]
+  for(const file of modules)expectedModules.add(file)
   const clips=Object.values(profile.briefingMedia?.clips??{})
   const menus=[menu]
   if(profile.briefingMedia)menus.push(profile.briefingMedia.archive)
-  for(const path of modules)assert(dirname(path)===dirname(wasm) && /^[-\w]+\.wasm$/.test(path.slice(base.length+1)))
   for(const path of clips)assert(/^\.\/[\w-]+\.bin$/.test(path))
   const checks=json(join(base,'checksums.json'))
   const {offline,...snapshot}=versions[game]
@@ -45,6 +52,7 @@ for (const game of ['ra2','yuri']) {
     const pack=json(manifest)
     assert.equal(pack.game,game)
     assert.deepEqual(pack.profile,snapshot)
+    assert.deepEqual(Object.keys(pack.files).filter(p=>p.endsWith('.wasm')).sort(),modules.sort())
     const required=[...readdirSync(root).filter(f=>/\.(mjs|png|html)$/.test(f)),
       join(dirname(config),'config.json'),join(base,'checksums.json'),
       ...Object.keys(checks).map(file=>join(base,file)),
@@ -58,10 +66,9 @@ for (const game of ['ra2','yuri']) {
     }
     assert.equal(size,offline.size)
   }
-  const extra=new Set(modules.map(path=>path.slice(base.length+1)))
-  for (const file of [...extra,game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
+  for (const file of [game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
     const bytes=read(join(base,file))
-    if(!extra.has(file) || file===game+'.wasm' || Object.hasOwn(checks,file))assert.equal(hash(bytes),checks[file],file)
+    assert.equal(hash(bytes),checks[file],file)
     if(file.endsWith('.bin')) assert.equal(bytes.readUInt16LE(),0)
     if(file.endsWith('.wasm')) {
       const module=new WebAssembly.Module(bytes)
@@ -91,14 +98,19 @@ for (const game of ['ra2','yuri']) {
   }
   assert.equal(new Set(campaign).size,campaign.length)
   assert(campaign.every(m=>campaigns[game].includes(m)))
-  if (process.argv.includes('--all-openings')) assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())
+  if (process.argv.includes('--all-openings')) {
+    if(versions[game].workingSet)assert.equal(versions[game].workingSet,checks[game+'.wasm'])
+    assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())
+  }
   if (process.argv.includes('--all-choices')) {
     const prior=versions[game].previousOpenings
     if(prior) assert(/^[a-f0-9]{64}$/.test(prior.wasm) && prior.wasm!==checks[game+'.wasm'])
     assert.deepEqual([...campaign,...(prior?.missions??[])].sort(),[...campaigns[game]].sort())
   }
-  console.log(game,checks[game+'.wasm'],menu.mounts.length,'mounts',campaign.length,'openings')
+  console.log(game,checks[game+'.wasm'],menu.mounts.length,'mounts',campaign.length,'indexed missions')
 }
+assert.deepEqual(readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.wasm')).sort(),
+  [...expectedModules].sort(),'unexpected or missing release module')
 for (const name of readdirSync(join(root,'objects'),{recursive:true})) {
   const key=join('objects',name)
   const info=lstatSync(join(root,key))

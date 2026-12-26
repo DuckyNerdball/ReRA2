@@ -45,25 +45,24 @@ try {
   const controller = new AbortController()
   const oldFetch = globalThis.fetch
   try {
+    for(const id of ['ra2','yuri']){
+      const config={profile:id,wasm:id+'.wasm',menu:{blockSize:1,objects:{},mounts:[]},
+        campaignModules:{'all01t.map':'obsolete.wasm'}}
+      for(const campaign of [undefined,{kind:'new',game:id,mission:'all01t.map'},{kind:'load',game:id}]){
+        const seen=[]
+        globalThis.fetch=async path=>{
+          if(path==='config')return Response.json(config)
+          seen.push(path)
+          throw Error('stop at Wasm request')
+        }
+        await assert.rejects(launch({id,index:{[id]:{config:'config'}},store,campaign,
+          signal:controller.signal,run:()=>assert.fail('unexpected launch')}),/stop at Wasm request/)
+        assert.deepEqual(seen,[config.wasm])
+      }
+    }
     globalThis.fetch = async ()=>{controller.abort();return Response.json({profile:'ra2'})}
     await assert.rejects(launch({id:'ra2',index,store,signal:controller.signal,
       run:()=>assert.fail('stale session')}),{name:'AbortError'})
   } finally { globalThis.fetch = oldFetch }
   console.log('D1 directory and preferences OK')
 } finally { await rm(tmp,{recursive:true,force:true}) }
-
-const {campaignModule}=await import('../web/launcher.mjs')
-const config={profile:'ra2',wasm:'base',campaignModules:{'sov01t.map':'army','all01t.map':'intro'}}
-const load={kind:'load',game:'ra2',save:'sov01t.sav'}
-const library=(mission,mode='campaign')=>({async read(name){
-  assert.equal(name,load.save)
-  return {meta:{mode,mission}}
-}})
-assert.equal(await campaignModule(config,load,library('sov01t.map')),'base')
-config.resumeMissions=['sov01t.map']
-assert.equal(await campaignModule(config,load,library('sov01t.map')),'army')
-assert.equal(await campaignModule(config,load,library('sov01t.map','skirmish')),'base')
-assert.equal(await campaignModule(config,load,library('all01t.map')),'base')
-assert.equal(await campaignModule(config,{...load,game:'yuri'},library('sov01t.map')),'base')
-assert.equal(await campaignModule(config,{game:'ra2',kind:'new',mission:'all01t.map'}),'intro')
-await assert.rejects(campaignModule(config,load,{read(){throw Error('bad save')}}),/bad save/)

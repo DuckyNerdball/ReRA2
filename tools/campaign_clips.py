@@ -3,13 +3,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import shutil
 from tempfile import TemporaryDirectory
 
 from stage import ROOT, blob, write, refresh_offline
 
 
-def prepare(mount, root, optimized=None):
+def prepare(mount, root):
     index = json.loads((root/'versions.json').read_bytes())['ra2']
     path = root/index['config']
     config = json.loads(path.read_bytes())
@@ -43,13 +42,9 @@ def prepare(mount, root, optimized=None):
     config['briefingMedia'] = dict(mission='all01t.map',clips=clips,size=size,
         archive=dict(blockSize=config['menu']['blockSize'],objects={digest:obj},
                      mounts=[dict(path=name,size=size,digest=digest)]))
-    if optimized:
-        dest = Path(config['wasm']).with_name('campaign.wasm')
-        shutil.copyfile(optimized,root/dest)
-        config.setdefault('campaignModules',{})['all01t.map']='./'+str(dest)
     write(path,config)
     refresh_offline(root)
 
 
 if __name__=='__main__':
-    prepare(json.loads(Path(sys.argv[1]).read_bytes()),Path(sys.argv[2]),*sys.argv[3:])
+    prepare(json.loads(Path(sys.argv[1]).read_bytes()),Path(sys.argv[2]))

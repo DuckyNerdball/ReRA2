@@ -11,11 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     'ra2-launcher': ('ra2', True, {}),
     'yuri-launcher': ('yuri', True, {}),
-    'ra2': ('ra2', False, {}),
-    'yuri': ('yuri', False, {}),
-    'all01t': ('ra2', False, {'fast_ra2': True}),
-    'sov01t': ('ra2', False, {'fast_army': True}),
-    'all07smd': ('yuri', False, {'static_arena': True}),
+    'ra2': ('ra2', False, {'fast_army': True}),
+    'yuri': ('yuri', False, {'static_arena': True}),
 }
 
 

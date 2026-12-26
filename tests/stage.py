@@ -89,12 +89,20 @@ with TemporaryDirectory() as d:
           campaignModules={'mission.map':'./builds/main/campaign.wasm'},
           briefingMedia=dict(clips={'620':'./opening.bin'},archive=dict(objects={'b':dict(size=31)}))))
     (root/'opening.bin').write_bytes(b'clip')
-    (root/'builds/main/campaign.wasm').write_bytes(b'module')
+    try:
+        refresh_offline(root)
+    except ValueError as e:
+        assert 'campaign-specific' in str(e)
+    else:
+        raise AssertionError('legacy module override accepted')
+    config=json.loads((root/'config.json').read_bytes())
+    del config['campaignModules']
+    write(root/'config.json',config)
     refresh_offline(root)
     first=(root/'versions.json').read_bytes()
     refresh_offline(root)
     assert first==(root/'versions.json').read_bytes()==(root/'releases/test/index.json').read_bytes()
     pack=json.loads((root/'offline-ra2.json').read_bytes())
     assert 'offline' not in pack['profile']
-    assert set(pack['files'])=={'builds/main/checksums.json','config.json','builds/main/campaign.wasm','opening.bin'}
+    assert set(pack['files'])=={'builds/main/checksums.json','config.json','opening.bin'}
     assert json.loads(first)['ra2']['offline']['size']==43+sum((root/k).stat().st_size for k in pack['files'])

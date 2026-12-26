@@ -160,7 +160,17 @@ try {
       document.querySelector('form').requestSubmit()`)
     await until(()=>evaluate("!document.querySelector('dialog').open"))
   }
+  async function verifyModules() {
+    if(process.env.CHECK_MODULES!=='1')return
+    const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.endsWith('.wasm'))")
+    const paths=[...new Set(modules)].sort()
+    const main=paths.find(path=>path.endsWith('/'+profile+'.wasm'))
+    assert(main,'missing main Wasm: '+paths)
+    assert.deepEqual(paths,[main,main.slice(0,main.lastIndexOf('/'))+'/launcher/debug.wasm'].sort())
+    console.log('Verified modules',profile,'main and launcher')
+  }
   async function openGame() {
+    if(process.env.CHECK_MODULES==='1')await evaluate('performance.setResourceTimingBufferSize(10000)')
     const card='nav > button[data-game="'+profile+'"]'
     await click(await until(()=>evaluate(`(()=>{
       const r=document.querySelector('${card}')?.getBoundingClientRect()
@@ -386,6 +396,7 @@ try {
       }
       assert(stats.returns>0 && stats.calls-stats.returns<=1 && stats.tickChanges===0)
     }
+    await verifyModules()
     if(process.env.EXPECT_MODULE){
       const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').at(-1))")
       assert(modules.includes(process.env.EXPECT_MODULE),'expected campaign module was not requested')
@@ -493,6 +504,7 @@ try {
       assert(!['dialog:226','dialog:256','dialog:258'].includes(state))
       return tick>=30
     },150)
+    await verifyModules()
     console.log('Direct skirmish OK',await evaluate('window.tickSeen'))
   } else if (mission) await campaign()
   else await roundTrip()

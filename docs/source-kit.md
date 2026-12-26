@@ -12,8 +12,8 @@
 python3 tools/source_build.py ../source-wasm -j 5
 ```
 
-默认生成 ra2、yuri、两个 launcher 以及 all01t、sov01t、all07smd 共 7 个模块。
-可用 `--target sov01t` 单独编译，重复传入该参数可选多个目标。
+默认生成 ra2.wasm、yuri.wasm、ra2-launcher.wasm 和 yuri-launcher.wasm。每款游戏的战役、读档和遭遇战共用一个主程序。
+可用 `--target ra2` 单独编译，重复传入该参数可选多个目标。
 每个模块与 targets.json 的 SHA-256 一致才会替换输出文件。
 修改源码后可用 `--development` 将不同版本编译至单独目录。下方组装命令只接受与资源包匹配的版本。
 

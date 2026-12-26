@@ -46,8 +46,8 @@ def layout(stage):
         profile = json.loads((stage / config).read_text())
         main = relative(profile['wasm'])
         targets = {game: main, game+'-launcher': main.parent/'launcher/debug.wasm'}
-        for mission, name in profile.get('campaignModules', {}).items():
-            targets[Path(mission).stem] = relative(name)
+        if 'campaignModules' in profile or 'resumeMissions' in profile:
+            raise ValueError('expected one main Wasm per game')
         for key, path in targets.items():
             if TARGETS[key][0] != game or key in modules or path.suffix != '.wasm':
                 raise ValueError(key)

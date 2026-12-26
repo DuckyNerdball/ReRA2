@@ -34,7 +34,7 @@ class SourceKit(unittest.TestCase):
                 (src / 'main.cpp').write_text('// main')
                 (src / 'ignored.dll').write_bytes(b'ignore me')
             files = {}
-            config = dict(wasm=game+'.wasm', campaignModules={}, menu={'objects': {}})
+            config = dict(wasm=game+'.wasm', menu={'objects': {}})
             for key, (owner, launcher, _) in TARGETS.items():
                 if owner != game:
                     continue
@@ -42,8 +42,6 @@ class SourceKit(unittest.TestCase):
                 name = game+'/'+path
                 if key == game:
                     config['wasm'] = name
-                elif not launcher:
-                    config['campaignModules'][key+'.map'] = name
                 (self.wasm / (key+'.wasm')).write_bytes(key.encode())
                 files[name] = sha256(key.encode()).hexdigest()
             cfg = game+'/config.json'
@@ -68,7 +66,7 @@ class SourceKit(unittest.TestCase):
         for folder in (kit, self.data):
             self.assertFalse(any(p.suffix in ('.wasm','.dll','.exe') or p.is_symlink() for p in folder.rglob('*')))
         assemble(self.data, self.site, self.wasm)
-        self.assertEqual(len(list(self.site.rglob('*.wasm'))), 7)
+        self.assertEqual(len(list(self.site.rglob('*.wasm'))), 4)
         self.assertEqual(len(list(self.site.rglob('mounts.json'))), 2)
         with self.assertRaises(FileExistsError):
             assemble(self.data, self.site, self.wasm)
@@ -80,7 +78,7 @@ class SourceKit(unittest.TestCase):
         self.assertFalse(self.site.exists())
 
     def test_corrupt(self):
-        (self.wasm/'sov01t.wasm').write_bytes(b'wrong')
+        (self.wasm/'ra2.wasm').write_bytes(b'wrong')
         with self.assertRaises(ValueError):
             assemble(self.data, self.site, self.wasm)
         self.assertFalse(self.site.exists())
