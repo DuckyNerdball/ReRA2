@@ -30,6 +30,8 @@ def directory():
     rev = dict(revision=room['revision'], room=key)
     assert call(2, 'transfer', player=room['players'][0]['id'], **rev)['error'] == 'stale'
     assert call(1, 'ready', ready=True, **rev)['room']['players'][0]['ready']
+    call(2, 'ready', ready=True, **rev)
+    assert call(1, 'start', **rev)['error'] == 'stale'
     for i in range(3, 9):
         room = call(i, 'join', room=key, name=f'P{i}')['room']
     assert not any(p['ready'] for p in room['players'])
@@ -40,6 +42,69 @@ def directory():
     store.expire(time.monotonic()+lan.LEASE+1)
     assert not call(2)['rooms']
     print('Directory: isolation, capacity, authorization, revisions, host expiry OK')
+
+
+def duel(game):
+    store = lan.Directory()
+    build = 'a' * 64
+
+    def call(n, op='list', **fields):
+        return store.dispatch(dict(op=op, token=f'{n:032x}', game=game, **fields), '127.0.0.1')
+
+    def invalid(op, **fields):
+        try:
+            call(1, op, **fields)
+        except ValueError:
+            return
+        raise AssertionError(op)
+
+    for value in (None, 'a'*63, 'A'*64, build+'a'):
+        invalid('create', name='A', title='Test', build=value)
+    if game == 'mental-omega':
+        invalid('create', name='A', title='Test', build=build)
+        return
+
+    key = call(1, 'create', name='A', title='Test', build=build)['room']['id']
+    summary, = call(2)['rooms']
+    assert summary['capacity'] == 2 and summary['build'] == build
+    assert call(2, 'join', name='B', room=key)['error'] == 'build'
+    assert call(2, 'join', name='B', room=key, build='b'*64)['error'] == 'build'
+    room = call(2, 'join', name='B', room=key, build=build)['room']
+    assert call(3, 'join', name='C', room=key, build=build)['error'] == 'full'
+    rev = dict(room=key, revision=room['revision'])
+    call(1, 'ready', ready=True, **rev)
+    assert call(1, 'start', **rev)['error'] == 'stale'
+    call(2, 'ready', ready=True, **rev)
+    assert call(2, 'start', **rev)['error'] == 'stale'
+    assert call(1, 'start', room=key, revision=0)['error'] == 'stale'
+    session = call(1, 'start', **rev)['room']['session']
+    assert call(2)['room']['session'] == session
+    assert not call(3)['rooms']
+    assert call(3, 'join', name='C', room=key, build=build)['error'] == 'missing'
+    assert call(1, 'start', **rev)['error'] == 'stale'
+    assert call(2, 'ready', ready=False, **rev)['error'] == 'stale'
+    assert call(1, 'transfer', player=room['players'][1]['id'], **rev)['error'] == 'stale'
+
+    for sdp in ('', None, 'x'*16385):
+        invalid('signal', session=session, sdp=sdp, **rev)
+    wrong = ('1' if session[0] == '0' else '0') + session[1:]
+    assert call(1, 'signal', session=wrong, sdp='offer', **rev)['error'] == 'stale'
+    signal = dict(session=session, **rev)
+    assert call(3, 'signal', sdp='offer', **signal)['error'] == 'missing'
+    assert call(2, 'signal', sdp='answer', **signal)['error'] == 'stale'
+    assert 'sdp' not in call(1, 'signal', sdp='offer', **signal)['room']
+    assert call(1, 'signal', sdp='duplicate', **signal)['error'] == 'stale'
+    assert call(2)['room']['sdp'] == 'offer'
+    assert call(2, 'signal', sdp='answer', **signal)['room']['sdp'] == 'offer'
+    assert call(2, 'signal', sdp='duplicate', **signal)['error'] == 'stale'
+    assert call(1)['room']['sdp'] == 'answer'
+    assert not call(3)['rooms']
+    if game == 'ra2':
+        call(2, 'leave')
+    else:
+        store.expire(time.monotonic()+40)
+    assert not store.rooms and not call(1)['rooms']
+    print(game, 'duel: build, start, private signaling, cleanup OK')
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -111,5 +176,7 @@ def browser():
 
 if __name__ == '__main__':
     directory()
+    for game in lan.GAMES:
+        duel(game)
     if '--directory-only' not in sys.argv:
         browser()

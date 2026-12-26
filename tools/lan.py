@@ -5,7 +5,7 @@ an explicit private address, e.g. python3 tools/lan.py --bind 192.168.1.20.
 Each player runs their own launcher and selects http://192.168.1.20:8942 as
 the directory. Add --allow-origin http://127.0.0.1:9000 for another launcher.
 Plain HTTP, no account or transport security. Do not expose to the Internet.
-No file server, game traffic, compatibility negotiation or match start.
+Build-matched duels exchange WebRTC descriptions here. No files or game traffic.
 """
 import argparse
 from collections import deque
@@ -22,13 +22,15 @@ GAMES = ('ra2', 'yuri', 'mental-omega')
 CAPACITY = 8
 LEASE = 90  # Allow background tabs with once-per-minute timers.
 ORIGINS = {f'http://{host}:{port}' for host in ('127.0.0.1', 'localhost')
-           for port in (8921, 8938, 8940, 8941)}
+           for port in (8921, 8938, 8940, 8941, 8943)}
 FIELDS = {
     'list': set(),
     'create': {'name', 'title'},
     'join': {'name', 'room'},
     'ready': {'room', 'revision', 'ready'},
     'transfer': {'room', 'revision', 'player'},
+    'start': {'room', 'revision'},
+    'signal': {'room', 'revision', 'session', 'sdp'},
     'leave': set(),
 }
 
@@ -37,11 +39,19 @@ def validate(msg):
     if not isinstance(msg, dict) or msg.get('game') not in GAMES:
         raise ValueError
     op = msg.get('op')
-    if not isinstance(op, str) or op not in FIELDS or set(msg) != {'op', 'game', 'token'} | FIELDS[op]:
+    if not isinstance(op, str) or op not in FIELDS:
         raise ValueError
-    for field in ('token', 'room', 'player'):
+    fields = {'op', 'game', 'token'} | FIELDS[op]
+    if op in ('create', 'join') and msg['game'] in ('ra2', 'yuri') and 'build' in msg:
+        fields.add('build')
+    if set(msg) != fields:
+        raise ValueError
+    if op == 'signal':
+        sdp = msg['sdp']
+        if not isinstance(sdp, str) or not sdp.strip() or len(sdp.encode()) > 16 * 1024:
+            raise ValueError
+    for field, size in (('token', 32), ('room', 16), ('player', 16), ('session', 32), ('build', 64)):
         if field in msg:
-            size = 32 if field == 'token' else 16
             if not isinstance(msg[field], str) or not re.fullmatch('[a-f0-9]{%d}' % size, msg[field]):
                 raise ValueError
     for field, limit in (('name', 20), ('title', 36)):
@@ -57,7 +67,12 @@ def validate(msg):
 
 
 class Room:
-    def __init__(self, game, title):
+    def __init__(self, game, title, build=None):
+        self.build = build
+        self.capacity = 2 if build else CAPACITY
+        self.session = None
+        self.deadline = None
+        self.signals = {}
         self.game = game
         self.title = title
         self.id = secrets.token_hex(8)
@@ -73,18 +88,30 @@ class Room:
             member['ready'] = False
 
     def remove(self, tokens):
+        if self.session:
+            self.members.clear()
+            return
         for token in tokens:
             del self.members[token]
         self.changed()
 
     def summary(self):
-        return dict(id=self.id, title=self.title, host=self.members[self.host]['name'],
-                    count=len(self.members), capacity=CAPACITY)
+        result = dict(id=self.id, title=self.title, host=self.members[self.host]['name'],
+                      count=len(self.members), capacity=self.capacity)
+        if self.build:
+            result['build'] = self.build
+        return result
 
     def view(self, token):
-        return dict(self.summary(), revision=self.revision, players=[
+        result = dict(self.summary(), revision=self.revision, players=[
             dict(id=p['id'], name=p['name'], ready=p['ready'], host=k == self.host, me=k == token)
             for k, p in self.members.items()])
+        if self.session:
+            result['session'] = self.session
+            for peer, sdp in self.signals.items():
+                if peer != token:
+                    result['sdp'] = sdp
+        return result
 
 
 class Directory:
@@ -95,6 +122,9 @@ class Directory:
 
     def expire(self, now):
         for room in list(self.rooms.values()):
+            if room.session and now >= room.deadline:
+                del self.rooms[room.id]
+                continue
             expired = [k for k, m in room.members.items() if m['expires'] <= now]
             if expired:
                 room.remove(expired)
@@ -134,24 +164,39 @@ class Directory:
             if op == 'create':
                 if len(self.rooms) >= 32:
                     return {'error': 'busy'}
-                room = Room(game, msg['title'])
+                room = Room(game, msg['title'], msg.get('build'))
                 self.rooms[room.id] = room
             else:
                 room = self.rooms.get(msg['room'])
-                if not room or room.game != game:
+                if not room or room.game != game or room.session:
                     return {'error': 'missing'}
-                if len(room.members) >= CAPACITY:
+                if room.build != msg.get('build'):
+                    return {'error': 'build'}
+                if len(room.members) >= room.capacity:
                     return {'error': 'full'}
                 if any(p['name'].casefold() == msg['name'].casefold() for p in room.members.values()):
                     return {'error': 'name'}
             room.members[token] = dict(id=secrets.token_hex(8), name=msg['name'])
             room.changed()
-        elif op in ('transfer', 'ready'):
+        elif op in ('transfer', 'ready', 'start', 'signal'):
             if not room or room.id != msg['room']:
                 return {'error': 'missing'}
             if msg['revision'] != room.revision:
                 return {'error': 'stale'}
-            if op == 'ready':
+            if op == 'signal':
+                if (room.session != msg['session'] or token in room.signals
+                        or (token != room.host and room.host not in room.signals)):
+                    return {'error': 'stale'}
+                room.signals[token] = msg['sdp']
+            elif room.session:
+                return {'error': 'stale'}
+            elif op == 'start':
+                if (not room.build or token != room.host or len(room.members) != 2
+                        or not all(m['ready'] for m in room.members.values())):
+                    return {'error': 'stale'}
+                room.session = secrets.token_hex(16)
+                room.deadline = now + 40
+            elif op == 'ready':
                 room.members[token]['ready'] = msg['ready']
             else:
                 target = next((k for k, m in room.members.items() if m['id'] == msg['player']), None)
@@ -162,7 +207,7 @@ class Directory:
         if room:
             room.members[token]['expires'] = now+LEASE
             return {'room': room.view(token)}
-        return {'rooms': [r.summary() for r in self.rooms.values() if r.game == game]}
+        return {'rooms': [r.summary() for r in self.rooms.values() if r.game == game and not r.session]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -207,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 1024 or self.headers.get_content_type() != 'application/json':
+            if not 0 < length <= 24 * 1024 or self.headers.get_content_type() != 'application/json':
                 return self.respond(400)
             msg = json.loads(self.rfile.read(length).decode())
             result = self.server.directory.dispatch(msg, self.client_address[0])
