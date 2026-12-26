@@ -357,6 +357,10 @@ try {
       if(stats.large!==undefined)assert.equal(stats.returns,stats.large+stats.smallOnly+stats.unchanged)
       assert(stats.returns>0 && stats.calls-stats.returns<=1 && stats.tickChanges===0)
     }
+    if(process.env.EXPECT_MODULE){
+      const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').at(-1))")
+      assert(modules.includes(process.env.EXPECT_MODULE),'expected campaign module was not requested')
+    }
     const times=await evaluate('loadTimes')
     const field=times.field
     const chosen=Object.entries(times).find(([key])=>key.startsWith('battle:'))?.[1]
@@ -386,6 +390,11 @@ try {
       const rafHz=median?1000/median:null
       const delta=key=>frames.at(-1)[2][key]-frames[0][2][key]
       const ticks=frames.at(-1)[0]-frames[0][0]
+      if(frames[0][2].counts){
+        const counts=frames.map(f=>f[2].counts)
+        console.log('OBJECTS',JSON.stringify({first:counts[0],last:counts.at(-1),
+          peakTotal:Math.max(...counts.map(c=>c.reduce((a,b)=>a+b,0)))}))
+      }
       const largeAtRaf=new Set(sampled.map(([i])=>frames[i-start-1]?.[2].largeUpdates).filter(n=>n!==undefined))
       console.log('COST',JSON.stringify({elapsed,wasmMs:delta('wasmMs'),rgbMs:delta('rgbMs'),
         paintMs:delta('paintMs'),yieldMs:delta('yieldMs'),largeUpdates:delta('largeUpdates'),

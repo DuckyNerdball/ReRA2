@@ -281,11 +281,13 @@ async function execute({parent,child},session,files,signal) {
           requestedMs+=host.arg(0)
         }
       }
+      // DynamicVector live counts, matching the read-only observer in tools/observe.mjs.
+      const vectors=meta.game==='ra2'?[0xa35e48,0x866198,0xa40af8]:[0xa83de8,0x8b4108,0xa8eb40]
       session.sample=dirty=>{
         presents++
         session.observeRedraw?.(dirty)
         if (dirty) session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
-          width:dirty[2],height:dirty[3]})
+          counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})
       }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.

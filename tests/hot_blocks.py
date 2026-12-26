@@ -53,6 +53,11 @@ with TemporaryDirectory() as tmp:
     recomp_jump(c, 0x{target:x}u);
 }}''')
     (root/'part.cpp').write_text('\n'.join(blocks))
+    # Yuri uses the browser helper specialization without RA2 addresses.
+    specialize(root,{'part.cpp':list(HOT)},main,root,work,set())
+    assert 'hot_' not in (work/'main.cpp').read_text()
+    assert '#define recomp_jump' in (work/'part.cpp').read_text()
+    assert 'static constexpr uint32_t g_dirty_count = 0;' in (work/'x86.h').read_text()
     specialize(root,{'part.cpp':list(HOT)},main,root,work)
     subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
     subprocess.run([work/'test'],check=True)

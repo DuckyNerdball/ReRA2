@@ -15,7 +15,7 @@ def replace_once(text, before, after):
     return text.replace(before,after)
 
 
-def specialize(src, parts, main, kit, work):
+def specialize(src, parts, main, kit, work, hot=HOT):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -33,7 +33,7 @@ def specialize(src, parts, main, kit, work):
     for name, pcs in parts.items():
         text = (src/name).read_text()
         (work/name).write_text(replace_once(text,'#include <setjmp.h>', '\n'.join(helpers)))
-        for pc in sorted(HOT.intersection(pcs)):
+        for pc in sorted(hot.intersection(pcs)):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
@@ -42,11 +42,14 @@ def specialize(src, parts, main, kit, work):
             # Charge every block exactly once, including direct backedges.
             # An indirect exit or exhausted budget rejoins the ordinary loop.
             targets = {int(t,16) for t in re.findall(r'recomp_jump\(c, 0x([0-9a-f]+)u\)',body)}
-            for target in sorted(HOT.intersection(targets)):
+            for target in sorted(hot.intersection(targets)):
                 cases.append(f'if(i<8191 && cpu.eip=={target}) {{++i;goto L{target};}}')
             cases.append('continue;')
-    if len(functions)!=len(HOT) or 'for (int i=0; i<8192; ++i)' not in main:
+    if len(functions)!=len(hot) or 'for (int i=0; i<8192; ++i)' not in main:
         raise ValueError('incompatible build or dispatch budget')
+    if not hot:
+        (work/'main.cpp').write_text(main)
+        return
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')

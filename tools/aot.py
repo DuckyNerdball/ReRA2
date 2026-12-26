@@ -149,17 +149,17 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
                 raise ValueError('missing or duplicate translated blocks')
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
-        if fast_ra2:
-            from hot_blocks import specialize
+        if fast_ra2 or static_arena:
+            from hot_blocks import HOT, specialize
             meta = json.loads((dest/'meta.json').read_bytes())
-            if meta['game']!='ra2' or meta['launcher']:
+            if (fast_ra2 and meta['game']!='ra2') or meta['launcher']:
                 raise ValueError('expected the RA2 main program')
-            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp))
+            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp),HOT if fast_ra2 else set())
             src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         if peer:
             meta = json.loads((dest/'meta.json').read_bytes())
-            if meta['launcher'] or fast_ra2:
+            if meta['launcher'] or fast_ra2 or static_arena:
                 raise ValueError('expected an unmodified main translation')
             patched = move_feedback(src, parts, meta['game'], tmp)
             paths[paths.index(src/patched.name)] = patched

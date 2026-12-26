@@ -1,11 +1,11 @@
-"""Run the existing timing harness against a private, isolated RA2 module."""
+"""Run the existing timing harness against a private, isolated game module."""
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import runpy
+import sys
 from threading import Thread
 from http.server import ThreadingHTTPServer
 from contextlib import redirect_stdout
@@ -14,14 +14,19 @@ import tempfile
 source = Path('build/local-standalone')
 module = Path(sys.argv[1])
 size = sys.argv[2]
+game = os.environ.get('GAME','ra2')
+if game not in ('ra2','yuri') or json.loads((module.parent/'meta.json').read_bytes())['game']!=game:
+    raise ValueError('unexpected module profile')
 with tempfile.TemporaryDirectory(dir='build') as tmp:
     stage = Path(tmp)
     shutil.copytree(source,stage,dirs_exist_ok=True,copy_function=os.link)
-    profile = json.loads((stage/'versions.json').read_bytes())['ra2']
+    profile = json.loads((stage/'versions.json').read_bytes())[game]
     path = stage/profile['config']
     config = json.loads(path.read_bytes())
     config.pop('campaignModules',None)
     movies = os.environ.get('BRIEFING')=='1'
+    if movies and game!='ra2':
+        raise ValueError('briefing fixture requires RA2')
     if not movies:
         config.pop('briefingMedia',None)
     path.unlink()
@@ -38,12 +43,12 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         thread = Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:
-            env = dict(os.environ, LANGUAGE='en', SPEED='4', SAMPLE_MS='12000',
-                       MISSION=os.environ.get('MISSION','sov05u.map'))
+            env = dict(os.environ, LANGUAGE='en', SPEED='4', SAMPLE_MS=os.environ.get('SAMPLE_MS','12000'),
+                       MISSION=os.environ.get('MISSION','all07smd.map' if game=='yuri' else 'sov05u.map'))
             with open(os.devnull,'w') as quiet, redirect_stdout(quiet):
                 port = str(server.server_port)
                 args = (['tests/briefing-browser.mjs',size,port] if movies else
-                        ['tests/browser-aot.mjs','ra2',port,size])
+                        ['tests/browser-aot.mjs',game,port,size])
                 subprocess.run(['node',*args],env=env,check=True)
         finally:
             server.shutdown()
