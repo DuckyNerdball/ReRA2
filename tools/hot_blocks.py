@@ -116,10 +116,17 @@ def army_blocks(parts):
                        if pc in points or pc in MOVEMENT_HOT or any(a<=pc<b for a,b in ARMY_RANGES)}
 
 
-# Yuri ALL07SMD, sampled at translated block slice boundaries during redraw.
+# RA2 ALL12S edge scrolling and Yuri ALL07SMD redraw, sampled at slice boundaries.
 # Include intermediate branch targets so pixel loops stay inside the dispatcher.
 # Each list is in forward execution order, with only the loop head as
 # a backedge. Unexpected exits and smaller budgets use normal dispatch.
+RA2_PIXEL_LOOPS = (
+    (0x4744dc,0x4744e9,0x4744ec),
+    (0x4861e7,0x4861ea,0x4861f4),
+    (0x48b184,0x48b197,0x48b1bb,0x48b1d6,0x48b20a,0x48b20e,0x48b211,
+     0x48b21c,0x48b21f,0x48b22a,0x48b22d),
+)
+
 PIXEL_LOOPS = (
     (0x4912da,0x4912e4,0x4912d7),
     (0x494bb9,0x494bc9,0x494bd7,0x494c02,0x494c15,0x494c18,0x494c25,0x494c28),
@@ -579,6 +586,12 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if not AUDIO_PCS.issubset(set().union(*parts.values())):
             raise ValueError('incomplete RA2 audio loop')
         hot = hot | AUDIO_PCS
+    loops = PIXEL_LOOPS
+    if hot.issuperset(HOT | ARMY_HOT):
+        available = set().union(*parts.values())
+        rows = tuple(loop for loop in RA2_PIXEL_LOOPS if available.issuperset(loop))
+        loops += rows
+        hot = hot.union(*rows)
     use_region = path_queries and hot.issuperset(NEIGHBOR)
     traces = ARMY_TRACES
     if path_queries:
@@ -599,7 +612,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             for trace in traces:
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
-            for loop in PIXEL_LOOPS:
+            for loop in loops:
                 if pc == loop[0] and hot.issuperset(loop):
                     cases.append(loop)
             cases.append(f'hot_{pc:08x}(&cpu); previous={pc};')

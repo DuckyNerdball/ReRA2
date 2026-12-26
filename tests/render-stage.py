@@ -37,15 +37,16 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('runtime.mjs','launcher.mjs','startup.mjs','threads.mjs','rgb565.mjs'):
         (stage/name).unlink()
         shutil.copyfile(Path(os.environ.get('REPLAY_WEB','web'))/name,stage/name)
-    if os.environ.get('LOAD_PROFILE')=='1':
+    if os.environ.get('LOAD_PROFILE')=='1' or os.environ.get('FIELD_PROFILE')=='1':
         runtime=stage/'runtime.mjs'
         marker='      if (stats) stats.wasmMs+=performance.now()-begin'
         text=runtime.read_text()
         if text.count(marker)!=1:
             raise ValueError('unrecognized dispatch loop')
+        startup = '!host.get(address)' if os.environ.get('LOAD_PROFILE')=='1' else 'false'
         runtime.write_text(text.replace(marker,marker+"""
-      if(stats && !host.get(address)){
-        const profile=window.loadProfile??={slices:{},imports:{}}
+      if(stats && (window.fieldProfile || """+startup+""")){
+        const profile=window.fieldProfile ?? (window.loadProfile??={slices:{},imports:{}})
         const counts=pc===0x20504?profile.slices:profile.imports
         const key=pc===0x20504?x.last().toString(16):name
         counts[key]=(counts[key]??0)+1
