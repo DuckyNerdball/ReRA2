@@ -201,11 +201,14 @@ const mapTest=process.env.MAP_TEST
 if (mapTest) assert(skirmish && !saveProbe && !reload,'MAP_TEST requires SKIRMISH=1 without other probes')
 const source=process.env.FRAME_REPLAY && JSON.parse(readFileSync(process.env.FRAME_REPLAY))
 const seeds=[]
+const pair=process.env.PAIR_TEST && JSON.parse(process.env.PAIR_TEST)
+if(pair)assert(skirmish && process.send && !source && !process.env.FRAME_LOG)
 if (process.env.FRAME_LOG || source) {
   assert(process.env.FRAME_LOG && skirmish && !saveProbe && !mapTest && !reload)
   if (source) assert(source.game===game && source.seeds.length===2)
 }
-const replay=source ? {input(){}} :
+const replay=pair ? (pair.drive ? (await import('./frame-input.mjs')).drive(game,session,1) : {input(){},present(){}}) :
+  source ? {input(){}} :
   process.env.FRAME_LOG ? (await import('./frame-input.mjs')).drive(game,session) :
   portable || ra2 && saveProbe ? saveReplay(session,game) :
   mapTest ? await (await import('./map-replay.mjs')).mapReplay(mapTest,game,files,session) :
@@ -248,11 +251,16 @@ async function execute(dir) {
   const tracePath = !meta.launcher && process.env.SIM_TRACE
   const record=!meta.launcher && process.env.FRAME_LOG &&
     (await import('./frame-input.mjs')).frameInput(game,host,process.env.FRAME_LOG,source,seeds)
+  const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds)
   const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const pc = x.run(tick)
+    if (sync && startCommand) {
+      const pending=sync()
+      if(pending && await pending)return
+    }
     if (record && startCommand && record()) return
     if (observe && startCommand) {
       const row = observe(host.get)
@@ -321,8 +329,9 @@ async function execute(dir) {
         break
       }
     }
-    if (record && name==='kernel32.dll!GetTickCount' && host.get(x.stack())===(ra2?0x5158e4:0x52fdf4)) {
-      const seed=source?source.seeds[seeds.length]:tick
+    if(pair && /^(wsock32|ws2_32)\.dll!/i.test(name))assert.equal(name,'wsock32.dll!WSAStartup')
+    if ((record || sync) && name==='kernel32.dll!GetTickCount' && host.get(x.stack())===(ra2?0x5158e4:0x52fdf4)) {
+      const seed=pair?pair.seeds[seeds.length]:source?source.seeds[seeds.length]:tick
       assert(Number.isInteger(seed) && seed>=0 && seed<=0xffffffff)
       seeds.push(seed)
       x.reply(seed,0)

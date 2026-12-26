@@ -15,22 +15,14 @@ export function frameInput(game,host,output,source,seeds) {
       assert.equal(Buffer.from(bytes,'hex').readUInt32LE(3),frame)
     }
   }
-  const read=observer(game),ra2=game==='ra2'
+  const sample=frameSample(game,host,seeds),ra2=game==='ra2'
   const ring=ra2?0xa32338:0xa802c8
   const rows=[],commands=[]
   let tail=0,step=0
   return ()=>{
-    const row=read(host.get)
+    const row=sample()
     if(row){
-      const [frame,...groups]=row
-      assert.equal(frame,rows.length+1)
-      const objects=groups.map((list,k)=>list.map(v=>k===3?[v[1],v[3]]:v.slice(1,5)))
-      const rng=rngState(game,host.get)
-      assert.equal(seeds.length,2)
-      assert.equal(rng.seed,seeds[1])
-      assert.equal((rng.i1+103)%250,rng.i2)
-      const hash=createHash('sha256').update(JSON.stringify([objects,rng])).digest('hex')
-      rows.push({frame,hash})
+      rows.push(row)
       step=0
     }
     if(source && step===1) {
@@ -59,11 +51,31 @@ export function frameInput(game,host,output,source,seeds) {
   }
 }
 
+export function frameSample(game,host,seeds) {
+  const read=observer(game)
+  let seen=0
+  return ()=>{
+    const row=read(host.get)
+    if(row){
+      const [frame,...groups]=row
+      assert.equal(frame,++seen)
+      const objects=groups.map((list,k)=>list.map(v=>k===3?[v[1],v[3]]:v.slice(1,5)))
+      const rng=rngState(game,host.get)
+      assert.equal(seeds.length,2)
+      assert.equal(rng.seed,seeds[1])
+      assert.equal((rng.i1+103)%250,rng.i2)
+      const hash=createHash('sha256').update(JSON.stringify([objects,rng])).digest('hex')
+      return {frame,hash}
+    }
+  }
+}
+
 // At the pinned 1024x768 starting locations, deploy the MCV or move a tank.
-export function drive(game,session) {
+export function drive(game,session,delay=0) {
   const [a,b]=game==='ra2'?[405,269]:[400,372]
   const inputs=[[65,a,b,0],[74,a,b,1],
     [79,a,b,2],...(game==='ra2'?[[105,a,b,1],[110,a,b,2]]:[[90,276,460,0],[105,276,460,1],[110,276,460,2]])]
+  inputs.at(-1)[0]-=delay
   let held=false
   return {
     present(){},

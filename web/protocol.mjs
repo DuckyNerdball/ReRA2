@@ -1,5 +1,5 @@
 // ReRA2 match v1. One UTF-8 JSON value per reliable channel message.
-// These typed commands and seat order are synthetic until F2 verifies the engine.
+// The engine adapter supports a subset of protocol commands.
 export const protocolVersion=1
 const limit=32768
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true})
@@ -31,7 +31,7 @@ const config=record({
   mods:array(record({id:token,digest:hash}),32),
   players:array(token,8,2),seed:uint,first:uint,delay:integer(60)
 })
-const command=record({op:choice('move','stop'),unit:uint,target:uint})
+const command=record({op:choice('move','stop','deploy'),unit:uint,target:uint})
 const commands=array(command,32)
 const types={
   room:config,ready:config,start:config,
