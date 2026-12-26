@@ -7,3 +7,18 @@
 ### 三方同步
 
 在 61e41aa 单向摘要测试之后，同一浏览器测试切换为 matchSession。三个参与方在链路建立后核对房间、构建、地图、规则、Mod、玩家顺序及种子。首帧刻意延迟第二名客端输入，断言全部停留在首帧。每帧两席空输入、一席移动，重复提交被拒。三方实际收到 32、32、32 个相同有序批次。`node tests/match-session.mjs` 另测规则冲突拒绝、背压重试、暂停和断线停止。测试使用合成命令，未向真实游戏内存注入网络输入。
+
+### 双 Wasm 浏览器回放
+
+```sh
+for game in ra2 yuri; do
+  node tests/pair.mjs build/drag-$game direct
+  NODE_PATH="$(npm root -g)/wrangler/node_modules" node tests/rtc-pair.mjs "$game"
+done
+```
+
+在 Chrome 同一页面的两个容器中分别启动浏览器引擎，使用独立 OPFS 子目录、Wasm 内存、座位和输入队列。Miniflare 仅提供本机静态资源、组房和信令。数据通道通过真实 RTCPeerConnection 传递双方输入和房主批次。两个实例逐帧比较对象列表和随机状态，最终核对各自基地的归属、坐标、生命值和全程摘要。测试驱动按帧生成命令，尚未开放给玩家。
+
+F2 的 split 路径使用原版菜单默认配置，敌方为随机国家和颜色。浏览器使用明确的国家和颜色，经 API 直达地图 0。直接比较两种不同配置时，单位编号和摘要不同。为此保留原测试，新增 Node direct 路径，用同一配置运行双实例内存协议生成 [direct.jsonl](direct.jsonl)，浏览器对照该记录。没有使用公网 STUN 或 TURN。
+
+Chrome 本机两端均为 host/host。RA2 的 240 帧、Yuri 的 480 帧分别通过同配置 Node 摘要和建筑核对。仍缺真人输入、跨设备和结算验证。

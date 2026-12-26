@@ -192,6 +192,7 @@ async function execute({parent,child},session,files,signal) {
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
+    const sync=!meta.launcher && session.sync
     const stats=!meta.launcher && session.timings
     const budgetMs=4
     let deadline=performance.now()+budgetMs
@@ -208,6 +209,11 @@ async function execute({parent,child},session,files,signal) {
       const begin=stats?performance.now():0
       const pc=x.run(session.now()), name=meta.imports[pc]
       if (stats) stats.wasmMs+=performance.now()-begin
+      if(sync) {
+        const step=sync.poll(host,x,name)
+        if(step===true)continue
+        if(step)await step
+      }
       if (!meta.launcher && name==='user32.dll!PeekMessageA') session.campaignPoll?.()
       if (!meta.launcher && name==='kernel32.dll!Sleep') {
         if (session.redraw?.()) continue
@@ -241,10 +247,10 @@ async function execute({parent,child},session,files,signal) {
   try {await processGuest(parent)} catch(e) {if (e!==done) throw e}
 }
 
-export async function run({id,config,audioContext,module,files,container,signal,settings,campaign}) {
+export async function run({id,config,audioContext,module,files,container,signal,settings,campaign,sync}) {
   const programs=await packageData(id,config,module,signal)
   signal.throwIfAborted()
-  const session={volume:config.volume,server:programs.server,video:false,movies:new Set(),
+  const session={sync,volume:config.volume,server:programs.server,video:false,movies:new Set(),
     named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),
     now:()=>Math.floor(performance.now()),
     event(name) {container.dataset.event=name}}

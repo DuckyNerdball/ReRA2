@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {splitFixture} from './pair-endpoint.mjs'
+import {directBattle,splitFixture} from './pair-endpoint.mjs'
 import {fork} from 'node:child_process'
 import {createReadStream,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -15,7 +15,8 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const baseline=readFileSync(new URL('../reports/F1/results.jsonl',import.meta.url),'utf8')
   .trim().split('\n').map(JSON.parse).find(row=>row.game===game)
 const build=hash(readFileSync(join(pkg,'debug.wasm')))
-const split=process.argv[3]==='split'
+const direct=process.argv[3]==='direct'
+const split=direct||process.argv[3]==='split'
 const staged=readFileSync(new URL('../reports/D2/drag.jsonl',import.meta.url),'utf8')
   .trim().split('\n').map(JSON.parse).find(row=>row.game===game&&row.passed)
 assert(build===baseline.wasm||(split&&build===staged.wasm))
@@ -75,7 +76,7 @@ try {
     for(const file of ['launcher','meta.json','pe.bin','server.bin','debug.wasm'])
       symlinkSync(join(pkg,file),join(path,file))
     writeFileSync(join(path,'mount.json'),JSON.stringify(mount))
-    const env={MEDIA:'skip',SKIRMISH:'1',PAIR_TEST:JSON.stringify({local:split?seat:undefined,drive:seat===driver,seeds:baseline.seeds})}
+    const env={MEDIA:'skip',SKIRMISH:'1',PAIR_TEST:JSON.stringify({battle:direct?directBattle(game):undefined,local:split?seat:undefined,drive:seat===driver,seeds:baseline.seeds})}
     const child=fork(new URL('startup.mjs',import.meta.url),[path],{env,timeout:180000,stdio:['ignore','pipe','inherit','ipc']})
     children.push(child)
     child.stdout.on('data',chunk=>{if(chunk.toString().includes('Missing block'))console.error(chunk.toString())})

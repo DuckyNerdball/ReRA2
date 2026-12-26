@@ -5,6 +5,11 @@ import {once} from 'node:events'
 import assert from 'node:assert/strict'
 
 // Fixed-seed fixture. The Yuri starting area needs a clear deployment site.
+export function directBattle(game) {
+  return {game,kind:'skirmish',map:0,mode:1,
+    speed:4,credits:10000,units:10,shortGame:true,crates:false,superWeapons:false,redeploy:true,
+    players:[{country:0,color:2},{country:3,color:1,ai:1}]}
+}
 export function splitFixture(game) {
   return game==='yuri'?{deploy:350,end:480,target:30068}:{deploy:40,end:240}
 }

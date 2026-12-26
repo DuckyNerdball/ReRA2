@@ -202,6 +202,7 @@ if (mapTest) assert(skirmish && !saveProbe && !reload,'MAP_TEST requires SKIRMIS
 const source=process.env.FRAME_REPLAY && JSON.parse(readFileSync(process.env.FRAME_REPLAY))
 const seeds=[]
 const pair=process.env.PAIR_TEST && JSON.parse(process.env.PAIR_TEST)
+if(pair?.battle)await installCampaign(files,session,pair.battle)
 if(pair)assert(skirmish && process.send && !source && !process.env.FRAME_LOG)
 if (process.env.FRAME_LOG || source) {
   assert(process.env.FRAME_LOG && skirmish && !saveProbe && !mapTest && !reload)
@@ -257,7 +258,7 @@ async function execute(dir) {
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const pc = x.run(tick)
-    if (sync && startCommand) {
+    if (sync && (startCommand||pair.battle&&seeds.length===2)) {
       const pending=sync()
       if(pending && await pending)return
     }
