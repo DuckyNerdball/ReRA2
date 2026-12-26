@@ -1,5 +1,6 @@
 """Profile-guided dispatch for the offline browser build."""
 import re
+from hashlib import sha256
 
 # Most frequently executed guest blocks during a sov05u.map draw sample.
 HOT = {
@@ -189,6 +190,79 @@ ARMY_TRACES = (
 )
 
 
+# The first comparison is already part of 6d2ec5. Only the all-miss path
+# writes exclusively to the guest stack. Keep the exact translated bodies
+# pinned: changed code or an incomplete capture uses ordinary dispatch.
+DETACH_MISS = (ARMY_TRACES[-2] + (0x6d2ed6,) + (0x6d2ed0,0x6d2ed6)*7 + ARMY_TRACES[-1])
+DETACH_DIGEST = '05ed917f4efe7be469ae1f3430ee0cb2d869b7471853b35edbd9e9c95f082c83'
+
+
+def detach_miss(bodies):
+    if not set(DETACH_MISS) <= bodies.keys():
+        return ''
+    source = ''.join(bodies[pc] for pc in sorted(set(DETACH_MISS)))
+    if sha256(source.encode()).hexdigest() != DETACH_DIGEST:
+        return ''
+    # The common case makes no object writes. Check the read set before
+    # committing the stack effects. In particular, nested calls must not
+    # observe the spill area as part of an object, vector or vtable.
+    return """
+static inline bool detach_miss(X86 *c) {
+    const uint32_t sp=c->r[4], target=c->r[6], flag=c->r[7], index=c->r[5];
+    if(!(flag&255) || !target || sp<0x10000u+136 || sp>GUEST_SIZE)return false;
+    auto separate=[sp](uint32_t a,uint32_t n){
+        return a>=0x10000u && a<=GUEST_SIZE-n && (a>=sp || a+n<=sp-136);
+    };
+    if(!separate(0xac0d64,16))return false;
+    const uint32_t entry=rd32(0xac0d64)+index*4;
+    if(!separate(entry,4))return false;
+    const uint32_t obj=rd32(entry);
+    if(!separate(obj,0x5ac) || obj==target)return false;
+    const uint32_t vt=rd32(obj);
+    if(!separate(vt,0xc4) || rd32(vt+0x28)!=0x501cb0 ||
+       rd32(vt+0xc0)!=0x41b410)return false;
+    // 5d3bd0, 636bb4, 468a70: one nonmatching vector member.
+    const uint32_t members=rd32(obj+0xcc);
+    if(rd32(obj+0x34)==target || rd32(obj+0x30)==target ||
+       rd32(obj+0xd0)!=1 || !separate(members,4) ||
+       rd32(members)==target || rd32(obj+0xfc))return false;
+    // 6d2d38 through 6d3030. The eight slots all take the no-store edge.
+    auto ref=[obj,target](uint32_t offset){return rd32(obj+offset)==target;};
+    if(ref(0x23c) || ref(0x20c) || ref(0x228) || ref(0x22c) ||
+       ref(0x1b4) || rd8(obj+0x170))return false;
+    for(unsigned i=0;i<8;i++)if(ref(0x25c+i*4))return false;
+    if(ref(0x27c) || ref(0x3f8) || ref(0x1b0) || rd32(obj+0x230) ||
+       rd32(obj+0x238) || rd32(obj+0x208) || ref(0x384) || ref(0x108) ||
+       rd32(obj+0x3b8) || rd32(obj+0x3d0))return false;
+    const uint32_t list=rd32(obj+0x3c0);
+    if(!separate(list,0x14) || rd32(list+0x10)!=0x4ce260)return false;
+    // 4c8478 and 501cc3. Non-empty lists take the ordinary path.
+    if(ref(0x4c4) || rd32(obj+0x580) || ref(0x4c8) || ref(0x498) ||
+       ref(0x494) || ref(0x4bc) || rd32(obj+0x4ac) || rd32(obj+0x488) ||
+       ref(0x5a8))return false;
+    // Preserve even the popped words left by the translated calls, including
+    // the three words overwritten by the final vector search. Leave the two
+    // 12-byte SUB ESP local areas untouched.
+    const uint32_t a=c->r[3];
+    wr32(sp-4,flag); wr32(sp-8,target); wr32(sp-12,0x6ecc17);
+    wr32(sp-16,target); wr32(sp-20,flag); wr32(sp-24,flag);
+    wr32(sp-28,target); wr32(sp-32,0x501cc3);
+    wr32(sp-48,a); wr32(sp-52,index); wr32(sp-56,obj);
+    wr32(sp-60,target); wr32(sp-64,target); wr32(sp-68,target);
+    wr32(sp-72,0x4c8478);
+    wr32(sp-88,flag); wr32(sp-92,index); wr32(sp-96,obj);
+    wr32(sp-100,target); wr32(sp-104,sp-64); wr32(sp-108,0x6d300a);
+    wr32(sp-112,obj+0x3c0);
+    wr32(sp-116,flag); wr32(sp-120,obj); wr32(sp-124,target);
+    wr32(sp-128,flag); wr32(sp-132,target); wr32(sp-136,0x636bb4);
+    c->r[1]=c->r[2]=0;
+    // The original loop tail sets EAX, EBP, EIP and all arithmetic flags.
+    hot_006ecc17(c);
+    return true;
+}
+"""
+
+
 def trace_cases(trace):
     # Enter only with space for the entire trace. Each unexpected exit
     # re-enters dispatch after charging exactly the executed prefix.
@@ -237,6 +311,7 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             raise ValueError('changed dispatch helper '+name)
         helpers.append(f'#define {name}(c,t) ((c)->eip=(t))')
     functions, cases, outgoing = [], [], {}
+    detach = {}
     for name, pcs in parts.items():
         text = (src/name).read_text()
         (work/name).write_text(replace_once(text,'#include <setjmp.h>', '\n'.join(helpers)))
@@ -244,6 +319,8 @@ def specialize(src, parts, main, kit, work, hot=HOT):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
+            if pc in DETACH_MISS:
+                detach[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
             for trace in ARMY_TRACES:
@@ -266,6 +343,13 @@ def specialize(src, parts, main, kit, work, hot=HOT):
         (work/'main.cpp').write_text(main)
         return
     cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
+    fast = detach_miss(detach)
+    if fast:
+        functions.append(fast)
+        head, last = DETACH_MISS[0], DETACH_MISS[-1]
+        budget = len(DETACH_MISS)
+        index = cases.index(f'case {head}: L{head}:')+1
+        cases.insert(index, f'if(i<={8192-budget} && detach_miss(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')
