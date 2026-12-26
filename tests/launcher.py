@@ -182,7 +182,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','lobby.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','lobby.mjs','skirmish-ui.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
 

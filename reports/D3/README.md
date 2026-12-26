@@ -59,3 +59,18 @@ GAME=yuri MEDIA=skip SKIRMISH=1 MAP_TEST=score "$PYTHON" tools/startup.py
 | 尤里版 · next-yuri / next-stage | 542 | 29 | 155,571,273 | 478 |
 
 统计只包含资源范围，不含启动器、Wasm、索引或本地自制图。每条读取记录均在对象边界内，无重复区间。供 H2 使用的本地日志位于 `build/final-logs/{ra2,yuri}-score.jsonl`。原 RA2 next 包先后缺少两个回调，补齐后在 final 包独立通过。尤里版沿用已经通过的 next 包结果。
+
+## 网页直接开局
+
+在本机两版安装包中读取 Battle 列表条目对应的地图表指针，按全局索引生成菜单。RA2 列出 71 张，Yuri 列出 105 张。地图名称、人数和下标只针对当前安装包。原版菜单仍可用于旧流程。
+
+网页把地图、国家、颜色、AI 和规则交给会话初始化，在创建 258 号窗口前切入，调用原版模式查找与玩家登记函数，再回到对局初始化。在临时目录按 tests/campaign-batch.mjs 链接可执行包并使用干净存储后运行下列测试。
+
+```sh
+node tests/match.mjs
+MEDIA=skip DIRECT_SKIRMISH=1 STAGED_TREE=build/local-standalone node tests/startup.mjs "$testdir"
+SKIRMISH=1 LANGUAGE=en node tests/browser-aot.mjs ra2 8940 1024x768
+SKIRMISH=1 LANGUAGE=zh-CN node tests/browser-aot.mjs yuri 8940 1024x768
+```
+
+两版均在 Urban Rush 实测。RA2 索引 1，Yuri 索引 23。脚本核对地图读取、1 到 11 模拟步、资金 10000、部队数 5、速度 4、普通 AI 一名、国家和颜色以及开关值。浏览器验证推进超过 30 步、等比显示和 F10。未逐张对局验证。网页配置不包括自定义地图和手选出生点。局域网服务只管理房间。

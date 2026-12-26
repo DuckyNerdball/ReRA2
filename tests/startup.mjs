@@ -25,7 +25,8 @@ if (video) for (const name of archives) assert(entries[name],name)
 if (!video) for (const path of ['movies01.mix','movies02.mix','movmd03.mix']) delete entries[path]
 const mission=process.env.MISSION,loadSave=process.env.LOAD_SAVE
 assert(!(mission && loadSave),'choose MISSION or LOAD_SAVE')
-const scripted=mission || loadSave
+const direct=process.env.DIRECT_SKIRMISH==='1'
+const scripted=mission || loadSave || direct
 const reload=!scripted && process.env.SKIRMISH==='1' && process.env.PROBE_SAVE==='reload'
 // Only the save created by the previous diagnostic process should be listed.
 if (reload) for (const k of Object.keys(entries)) if (/\.sav$/i.test(k)) delete entries[k]
@@ -160,6 +161,9 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
+if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:ra2?1:23,
+  speed:4,credits:10000,units:5,shortGame:true,crates:false,superWeapons:false,redeploy:true,
+  players:[{country:0,color:2},{country:3,color:1,ai:1}]})
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
@@ -279,6 +283,7 @@ async function execute(dir) {
       if (loadSave && name==='ole32.dll!OleLoadFromStream') scenarioProbe=true
       if (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA') {
         const path=host.str(host.arg(0)).split(/[\\/]/).at(-1).toLowerCase()
+        if (direct && path===(ra2?'mp06t2.map':'xmp06t2.map') && events.includes('skirmish:'+session.match.map)) scenarioProbe=true
         if (path===mission && !scenarioProbe) {
           console.log('Guest requested',mission)
           scenarioProbe=true
@@ -343,7 +348,13 @@ async function execute(dir) {
   }
   if (frames) assert.deepEqual(events.filter(e=>!e.startsWith('battle:')).slice(3,6),['window','ddraw','primary'])
   if (scripted) {
-    if (loadSave) {
+    if (direct) {
+      assert(scenarioProbe,'expected Urban Rush')
+      assert(!events.some(e=>/^(press:|dialog:(226|256|258|107)$)/.test(e)))
+      const base=ra2?0xa3d298:0xa8b238
+      assert.deepEqual([28,36,48,56,60,68,100,132].map(n=>host.get(base+n)),[ra2?1:23,10000,2,5,1,1,3,1])
+      assert.deepEqual([42,43,ra2?168:232,41].map(n=>host.mem[base+n]),[1,0,1,0])
+    } else if (loadSave) {
       assert(seen.has('ole32.dll!StgOpenStorage') && scenarioProbe,'missing guest load')
       assert.deepEqual(events.filter(e=>e.startsWith('press:')),['press:1667','press:1673','press:1039'])
     } else {
@@ -356,7 +367,7 @@ async function execute(dir) {
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
     writeFileSync(root+'/events.json',JSON.stringify(events))
-    console.log(mission??'Loaded save','guest ticks',firstTick,lastTick)
+    console.log(direct?'Direct skirmish':mission??'Loaded save','guest ticks',firstTick,lastTick)
     return
   }
   if (reload) {

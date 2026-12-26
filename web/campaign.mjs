@@ -1,3 +1,4 @@
+import {skirmishRequest} from './skirmish.mjs'
 // Retail battle identifiers from the pinned installations. Terrain suffixes
 // are part of the scenario name and cannot be inferred from the A4 labels.
 function names(prefix,terrain,extension='') {
@@ -50,7 +51,10 @@ export function emblemMessage(box,control) {
 export async function installCampaign(files,session,request) {
   if (request.game+'/'!==files.prefix) throw Error('战役版本不匹配')
   if (request.kind==='continuous') return routeDialogs(session,[[226,1667],[256,1672]],'Campaign')
-  if (request.kind==='skirmish') return routeDialogs(session,[[226,1667],[256,1401]],'Skirmish')
+  if (request.kind==='skirmish') {
+    session.match=skirmishRequest(request.game,request)
+    return
+  }
   if (request.kind==='load' && request.save!==undefined) {
     const {save}=campaignRequest(request.game,{save:request.save})
     if (!files.saves) throw Error('当前版本未启用存档管理')

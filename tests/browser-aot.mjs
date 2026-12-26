@@ -11,7 +11,7 @@ assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const mission=process.env.MISSION
 const foreground=process.env.FOREGROUND==='1'
 const redraw=process.env.REDRAW==='1'
-const url='http://127.0.0.1:'+port+'/'+(mission?(redraw?'#redraw':'#measure'):'')
+const url='http://127.0.0.1:'+port+'/'+(mission || process.env.SKIRMISH==='1'?(redraw?'#redraw':'#measure'):'')
 const dir=await mkdtemp(join(tmpdir(),'aot-'))
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   [...(foreground?['--window-position=0,0']:['--headless=new']),'--no-first-run','--disable-background-networking','--remote-debugging-port=0',
@@ -304,14 +304,23 @@ try {
       const r=document.querySelector('section:not([hidden]) .skirmish').getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
     })()`))
+    await evaluate(`window.tickSeen=0
+      document.addEventListener('primary-update',e=>{
+        if(e.detail.tick<100000) window.tickSeen=Math.max(window.tickSeen,e.detail.tick)
+      })
+      const map=document.querySelector('.match-options select')
+      if(!map.selectedOptions[0].text.includes('Urban Rush'))throw Error('map')
+      document.querySelector('.start-battle').click()`)
     await until(async()=>{
-      const [state,error]=await evaluate("[document.querySelector('main div')?.dataset.event,document.querySelector('main p')?.textContent]")
+      const [tick,state,error]=await evaluate("[window.tickSeen,document.querySelector('main div')?.dataset.event,document.querySelector('main p')?.textContent || (!document.body.classList.contains('playing') && document.querySelector('[role=status]').textContent)]")
       if(error) throw Error(error)
-      return state==='dialog:258'
-    },120)
-    console.log('Skirmish setup OK')
+      assert(!['dialog:226','dialog:256','dialog:258'].includes(state))
+      return tick>=30
+    },150)
+    console.log('Direct skirmish OK',await evaluate('window.tickSeen'))
   } else if (mission) await campaign()
   else await roundTrip()
+  assert(await evaluate("!document.querySelector('main [data-loading]')"))
   const fit=await evaluate(`(()=>{
     const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
     return [c.width,c.height,r.x,r.y,r.width,r.height,innerWidth,innerHeight]

@@ -57,6 +57,10 @@ function display(container,session,signal,settings) {
       resize()
       canvas.focus()
     }
+    if (session.started?.()) {
+      delete container.dataset.loading
+      delete session.started
+    }
     const stats=session.timings
     const before=stats?performance.now():0
     const dirty=update(bytes,pitch,area)
@@ -136,6 +140,10 @@ async function execute({parent,child},session,files,signal) {
     x._initialize?.()
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
+    if (!meta.launcher && (session.battle || session.match)) {
+      const frame=meta.game==='ra2'?0xa40d2c:0xa8ed84
+      session.started=()=>host.get(frame)>0 && host.get(frame)<100000
+    }
     if (!meta.launcher && session.report) {
       session.timings={rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
       const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
@@ -262,6 +270,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
     if (!signal.aborted) container.dispatchEvent(new Event('gameexit'))
   }).catch(e=>{
     if (signal.aborted) return
+    delete container.dataset.loading
     console.error(e)
     const message=document.createElement('p')
     message.textContent=e.message

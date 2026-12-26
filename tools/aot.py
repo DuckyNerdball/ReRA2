@@ -64,8 +64,12 @@ def dispatcher(pcs):
     template = (ROOT/'web/startup.cpp.in').read_text()
     cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
     declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
-    # Replace two table entries only. No per-block launch checks in the hot loop.
-    hooks = {0x5138db: 'battleMenu<fn_005138db,0x5138f9,R_EBP,0x513905>',
+    # Replace only the launch and registration table entries. No per-block launch checks in the hot loop.
+    hooks = {0x683c47: 'skirmishSetup<fn_00683c47>',
+             0x6833aa: 'skirmishFinish<fn_006833aa,0x683cb7>',
+             0x6ae31c: 'skirmishSetup<fn_006ae31c>',
+             0x6ad703: 'skirmishFinish<fn_006ad703,0x6ae38c>',
+             0x5138db: 'battleMenu<fn_005138db,0x5138f9,R_EBP,0x513905>',
              0x513bcd: 'battleFaction<fn_00513bcd,0xa35d64,0xa40b1c,0x513cbb>',
              0x52dc8c: 'battleMenu<fn_0052dc8c,0x52dcaa,R_ESI,0x52dcb6>',
              0x52df48: 'battleFaction<fn_0052df48,0xa83cfc,0xa8eb64,0x52e036>'}

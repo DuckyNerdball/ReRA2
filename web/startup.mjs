@@ -1,3 +1,4 @@
+import {configureMatch} from './skirmish.mjs'
 import {themeRead} from './options.mjs'
 import {gdi} from './gdi.mjs'
 import {storage} from './storage.mjs'
@@ -17,6 +18,11 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const offset = x.initGuest(entry, launcher || !x.guestCapacity ? 224 : 320)
   const mem = new Uint8Array(x.memory.buffer,offset,x.guestCapacity?.() ?? (224<<20))
   mem.set(image,base)
+  if (!launcher && session.match) {
+    if (!x.setBattle?.(11,0)) throw Error('Skirmish API unavailable')
+    imports[0x20510]='host!match'
+    imports[0x20514]='host!register'
+  }
   if (!launcher && session.battle) {
     const {slot,difficulty}=session.battle
     const code=new DataView(new TextEncoder().encode(slot).buffer).getUint32(0,true)
@@ -104,6 +110,14 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   async function invoke(name) {
     const t=pool.current
     switch (name) {
+    case 'host!match': return configureMatch(x,mem,get,put,session.match)
+    case 'host!register': {
+      const ra2=session.match.game==='ra2'
+      if (!x.retval() || get(x.retval()+40)!==1) throw Error('Battle mode unavailable')
+      session.event?.('skirmish:'+session.match.map)
+      put(ra2?0xa3d29c:0xa8b23c,x.retval())
+      return x.enterGuest(ra2?0x683302:0x6ad63b,0)
+    }
     case 'kernel32.dll!GetVersion': return x.reply(0x88ae0a04,0) // Windows 98 SE
     case 'kernel32.dll!HeapCreate': {
       if (arg(2)) throw Error('fixed heap')

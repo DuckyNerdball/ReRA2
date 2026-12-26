@@ -1,3 +1,4 @@
+import {openSkirmish} from './skirmish-ui.mjs'
 import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
 import {campaignUI} from './campaign-ui.mjs'
@@ -125,7 +126,10 @@ export async function home({index,store,run,chooseDirectory}) {
     document.body.classList.add('playing')
     session.container.addEventListener('gameexit',leave,{signal})
     get('main').replaceChildren(session.container)
-    status.textContent = text('正在加载 ','Loading ')+titles[id]
+    if (campaign?.kind==='new' || campaign?.kind==='skirmish') {
+      session.container.dataset.game=id
+      session.container.dataset.loading=text('正在载入战场','Loading battlefield')+' · '+names[id]
+    } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       session.config = await launch({id,campaign,index,store,installations:local,signal,run,
         options:()=>{if (!signal.aborted) options()},container:session.container})
@@ -220,7 +224,7 @@ export async function home({index,store,run,chooseDirectory}) {
       },!!error || !select)
       campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
       panel.append(missions)
-      action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>start(id,{game:id,kind:'skirmish'}),!!error || id==='mental-omega')
+      action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>openSkirmish(id,settings.language,settings.speed,start),!!error || id==='mental-omega')
       const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
       lan.setAttribute('aria-haspopup','dialog')
       const extras=element('div','extras')
