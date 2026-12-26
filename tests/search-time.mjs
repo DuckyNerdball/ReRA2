@@ -2,7 +2,7 @@
 // x.run to the guest thread that owns each search, excluding host waits.
 export function searchTimer(now=()=>performance.now(), outside=null){
   const active=new Map(), pairs=new Set(), owners=new Set()
-  let thread, start, elapsed=0, rows=[]
+  let thread, start, elapsed=0, rows=[], components={}
   function group(i){
     return rows[i]??={calls:0,ms:0,expanded:0,duplicates:0,sameUnit:0,limit:0}
   }
@@ -27,9 +27,43 @@ export function searchTimer(now=()=>performance.now(), outside=null){
         return
       }
       const s=active.get(thread)
+      if(kind===6){
+        if(!s || s.stack!==stack || s.check)throw Error('unmatched search components')
+        for(const [key,count] of [['cost',a],['insert',b]]){
+          const pool=components[key]??={}
+          pool.checks=(pool.checks??0)+count
+        }
+        return
+      }
+      if(kind>=3){
+        if(!s)throw Error('check outside search')
+        if(kind===3){
+          if(s.check)throw Error('nested check')
+          const key=['','cost','insert'][a??0]
+          if(key===undefined)throw Error('unknown search component')
+          s.check={stack,start:s.ms,key}
+        }else{
+          if(s.check?.stack!==stack)throw Error('unmatched check return')
+          const sample=kind===4?'empty':'real'
+          const {key,start}=s.check
+          const pool=key?(components[key]??={}):s
+          pool[sample+'Count']=(pool[sample+'Count']??0)+1
+          pool[sample+'Ms']=(pool[sample+'Ms']??0)+s.ms-start
+          s.check=null
+        }
+        return
+      }
+      if(s?.check)throw Error('unfinished check')
       if(!s||s.stack!==stack)throw Error('unmatched search return')
       active.delete(thread)
       const row=group(kind===1&&b!==0?0:1)
+      if(d || s.realCount || s.emptyCount){
+        row.checks=(row.checks??0)+d
+        for(const name of ['empty','real']){
+          row[name+'Count']=(row[name+'Count']??0)+(s[name+'Count']??0)
+          row[name+'Ms']=(row[name+'Ms']??0)+(s[name+'Ms']??0)
+        }
+      }
       row.calls++
       row.expanded+=a
       row.ms+=s.ms
@@ -44,6 +78,8 @@ export function searchTimer(now=()=>performance.now(), outside=null){
     finish(frame){
       if(active.size)throw Error('search crossing tick boundary')
       const stats={frame,wasmMs:elapsed,success:group(0),failure:group(1)}
+      if(components.cost)stats.components=components
+      components={}
       if(outside)stats.outside=outside.finish(frame)
       pairs.clear()
       owners.clear()

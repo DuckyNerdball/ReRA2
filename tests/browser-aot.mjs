@@ -66,6 +66,17 @@ try {
     const navigation=await call('Page.navigate',{url})
     if(navigation.errorText) throw Error(navigation.errorText)
   }
+  // With COOP the initial tab can switch renderer after CDP has attached.
+  // Retry only this read-only probe, never game actions.
+  if(process.env.ARMY_ISOLATED==='1'){
+    await until(async()=>{
+      try { return await evaluate('location.origin==='+JSON.stringify(new URL(url).origin)+' && crossOriginIsolated') }
+      catch(e){
+        if(!/Cannot find default execution context|Execution context was destroyed/.test(e.message))throw e
+        return false
+      }
+    })
+  }
   if(process.env.OFFLINE_TEST_DIR) {
     await until(()=>evaluate("document.querySelector('#options')?.onclick!=null"),10).catch(async e=>{
       console.log(await evaluate("[location.href,document.body.innerText.slice(0,300),performance.getEntriesByType('resource').map(r=>[r.name.split('/').at(-1),r.responseStatus]).filter(r=>r[1]!==200)]"))

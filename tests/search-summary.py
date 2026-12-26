@@ -5,6 +5,19 @@ from pathlib import Path
 import sys
 
 
+def check_cost(stats):
+    # performance.now() can quantize individual samples to zero. Subtract
+    # the average empty interval only after pooling the entire window.
+    count=stats['checks']
+    real=stats['realCount']
+    empty=stats['emptyCount']
+    if min(real,empty)<=0 or real+empty>count:
+        raise ValueError('invalid check sample counts')
+    baseline=stats['emptyMs']/empty
+    per_check=stats['realMs']/real-baseline
+    return count*per_check,per_check*1e6,baseline*1e6
+
+
 def summarize(path):
     lines=path.read_text().splitlines()
     events=[json.loads(line[7:]) for line in lines if line.startswith('SEARCH ')]
@@ -22,13 +35,31 @@ def summarize(path):
                         ('other',[r for r in move if r['frame']%8!=2])]:
         wasm=sum(r['wasmMs'] for r in group)
         total=0
+        pooled=Counter()
         print(label,len(group),'steps',round(wasm,1),'Wasm ms')
         for key in ('success','failure'):
             stats=Counter()
             for row in group:
                 stats.update(row[key])
             total+=stats['ms']
+            pooled.update(stats)
             print(key,{k:round(v,1) for k,v in stats.items()})
+        if pooled['checks']:
+            measured=0
+            sections={'checks':pooled}
+            for key in ('cost','insert'):
+                parts=Counter()
+                for row in group:
+                    parts.update(row.get('components',{}).get(key,{}))
+                if parts['checks']:
+                    sections[key]=parts
+            for name,section in sections.items():
+                ms,ns,overhead=check_cost(section)
+                measured+=ms
+                print(name,section['checks'],'estimated ms',round(ms,1),
+                  'ns/check',round(ns,1),'empty ns',round(overhead,1),
+                  'search %',round(100*ms/total,2))
+            print('other search ms',round(total-measured,1))
         print('search share',round(total/wasm*100,2),'%, remaining ms/step',round((wasm-total)/len(group),2))
 
 

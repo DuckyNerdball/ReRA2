@@ -91,6 +91,8 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
                 if text.count(marker)!=1:
                     raise ValueError('unknown search timing boundary')
                 text=text.replace(marker,extra)
+            if os.environ.get('ARMY_ISOLATED')=='1':
+                text="if(!globalThis.crossOriginIsolated)throw Error('Timing isolation unavailable')\n"+text
             if os.environ.get('ARMY_OUTSIDE')=='1':
                 text=text.replace("import {searchTimer}", "import {searchTimer,outsideProfile}")
                 text=text.replace("session.search=searchTimer()", "session.search=searchTimer(undefined,outsideProfile())")
@@ -135,6 +137,14 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
             dest.unlink(missing_ok=True)
             shutil.copyfile(item,dest)
     handler = runpy.run_path('tools/serve-stage.py')['Handler']
+    if os.environ.get('ARMY_SEARCH_TIME')=='1' and os.environ.get('ARMY_ISOLATED')=='1':
+        # Use a higher precision clock only on this disposable loopback site.
+        class Isolated(handler):
+            def end_headers(self):
+                self.send_header('Cross-Origin-Opener-Policy','same-origin')
+                self.send_header('Cross-Origin-Embedder-Policy','require-corp')
+                super().end_headers()
+        handler=Isolated
     with ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
         server.root = stage.resolve()
         thread = Thread(target=server.serve_forever,daemon=True)

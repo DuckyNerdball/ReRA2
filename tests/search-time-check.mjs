@@ -73,3 +73,80 @@ for(const exit of [0x548070,0x548084,0x54808b,0x5480a5]){
   assert(stats.samples>0)
   assert.deepEqual(stats.cellReturns,[['476b12',stats.samples]])
 }
+
+// A sampled passability check crosses slices. Exclude the audio thread
+// and all wall time between slices. Count empty timer pairs separately.
+const query=searchTimer(()=>clock)
+clock=301
+query.begin(main,300)
+query.event(0,900,1,2,3,4)
+clock=302
+query.event(3,808)
+clock=303
+query.event(4,808)
+clock=304
+query.event(3,808)
+query.end(306)
+query.begin(audio,310)
+query.end(330)
+query.begin(main,350)
+clock=355
+query.event(5,808)
+clock=356
+query.event(1,900,1,100,0,512)
+query.end(357)
+assert.deepEqual(query.finish(0).success,{
+  ms:11,calls:1,expanded:1,duplicates:0,sameUnit:0,limit:0,
+  checks:512,realMs:7,realCount:1,emptyMs:1,emptyCount:1
+})
+
+// Individual search components must not leak into other buckets or frames.
+query.begin(main,400)
+clock=401
+query.event(0,900,1,2,3,4)
+for(const tag of [1,2]){
+  clock++
+  query.event(3,808,tag)
+  clock+=tag
+  query.event(5,808)
+}
+query.event(6,900,202,101)
+query.event(1,900,1,100,0,256)
+query.end(410)
+assert.deepEqual(query.finish(1).components,{
+  cost:{realCount:1,realMs:1,checks:202},
+  insert:{realCount:1,realMs:2,checks:101}
+})
+assert.equal(query.finish(2).components,undefined)
+
+// Verify the per-frame sample counts against the deterministic sequence,
+// including the pre-drain checks. No partial log is a completed replay.
+if(process.argv[2]){
+  const {readFileSync}=await import('node:fs')
+  const lines=readFileSync(process.argv[2],'utf8').split('\n').filter(s=>s.startsWith('SEARCH '))
+  assert.equal(lines.length,110)
+  const seeds=[1,1,1]
+  let total=0
+  for(const [frame,line] of lines.entries()){
+    const row=JSON.parse(line.slice(7))
+    assert.equal(row.frame,frame)
+    const sum=key=>(row.success[key]??0)+(row.failure[key]??0)
+    const pools=[null,row.components?.cost,row.components?.insert]
+    for(const [index,pool] of pools.entries()){
+      const read=key=>index===0?sum(key):pool?.[key]??0
+      const checks=read('checks')
+      let real=0,empty=0,seed=seeds[index]
+      for(let i=0;i<checks;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0
+        if((seed>>>24)===1)real++
+        if((seed>>>24)===0)empty++
+      }
+      seeds[index]=seed
+      assert.equal(read('realCount'),real,'samples at '+frame+' component '+index)
+      assert.equal(read('emptyCount'),empty,'controls at '+frame+' component '+index)
+      total+=checks
+    }
+  }
+  assert(total>0)
+  console.log(total,'checks verified across',lines.length,'frames')
+}
