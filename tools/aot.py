@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False, limit_inlining=False, pixels=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -140,6 +140,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
         if json.loads((dest/'meta.json').read_bytes())['launcher']:
             raise ValueError('static arena requires a main module')
         flags.append('-DRECOMP_STATIC_GUEST_ARENA=1')
+    if bulk:
+        flags.extend(["-DRECOMP_BULK_STRINGS", "-mbulk-memory"])
     exports = EXPORTS
     if render_probe:
         flags.append('-DRECOMP_RENDER_PROBE')

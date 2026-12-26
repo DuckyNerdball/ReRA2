@@ -114,6 +114,18 @@ class SourceKit(unittest.TestCase):
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
             build(self.root/'compiled', TARGETS, 1, development=True, audio=True)
 
+    def test_bulk_strings(self):
+        for names, dev in ((['yuri'], False), (['ra2-launcher'], True)):
+            with self.assertRaisesRegex(ValueError, 'bulk strings require'):
+                build(self.root/'invalid', names, 1, development=dev, bulk=True)
+        kit = self.root/'kit'
+        export(kit, self.packages, self.data)
+        def compile_guest(src, dest, jobs, optimize, **kwargs):
+            self.assertEqual(kwargs['bulk'], src.name=='main')
+            (dest/'debug.wasm').write_bytes(b'dev')
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
+            build(self.root/'compiled', TARGETS, 1, development=True, bulk=True)
+
     def test_pixel_loops(self):
         for names, dev in ((['yuri'], False), (['ra2'], True), (['yuri-launcher'], True)):
             with self.assertRaisesRegex(ValueError, 'development build of yuri'):

@@ -16,7 +16,37 @@ void recomp_shim_call(X86 *c, uint32_t target) { c->eip = target; }
 void recomp_callback_return(X86*) { __builtin_trap(); }
 void recomp_unknown_call(X86*, uint32_t) { __builtin_trap(); }
 void recomp_backedge_poll() {}
+#ifdef RECOMP_BULK_STRINGS
+static uint32_t guestCapacity;
+int recomp_rep_bulk(X86 *c, uint32_t width, int stos) {
+    const uint32_t count = c->r[R_ECX];
+    if ((g_watch_len | g_dirty_count) || !count || count > guestCapacity / width) return 0;
+    const uint32_t bytes = count * width;
+    const uint32_t back = c->eflags_df ? bytes - width : 0;
+    const uint32_t dst = c->r[R_EDI] - back;
+    if (dst < 4096 || dst > guestCapacity - bytes) return 0;
+    const uint32_t delta = c->eflags_df ? 0u - bytes : bytes;
+    if (stos) {
+        const uint32_t value = c->r[R_EAX];
+        const uint32_t mask = width == 4 ? ~0u : width == 2 ? 65535u : 255u;
+        if (((value ^ ((value & 255u) * 0x01010101u)) & mask) != 0) return 0;
+        __builtin_memset(RECOMP_GUEST_BASE + dst, value & 255u, bytes);
+    } else {
+        const uint32_t src = c->r[R_ESI] - back;
+        if (src < 4096 || src > guestCapacity - bytes) return 0;
+        // A forward copy into a higher overlapping address (or the reverse
+        // with DF set) can consume its own writes. Keep scalar x86 ordering.
+        if (src != dst && (c->eflags_df ? src - dst : dst - src) < bytes) return 0;
+        __builtin_memmove(RECOMP_GUEST_BASE + dst, RECOMP_GUEST_BASE + src, bytes);
+        c->r[R_ESI] += delta;
+    }
+    c->r[R_EDI] += delta;
+    c->r[R_ECX] = 0;
+    return 1;
+}
+#else
 int recomp_rep_bulk(X86*, uint32_t, int) { return 0; }
+#endif
 void recomp_div_error(X86*, uint32_t) { __builtin_trap(); }
 void recomp_cpuid(X86 *c) {
     const uint32_t leaf = c->r[R_EAX];
@@ -80,6 +110,9 @@ uint8_t *initGuest(uint32_t entry, uint32_t requestedMiB) {
     const uint32_t size = (requestedMiB == 320 ? 320u : 224u) << 20;
 #endif
     setGuestCapacity(size);
+#ifdef RECOMP_BULK_STRINGS
+    guestCapacity = size;
+#endif
 #if RECOMP_STATIC_GUEST_ARENA
     // The module is instantiated once per guest. Its BSS starts zeroed.
     if (g_mem) __builtin_trap();

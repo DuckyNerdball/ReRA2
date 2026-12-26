@@ -16,7 +16,9 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False, pixels=False):
+def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=False):
+    if bulk and (not development or not set(names).intersection({'ra2','yuri','omega'})):
+        raise ValueError('bulk strings require a development build with a main module')
     if pixels and (not development or 'yuri' not in names):
         raise ValueError('pixel loops require a development build of yuri')
     if profile_names and not development:
@@ -43,7 +45,7 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
                               render_probe=render_probe and not launcher, simd_display=not launcher and not omega,
                               path_queries=path_queries and name=='ra2', scans=scans and name=='ra2',
                               audio=audio and name=='ra2', profile_names=profile_names,
-                              limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri', **flags)
+                              limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri', bulk=bulk and not launcher, **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -65,6 +67,8 @@ if __name__ == '__main__':
                         help='limit Binaryen single-caller inlining in RA2 development builds')
     parser.add_argument('--profile-names', action='store_true',
                         help='retain Wasm function names for CPU sampling in a private development build')
+    parser.add_argument('--bulk-strings', action='store_true',
+                        help='use bulk memory for eligible guest string operations in development builds')
     parser.add_argument('--pixel-loops', action='store_true',
                         help='keep Yuri pixel-loop registers local in a development build')
     parser.add_argument('--audio-loops', action='store_true',
@@ -75,4 +79,4 @@ if __name__ == '__main__':
                         help='export native redraw for isolated main-module diagnostics')
     args = parser.parse_args()
     build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries, args.reference_scans, args.render_probe,
-          args.audio_loops, args.profile_names, args.limit_inlining, args.pixel_loops)
+          args.audio_loops, args.profile_names, args.limit_inlining, args.pixel_loops, args.bulk_strings)
