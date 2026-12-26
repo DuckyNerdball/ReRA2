@@ -127,7 +127,9 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
-    omega = (src/'extension.cpp').is_file() and (dest/'license_ares.txt').is_file()
+    omega = (src/'extension.cpp').is_file()
+    if omega and not any((path/'license_ares.txt').is_file() for path in (src, dest)):
+        raise ValueError('missing Ares license')
     if omega:
         if static_arena:
             raise ValueError('MO requires the large dynamic arena')

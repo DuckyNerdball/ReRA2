@@ -107,6 +107,26 @@ def reindex(site, versions, game):
     cfg.parent.rename(cfg.parent.with_name(build))
 
 
+def omega_inputs(root, extracting):
+    """Keep local-only MO inputs outside the web and download inventories."""
+    index = json.loads((root/'versions.json').read_bytes())
+    if not index.get('mental-omega', {}).get('omega'):
+        return {}
+    base = root/'omega'
+    resources = json.loads((base/'files.json').read_bytes())
+    ids = [n for group in ('base', 'patch') for _, n in resources[group]]
+    if not ids or any(type(i) is not int for i in ids) or sorted(ids) != list(range(len(ids))):
+        raise ValueError('invalid local MO resource ids')
+    names = ['files.json', 'meta.json', 'data.bin', 'license_ares.txt', 'debug.wasm']
+    names.extend(f'files/{i}.bin' for i in ids)
+    if extracting:
+        return {name: digest(base/name) for name in names}
+    checks = json.loads((base/'checksums.json').read_bytes())
+    if set(checks) != set(names):
+        raise ValueError('incomplete MO manifest')
+    return checks
+
+
 def assemble(data, output, wasm=None, development=False, simd_display=False):
     if simd_display and not development:
         raise ValueError('SIMD display requires development assembly')
@@ -115,8 +135,13 @@ def assemble(data, output, wasm=None, development=False, simd_display=False):
     if output.exists():
         raise FileExistsError(output)
     files, modules = layout(data)
+    omega = omega_inputs(data, wasm is None)
+    if omega:
+        files.update({Path('omega')/name: checksum for name, checksum in omega.items()})
     sources = {path: data / path for path in files if path.suffix != '.wasm'}
     if wasm is not None:
+        if omega:
+            sources[Path('omega/debug.wasm')] = wasm/'omega.wasm'
         sources.update({path: wasm / (name+'.wasm') for name, path in modules.items()})
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
@@ -131,6 +156,8 @@ def assemble(data, output, wasm=None, development=False, simd_display=False):
                 if not development or path not in owners:
                     raise ValueError(f'release mismatch: {src}')
                 changed.add(owners[path])
+        if omega:
+            write(site/'omega/checksums.json', omega)
         # Offline config embeds the mount table. The standalone audit also
         # consumes a separate copy alongside each versioned config.
         if wasm is not None:
@@ -153,7 +180,7 @@ def assemble(data, output, wasm=None, development=False, simd_display=False):
                 refresh_offline(site)
                 print('Development profiles:', ', '.join(sorted(changed)))
         site.rename(output)
-    print(len(sources), 'verified inputs,', len(modules) if wasm else 0, 'Wasm modules')
+    print(len(sources), 'verified inputs,', len(modules) + bool(omega) if wasm else 0, 'Wasm modules')
 
 
 if __name__ == '__main__':

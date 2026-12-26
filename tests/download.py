@@ -20,6 +20,8 @@ def digest(path):
 def check(source, package):
     site = package / 'site'
     versions = json.loads((site / 'versions.json').read_bytes())
+    assert not versions.get('mental-omega', {}).get('omega')
+    assert not (site / 'omega').exists()
     assert not (site / 'objects').exists()
     assert not any(f.suffix.lower() in ('.img','.exe','.dll','.mix') for f in package.rglob('*'))
     modules = [f.relative_to(site) for f in site.rglob('*.wasm')]

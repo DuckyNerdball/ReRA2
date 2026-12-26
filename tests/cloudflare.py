@@ -27,6 +27,8 @@ def check(source, output):
     assert not (site/'campaign-media').exists()
     assert not list(site.glob('all01t-*.bin'))
     before, after = (read(p/'versions.json') for p in (source, site))
+    assert not after.get("mental-omega", {}).get("omega")
+    assert not (site/"omega").exists()
     expected = set()
     for game in ('ra2','yuri'):
         original = read(source/before[game]['config'])

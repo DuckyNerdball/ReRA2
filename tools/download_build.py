@@ -15,6 +15,7 @@ def build(source, output):
         raise FileExistsError(output)
     files, modules = layout(source)
     versions = json.loads((source / 'versions.json').read_bytes())
+    versions.get('mental-omega', {}).pop('omega', None)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         root = Path(temp) / 'ReRA2'

@@ -26,14 +26,17 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
     expected = json.loads((ROOT / 'targets.json').read_text())
     output.mkdir(parents=True, exist_ok=True)
     for name in names:
-        game, launcher, flags = TARGETS[name]
+        omega = name == 'omega'
+        if omega and name not in expected:
+            raise ValueError('kit does not include the local MO profile')
+        game, launcher, flags = ('omega', False, {}) if omega else TARGETS[name]
         src = ROOT / 'src' / game / ('launcher' if launcher else 'main')
         print('Compiling', name, flush=True)
         with TemporaryDirectory(dir=output) as tmp:
             tmp = Path(tmp)
             (tmp / 'meta.json').write_text(json.dumps(dict(game=game, launcher=launcher)))
-            aot.compile_guest(src, tmp, jobs, 2, core=ROOT / 'core',
-                              render_probe=render_probe and not launcher, simd_display=not launcher,
+            aot.compile_guest(src, tmp, jobs, 1 if omega else 2, core=ROOT / 'core',
+                              render_probe=render_probe and not launcher, simd_display=not launcher and not omega,
                               path_queries=path_queries and name=='ra2', scans=scans and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
@@ -46,7 +49,7 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--target', choices=TARGETS, action='append')
+    parser.add_argument('--target', choices=[*TARGETS, "omega"], action='append')
     parser.add_argument('-j', type=int, default=5)
     parser.add_argument('--development', action='store_true',
                         help='allow changed source to produce non-release modules')

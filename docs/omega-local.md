@@ -42,3 +42,15 @@ PORT=8993 node tests/omega-browser.mjs skirmish
 浏览器检查盟军第一关和标准地图 Action Reaction 是否能推进到第 30 步。
 当前遭遇战使用固定的单个电脑对手。该测试不覆盖完整通关、联机、存读档或其他模式。
 meta.json 中的 unsupported 记录仍未翻译的指令入口。若遇到未覆盖的调用，运行时仍报告地址。
+
+## 导出独立构建包
+
+本机站点组装后可将扩展和基础游戏的翻译源码一同独立保存。
+从工程根目录运行以下命令，每个输出目录必须是新路径。
+
+```sh
+python3.11 -B tools/source_kit.py build/omega-kit --stage build/omega-site --omega build/omega
+python3.11 -B tools/source_site.py build/omega-site build/omega-data --extract-data
+```
+
+编译和组装方法见独立包内的 README.md。生成的源码包无需原版程序、DLL、资源包或旧版 Wasm 即可编译。

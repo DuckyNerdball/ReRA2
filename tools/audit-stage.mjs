@@ -114,6 +114,30 @@ for (const game of ['ra2','yuri']) {
   }
   console.log(game,checks[game+'.wasm'],menu.mounts.length,'mounts',campaign.length,'indexed missions')
 }
+if(versions['mental-omega']?.omega){
+  assert(!process.argv.includes('--inventory'),'use cloudflare_build.py to exclude private MO data')
+  const dir=join(root,'omega')
+  const {base,patch}=json('omega/files.json')
+  const ids=[...base,...patch].map(([,id])=>id).sort((a,b)=>a-b)
+  assert(ids.length && ids.every((id,i)=>id===i),'MO resource ids')
+  const files=['files.json','meta.json','data.bin','license_ares.txt','debug.wasm',...ids.map(id=>'files/'+id+'.bin')]
+  const entries=readdirSync(dir,{recursive:true}).filter(p=>p!=='files')
+  if(entries.includes('checksums.json')){
+    const checks=json('omega/checksums.json')
+    assert.deepEqual(Object.keys(checks).sort(),files.slice().sort())
+    for(const file of files)assert.equal(hash(read('omega/'+file)),checks[file],file)
+    files.push('checksums.json')
+  }
+  assert.deepEqual(entries.sort(),files.sort(),'unexpected or missing MO file')
+  for(const file of files)assert(lstatSync(join(dir,file)).isFile(),file)
+  const module=new WebAssembly.Module(read('omega/debug.wasm'))
+  for(const {module:m,name,kind} of WebAssembly.Module.imports(module))
+    assert(kind==='function' && allowed.has(m+'.'+name),m+'.'+name)
+  const exports=new Set(WebAssembly.Module.exports(module).map(item=>item.name))
+  for(const key of ['run','attach','setBattle','enterGuest'])assert(exports.has(key),key)
+  expectedModules.add('omega/debug.wasm')
+  console.log('Local MO extension',ids.length,'resources')
+}
 assert.deepEqual(readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.wasm')).sort(),
   [...expectedModules].sort(),'unexpected or missing release module')
 for (const name of readdirSync(join(root,'objects'),{recursive:true})) {

@@ -30,7 +30,20 @@ python3 tools/serve-stage.py ../source-site --port 8941
 
 在 Chrome 打开 [本机站点](http://127.0.0.1:8941/)。浏览器存档按来源隔离，换端口后不会自动显示其他端口的存档。
 资源包中的 pe.bin、server.bin 是原始输入派生的初始化数据。重新生成这些数据及翻译未覆盖的执行路径仍需要原始输入。
-源码包只覆盖当前已翻译的模块，未包含心灵终结 Ares 运行时。
+## 本机心灵终结扩展
+
+如果 targets.json 中有 omega，源码包另含扩展版尤里引擎及 Ares 许可文件。
+This product includes software developed by the Ares Contributors.
+与该扩展配套的独立资源包有 omega/checksums.json。使用这套资源时，在编译四个基础模块后、
+组装站点前，另执行以下命令。全部 MO 任务与遭遇战共用这一份扩展引擎及原有尤里启动器。
+
+```sh
+python3 tools/source_build.py ../source-wasm --target omega -j 5
+```
+
+组装命令不变。会校验扩展模块、初始化数据、许可、资源索引和各资源文件。
+此模块仅供本机，普通下载包和 Cloudflare 导出都不包含它。扩展只覆盖已翻译的执行路径。
+MO 的源码和资源需同时匹配本机版本，开发模式不会忽略扩展校验失败。
 
 ## 独立开发构建
 

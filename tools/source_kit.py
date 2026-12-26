@@ -1,15 +1,16 @@
 """Export trusted local translations for private offline builds."""
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from source_site import layout
+from source_site import digest, layout
 from aot import CORE, ROOT
 
 
-def export(out, packages, stage):
+def export(out, packages, stage, omega=None):
     if out.exists():
         raise FileExistsError(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -46,6 +47,22 @@ def export(out, packages, stage):
                 copy(src / 'manifest.json', dest / 'manifest.json')
                 if sub == 'launcher':
                     copy(src / 'main.cpp', dest / 'main.cpp')
+        if omega is not None:
+            if not json.loads((stage/'versions.json').read_bytes()).get('mental-omega', {}).get('omega'):
+                raise ValueError('expected an active local MO profile')
+            for name in ('data.bin','meta.json','license_ares.txt'):
+                if digest(stage/'omega'/name) != digest(omega/name):
+                    raise ValueError(f'MO profile mismatch: {name}')
+            src = omega/'src'
+            dest = Path('src/omega/main')
+            manifest = json.loads((src/'manifest.json').read_bytes())
+            for name in manifest:
+                if not re.fullmatch(r'(blocks_[0-9a-f]{8}(_callback)?|extension|extra)\.cpp', name):
+                    raise ValueError(name)
+                copy(src/name, dest/name)
+            copy(src/'manifest.json', dest/'manifest.json')
+            copy(omega/'license_ares.txt', dest/'license_ares.txt')
+            hashes['omega'] = digest(stage/'omega/debug.wasm')
         (kit / 'targets.json').write_text(json.dumps(hashes, indent=2))
         kit.rename(out)
 
@@ -53,8 +70,9 @@ def export(out, packages, stage):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--omega', type=Path, help='translated local MO source directory')
     parser.add_argument('--stage', type=Path, default=Path('build/local-standalone'))
     for game in ('ra2', 'yuri'):
         parser.add_argument('--'+game, type=Path, default=Path('build/drag-'+game))
     args = parser.parse_args()
-    export(args.output, {'ra2': args.ra2, 'yuri': args.yuri}, args.stage)
+    export(args.output, {'ra2': args.ra2, 'yuri': args.yuri}, args.stage, args.omega)

@@ -77,6 +77,9 @@ def prepare(source, output):
         for path, profile in profiles.items():
             write(site/path, profile)
             write((site/path).with_name('mounts.json'), profile['menu'])
+        # The local-only expansion is absent from the cloud inventory.
+        if versions.get('mental-omega', {}).pop('omega', None):
+            write(site/'versions.json', versions)
         refresh_offline(site)
         subprocess.run(['node', ROOT/'tools/audit-stage.mjs', site, '--offline', '--all-choices',
                         '--inventory', export/'inventory.json'], check=True)

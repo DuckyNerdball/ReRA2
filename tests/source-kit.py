@@ -93,6 +93,39 @@ class SourceKit(unittest.TestCase):
             build(self.root/'compiled', TARGETS, 1)
             self.assertEqual(compiler.call_count,4)
 
+    def test_local_expansion(self):
+        version = json.loads((self.stage/'versions.json').read_bytes())
+        version['mental-omega'] = {'omega': True}
+        for path in ('versions.json','releases/local/index.json'):
+            write(self.stage/path, version)
+        mo = self.stage/'omega'
+        (mo/'files').mkdir(parents=True)
+        write(mo/'files.json', {'base': [['version', 0]], 'patch': [['version', 1]]})
+        for name in ('meta.json','data.bin','license_ares.txt','debug.wasm','files/0.bin','files/1.bin'):
+            (mo/name).write_bytes(name.encode())
+        (mo/'unused.dll').touch()
+        (mo/'src').mkdir()
+        write(mo/'src/manifest.json', {'extension.cpp':[1], 'extra.cpp':[2]})
+        for name in ('extension.cpp','extra.cpp'):
+            (mo/'src'/name).write_text('// test')
+        kit = self.root/'kit'
+        export(kit, self.packages, self.stage, mo)
+        self.assertEqual((kit/'src/omega/main/license_ares.txt').read_bytes(), b'license_ares.txt')
+        self.assertFalse(any(p.suffix in ('.bin','.wasm','.exe','.dll') for p in kit.rglob('*')))
+        data = self.root/'local-data'
+        assemble(self.stage, data)
+        self.assertFalse(any(p.suffix in ('.wasm','.exe','.dll') for p in data.rglob('*')))
+        (self.wasm/'omega.wasm').write_bytes(b'wrong')
+        with self.assertRaisesRegex(ValueError, 'release mismatch'):
+            assemble(data, self.site, self.wasm)
+        (self.wasm/'omega.wasm').write_bytes(b'debug.wasm')
+        assemble(data, self.site, self.wasm)
+        self.assertEqual((self.site/'omega/files/1.bin').read_bytes(), b'files/1.bin')
+        self.assertEqual((self.site/'omega/debug.wasm').read_bytes(), b'debug.wasm')
+        (data/'omega/files/0.bin').write_bytes(b'corrupt')
+        with self.assertRaisesRegex(ValueError, 'release mismatch'):
+            assemble(data, self.root/'broken', self.wasm)
+
     def test_missing(self):
         (self.wasm/'ra2-launcher.wasm').unlink()
         with self.assertRaises(FileNotFoundError):
