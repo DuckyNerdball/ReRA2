@@ -38,6 +38,45 @@
     ]
   },
   {
+    "game": "ra2",
+    "mode": "custom",
+    "frames": [
+      192,
+      198,
+      205
+    ],
+    "reads": 1230516,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
+    "index": 71,
+    "label": "FlatField Local (2)",
+    "rows": 72,
+    "scenario": 177,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1401",
+      "dialog:258",
+      "press:1450",
+      "dialog:107",
+      "press:1733",
+      "press:1559",
+      "dialog:181",
+      "press:1314",
+      "dialog:182",
+      "press:1737",
+      "dialog:258"
+    ]
+  },
+  {
     "game": "yuri",
     "mode": "custom",
     "frames": [
@@ -45,10 +84,10 @@
       186,
       194
     ],
-    "reads": 2296039,
-    "digest": "33739552928695c822045e51372447e71fbfabe4829167bf0e00bca4198f3581",
+    "reads": 2296963,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
     "index": 105,
-    "label": "No Name",
+    "label": "FlatField Local (2)",
     "rows": 106,
     "scenario": 175,
     "events": [
@@ -76,6 +115,100 @@
       "press:1737",
       "primary",
       "dialog:258"
+    ]
+  },
+  {
+    "game": "ra2",
+    "mode": "score",
+    "frames": [
+      192,
+      342,
+      492
+    ],
+    "reads": 492207,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
+    "index": 71,
+    "label": "FlatField Local (2)",
+    "rows": 72,
+    "mcv": [
+      423,
+      351
+    ],
+    "score": {
+      "update": 2060,
+      "frame": 492,
+      "width": 1024,
+      "height": 768,
+      "sha256": "01c0dede9678508fe3ea1f7cdf0c7b52cfdac1394c8175d6c3664e4aa89db190"
+    },
+    "scenario": 177,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1401",
+      "dialog:258",
+      "press:1450",
+      "dialog:107",
+      "press:1733",
+      "press:1559",
+      "dialog:264"
+    ]
+  },
+  {
+    "game": "yuri",
+    "mode": "score",
+    "frames": [
+      180,
+      329,
+      478
+    ],
+    "reads": 1230516,
+    "digest": "64270b675bb6074eb7c11fb8161cfc6d0ffe41e58b5e25a7c333ff4e2d521a32",
+    "index": 105,
+    "label": "FlatField Local (2)",
+    "rows": 106,
+    "mcv": [
+      405,
+      379
+    ],
+    "score": {
+      "update": 2055,
+      "frame": 478,
+      "sha256": "386fee452aabc67535dc05df6b111774f0ad111609d23e2ab7db09838686a328",
+      "width": 800,
+      "height": 600
+    },
+    "scenario": 175,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1401",
+      "dialog:258",
+      "press:1450",
+      "dialog:107",
+      "press:1733",
+      "press:1559",
+      "primary",
+      "primary",
+      "dialog:264"
     ]
   }
 ]
