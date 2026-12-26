@@ -1,28 +1,35 @@
 // Local-only skirmish or campaign probe. All diagnostic outputs live in disposable stores.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join,resolve} from 'node:path'
+import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {localStore} from '../tools/local-store.mjs'
 
 const mission=process.argv[3]
 const army=process.env.CONSCRIPTS
+const output=process.env.ARMY_EXPORT
+if(output)assert.equal(army,'10000')
 if(army)assert(mission==='sov01t.map' && /^[1-9]\d*$/.test(army) && Number(army)<=10000)
 const source=realpathSync(process.argv[2])
-const mount=JSON.parse(readFileSync(join(source,'mount.json')))
-mount.image=resolve(source,mount.image)
+// The private save identity includes the exact mount bytes. Resolve the
+// image relative to its package without rewriting the fixture's manifest.
+const manifest=readFileSync(join(source,'mount.json'))
+const mount=JSON.parse(manifest)
 const driver=fileURLToPath(new URL('startup.mjs',import.meta.url))
 const scratch=mkdtempSync(join(tmpdir(),'rera2-reload-'))
 function run(env) {
   const dir=mkdtempSync(join(scratch,'session-'))
-  for (const name of ['launcher','meta.json','pe.bin','server.bin','debug.wasm'])
+  mkdirSync(join(dir,'launcher'))
+  for (const name of ['meta.json','pe.bin','server.bin','launcher/meta.json','launcher/pe.bin'])
     symlinkSync(join(source,name),join(dir,name))
-  writeFileSync(join(dir,'mount.json'),JSON.stringify(mount))
+  for(const [name,override] of [['debug.wasm','ARMY_MODULE'],['launcher/debug.wasm','ARMY_LAUNCHER']])
+    symlinkSync(army && process.env[override]?realpathSync(process.env[override]):join(source,name),join(dir,name))
+  writeFileSync(join(dir,'mount.json'),manifest)
   try {
     const log=execFileSync(process.execPath,[driver,dir],{
-      env:{MEDIA:'skip',...(army?{CONSCRIPTS:army,ARMY_PROFILE:process.env.ARMY_PROFILE}:{}),...env},encoding:'utf8',timeout:army?1800000:480000,stdio:'pipe'
+      cwd:source,env:{MEDIA:'skip',...(army?{CONSCRIPTS:army,ARMY_EXACT:output?'1':'0',ARMY_PROFILE:process.env.ARMY_PROFILE}:{}),...env},encoding:'utf8',timeout:army?1800000:480000,stdio:'pipe'
     })
     if(army)console.log(log.trim())
     return {dir,log}
@@ -49,5 +56,9 @@ try {
   assert(ticks && ticks[1]===boundary[1] && Number(ticks[2])>=Number(ticks[1])+10,'progress mismatch')
   const restored=await localStore(join(loaded.dir,'user'))
   assert.deepEqual(new Uint8Array(await (await restored.get(names[0])).arrayBuffer()),bytes)
+  if(output){
+    for(const text of [log,loaded.log])assert.match(text,/PLACED 1 10000 of 10000/)
+    writeFileSync(output,bytes,{flag:'wx'})
+  }
   console.log(mount.game,names[0].split('/').at(-1),bytes.length,'package bytes, resumed',ticks[1],ticks[2])
 } finally { rmSync(scratch,{recursive:true,force:true}) }

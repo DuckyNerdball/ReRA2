@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {movement,roster} from './conscript-move.mjs'
+import {movement,roster,targetCensus,formationOrders} from './conscript-move.mjs'
 
 const mem=new Uint8Array(0xa40000),view=new DataView(mem.buffer)
 const get=p=>view.getUint32(p,true),put=(p,v)=>view.setUint32(p,v,true)
@@ -136,4 +136,56 @@ assert.equal(moves.at(-1).issued,129)
   assert.equal(ids.size,10000)
   assert.equal(read(dispatch),0)
   step(8)
+}
+
+// Several references to one ordered cell count as one unit. Ignore unrelated
+// live IDs, preserve missing map slots, and distinguish arrival from movement.
+{
+  const cells=0x120000,ptr=0x740000
+  put(0x8324e0+0x138,cells)
+  put(cells+4*(50*512+45),ptr)
+  put(unit(5)+0x20,ptr)
+  put(unit(5)+0x40,ptr)
+  put(unit(6)+0x20,ptr)
+  const before=mem.slice()
+  const ordered=[{unit:705,target:50045},{unit:706,target:50045},{unit:707,target:50048}]
+  const counts=targetCensus(host,ordered,roster(host),new Set([705,707]))
+  assert.deepEqual(counts,{alive:3,missing:1,matched:2,changed:1,arrived:1,offsets:[['20',2],['40',1]]})
+  assert.deepEqual(mem,before)
+}
+
+{
+  const cells=0x120000
+  put(0x8324e0+0x138,cells)
+  const selected=new Map([1,2,3,4].map(id=>[id,{x:50*256,y:50*256}]))
+  const units=new Map([...selected,[5,{x:56*256,y:55*256}]])
+  for(const [x,y] of [[56,55],[55,56],[55,55]])put(cells+4*(y*512+x),0x740000)
+  const orders=formationOrders(host,selected,units)
+  assert.deepEqual(orders.map(o=>o.target),[55055,55055,55055,56055])
+  put(cells+4*(56*512+55),0)
+  assert.throws(()=>formationOrders(host,selected,units),/No valid formation/)
+  put(cells+4*(50*512+61),0x740000)
+  assert.equal(formationOrders(host,selected,units).at(-1).target,50061)
+}
+
+// Live but not yet on-map units must not use one of the selected slots.
+{
+  const cells=0x120000
+  put(0xa35e58,3)
+  for(let i=0;i<3;i++)add(i)
+  put(0x8324e0+0x138,cells)
+  put(cells+4*(50*512+41),0x740000)
+  const placed=[]
+  const select=movement(host,1,2,(event,frame,n)=>{
+    if(event==='PLACED')placed.push([frame,n])
+  },{placed:true})
+  select(1)
+  assert.equal(get(q),0)
+  put(cells+4*(50*512+42),0x740004)
+  const first=get(q+8)
+  select(2)
+  assert.deepEqual(placed,[[1,1],[2,2]])
+  assert.equal(get(q),2)
+  assert.equal(get(q+12+111*first+7),701)
+  assert.equal(get(q+12+111*((first+1)%128)+7),702)
 }

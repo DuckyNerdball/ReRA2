@@ -21,11 +21,100 @@ export function roster({get,mem}){
   return units
 }
 
+export function onMap({get},units){
+  const grid=get(0x8324e0+0x138)
+  assert(grid,'missing map')
+  return [...units].filter(([,pos])=>{
+    const x=pos.x>>8,y=pos.y>>8
+    return x>=0 && y>=0 && x<512 && y<512 && get(grid+4*(y*512+x))
+  })
+}
+
+// Read-only diagnostic for a fixed-clock replay. Match ordered cells using
+// RA2's map lookup (0x548070), without assuming a destination field offset.
+// A retained pointer alone doesn't prove a move actually happened.
+export function targetCensus({get},orders,units,moved){
+  const base=get(0xa35e4c),length=get(0xa35e58),cells=get(0x8324e0+0x138)
+  assert(base && length<=65536 && cells,'missing infantry or map')
+  const targets=new Map(orders.map(({unit,target})=>[unit,target]))
+  const fields=new Map()
+  let alive=0,missing=0,matched=0,changed=0,arrived=0
+  for(let i=0;i<length;i++){
+    const p=get(base+4*i),id=get(p+16),position=units.get(id)
+    if(!position || !targets.has(id))continue
+    alive++
+    const cell=targets.get(id),x=cell%1000,y=Math.floor(cell/1000)
+    assert(x<512 && y<512)
+    if((position.x>>8)===x && (position.y>>8)===y)arrived++
+    const ptr=get(cells+4*(y*512+x))
+    if(!ptr){missing++;continue}
+    let found=false
+    for(let k=0;k<=0x5a8;k+=4){
+      if(get(p+k)!==ptr)continue
+      found=true
+      fields.set(k,1+(fields.get(k)??0))
+    }
+    if(found){
+      matched++
+      if(moved.has(id))changed++
+    }
+  }
+  const offsets=Array.from(fields,([k,n])=>[k.toString(16),n]).sort((a,b)=>b[1]-a[1])
+  return {alive,missing,matched,changed,arrived,offsets}
+}
+
+// Secondary formation experiment, on the same unmodified save. Adjacent
+// rows in this fixture alternate between occupied and vacant. Aim between
+// the rows and spread overflow without changing any engine path decisions.
+export function formationOrders({get},initial,units){
+  const cells=get(0x8324e0+0x138)
+  assert(cells,'missing map')
+  const occupied=new Set([...units.values()].map(({x,y})=>(y>>8)*1000+(x>>8)))
+  const reserved=new Map()
+  const candidates=[]
+  for(let dx=-32;dx<=32;dx++)for(let dy=-32;dy<=32;dy++){
+    const d=dx*dx+dy*dy
+    if(d>=49 && d<=1024)candidates.push([dx,dy])
+  }
+  const cost=([dx,dy])=>(dx*dx+dy*dy>100?2000:0)+(dx-6)**2+(dy-5)**2
+  candidates.sort((a,b)=>cost(a)-cost(b))
+  let remote
+  return Array.from(initial,([unit,pos])=>{
+    for(const [dx,dy] of candidates){
+      const x=(pos.x>>8)+dx,y=(pos.y>>8)+dy
+      if(x<0||x>=512||y<0||y>=512)continue
+      const target=y*1000+x,n=reserved.get(target)??0
+      if(n>=3||occupied.has(target)||!get(cells+4*(y*512+x)))continue
+      reserved.set(target,n+1)
+      return {unit,op:'move',target}
+    }
+    // Units outside the map (including pending reinforcements) still
+    // receive orders. Record very long distances separately in TARGETS.
+    if(!remote){
+      remote=[]
+      for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+        const cell=y*1000+x
+        if(!occupied.has(cell) && get(cells+4*(y*512+x)))remote.push(cell)
+      }
+    }
+    let best=Infinity,choice
+    for(const target of remote){
+      if(reserved.get(target)>=3)continue
+      const dx=target%1000-(pos.x>>8),dy=Math.floor(target/1000)-(pos.y>>8)
+      const d=dx*dx+dy*dy
+      if(d>=49 && d<best){choice=target;best=d}
+    }
+    assert(choice!==undefined,'No valid formation target for '+unit)
+    reserved.set(choice,1+(reserved.get(choice)??0))
+    return {unit,op:'move',target:choice}
+  })
+}
+
 // Count live members by ID. At the first tick some troops may have died.
 // Allow the original mission's E2 reinforcements to fill vacancies.
-export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false}={}){
+export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false}={}){
   const {get}=host,q=0xa32338
-  let last,initial,previous,orders,queue,start,startFrame,drained,drainTime
+  let last,initial,previous,orders,queue,start,startFrame,drained,drainTime,placedCount
   const moved=new Set()
   const ring=0x866270
   let expected,issued=0,copied=0,peak=0,peakFrame,firstWindow
@@ -36,12 +125,21 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
     last=frame
     const units=roster(host)
     if(!initial){
-      assert(frame-sim<60,'insufficient live conscripts')
+      assert(frame-sim<(placed?180:60),'insufficient live conscripts on the map')
       if(units.size<count || get(q))return false
-      initial=new Map([...units].slice(0,count))
+      const candidates=placed?onMap(host,units):[...units]
+      if(placed){
+        if(candidates.length!==placedCount){
+          placedCount=candidates.length
+          log('PLACED',frame,placedCount,'of',units.size)
+        }
+        if(placedCount<count)return false
+      }
+      initial=new Map(candidates.slice(0,count))
       previous=initial
       queue=missionQueue('ra2',host,get(get(0xa35db4)+0x30))
-      orders=[...initial].map(([unit,{x,y}])=>{
+      assert(!formation || (stream && !adjacent),'formation requires stream and distant orders')
+      orders=formation?formationOrders(host,initial,units):[...initial].map(([unit,{x,y}])=>{
         if(adjacent)return {unit,op:'move',target:(y>>8)*1000+(x>>8)+1}
         const step=x+y>145*256?-6:6
         return {unit,op:'move',target:((y>>8)+step)*1000+(x>>8)+step}
@@ -59,8 +157,19 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         expected=orders.slice()
         const occupied=new Set([...units.values()].map(({x,y})=>(y>>8)*1000+(x>>8)))
         const targets=new Map()
-        for(const {target} of orders)targets.set(target,1+(targets.get(target)??0))
-        log('TARGETS',JSON.stringify({adjacent,occupied:occupied.size,distinct:targets.size,
+        let extended=0,maxDistance=0,remote=0,unmapped=0
+        const grid=formation && get(0x8324e0+0x138)
+        for(const {unit,target} of orders){
+          targets.set(target,1+(targets.get(target)??0))
+          const {x,y}=initial.get(unit)
+          const d=Math.hypot(target%1000-(x>>8),Math.floor(target/1000)-(y>>8))
+          maxDistance=Math.max(maxDistance,d)
+          if(d>10)extended++
+          if(d>32)remote++
+          const u=x>>8,v=y>>8
+          if(grid && (u<0||v<0||u>=512||v>=512||!get(grid+4*(v*512+u))))unmapped++
+        }
+        log('TARGETS',JSON.stringify({adjacent,formation,extended,maxDistance,remote,unmapped,occupied:occupied.size,distinct:targets.size,
           crowded:orders.filter(o=>occupied.has(o.target)).length,
           excess:[...targets.values()].reduce((n,v)=>n+Math.max(0,v-3),0)}))
       }
@@ -95,6 +204,13 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         moved.add(id)
         changed++
       }
+    }
+    if(census && stream && [0,1,2,6,10,109].includes(frame-startFrame)){
+      const stats=targetCensus(host,expected,units,moved)
+      log('CELLS',frame,JSON.stringify(stats))
+      if(placed && formation && frame===startFrame+1)
+        assert(stats.offsets.some(([offset,n])=>offset==='494' && n===count),
+          'Not all selected infantry received their assigned cell')
     }
     if(changed>peak){peak=changed;peakFrame=frame}
     previous=units

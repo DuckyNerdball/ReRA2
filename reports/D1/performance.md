@@ -623,3 +623,38 @@ SOV01T 开局、刷新读档、遭遇战及双端 240 步共享模块回放。89
 `--path-queries`。排空后 108 步单次墙钟 1.673 步/秒，Wasm 合计 58.73 秒。
 第 8、51、52 步分别 3,740、2,700、2,086 毫秒，峰值 3,196 人移动，累计 4,022 人
 有位移。与此前发布版的 1.596 步/秒相比，各测一次且实时状态不完全相同。
+
+### SOV01T 精确万人存档与同一步目标校验
+
+旧测试档第 1 步只有 9,988 名己方动员兵在图内。第 7 步虽能凑齐万人下令，
+其中 12 名增援尚未入场。新测试只在临时地图副本上把 4 组三人移到相邻空格。
+新开局和引擎存档读回均要求第 1 步恰有 10,000 名存活的己方 E2，逐一验证坐标有地图格。
+资源清单保持原字节。以下命令使用已生成的独立模块和本地资源，导出文件须不存在。
+
+```sh
+CONSCRIPTS=10000 ARMY_MODULE=build/source-wasm/ra2.wasm \
+  ARMY_LAUNCHER=build/source-wasm/ra2-launcher.wasm \
+  ARMY_EXPORT=build/benchmarks/sov01t-placed.r2save \
+  node tests/save-roundtrip.mjs build/drag-ra2 sov01t.map
+MISSION=sov01t.map ARMY_SAVE=build/benchmarks/sov01t-placed.r2save \
+  ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_CENSUS=1 \
+  python3 -B tests/render-stage.py build/benchmarks/ref-pairs/ra2.wasm 1024x768
+```
+
+第二条使用另行构建的 `--reference-scans` 开发模块，同目录的 `meta.json` 需标明
+`{"game":"ra2"}`。无头 Chrome，速度 4。第 1 步向 3,334 个无己方动员兵的目标格
+分配 10,000 条命令，每格至多三人，未检查地形和建筑可通行性。第 2 步所有人的
+`+0x494` 都指向各自要求的目标格，第 3 步仍有 4,292 人保持该指针。
+第 14 步同时发生位移的人数最高，为 3,722。到第 110 步累计有 4,366 人发生位移，
+该步有 9,990 人存活，2,601 人移动，无人在指定目标格。仅统计每步采样时的位置。
+
+命令排空后 108 步墙钟平均 1.556 步/秒，含抽样检查。Wasm 耗时 63.40 秒，
+RGB 转换及绘制合计 0.12 秒。未达到万人同时移动或 30 步/秒。
+
+固定时钟下，用同一测试档及相同目标对照正式版和实验版，连续 110 步的存活 E2
+编号和位置摘要逐步一致。独立导出的两份存档文件有字节差异，未要求二进制相同。
+
+```sh
+ARMY_CENSUS=1 ARMY_FORMATION=1 python3 -B tests/army-compare.py \
+  build/source-wasm/ra2.wasm build/benchmarks/ref-pairs/ra2.wasm
+```

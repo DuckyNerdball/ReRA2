@@ -192,7 +192,7 @@ if(stream)assert(loadSave && ra2 && process.env.CONSCRIPTS==='10000')
 const stress=process.env.CONSCRIPTS && await import('./conscript.mjs')
 if(stress) {
   assert(ra2 && (mission==='sov01t.map'||loadSave))
-  if(mission)await stress.prepareConscripts(files,Number(process.env.CONSCRIPTS))
+  if(mission)await stress.prepareConscripts(files,Number(process.env.CONSCRIPTS),process.env.ARMY_EXACT==='1')
 }
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
@@ -347,10 +347,22 @@ async function execute(dir) {
       const sim=host.get(frameAddress)
       if (sim>0 && sim<100000 && firstTick===undefined) {
         firstTick=sim
-        if(stress)console.log('CENSUS',sim,stress.roster(host).size,'live E2')
+        if(stress){
+          const positions=stress.roster(host)
+          if(process.env.ARMY_EXACT==='1'){
+            const placed=stress.onMap(host,positions)
+            console.log('PLACED',sim,placed.length,'of',positions.size)
+            assert.equal(sim,1)
+            assert.equal(positions.size,10000)
+            assert.equal(placed.length,10000)
+          }
+          console.log('CENSUS',sim,positions.size,'live E2')
+        }
       }
-      if(stress && loadSave && sim>=firstTick && sim<100000){
-        move??=stress.movement(host,sim,Number(process.env.CONSCRIPTS),console.log,{burst:stream,stream})
+      if(stress && process.env.ARMY_EXACT!=='1' && loadSave && sim>=firstTick && sim<100000){
+        move??=stress.movement(host,sim,Number(process.env.CONSCRIPTS),console.log,{
+          burst:stream,stream,census:process.env.ARMY_CENSUS==='1',formation:process.env.ARMY_FORMATION==='1'
+        })
         if(stream){
           if(sampledFrame===sim)move.pump(sim,x)
           else{

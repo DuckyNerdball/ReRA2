@@ -1,9 +1,9 @@
 // Private SOV01 stress fixture. Only the disposable VFS sees this loose map.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-export {roster,movement} from './conscript-move.mjs'
+export {roster,movement,onMap} from './conscript-move.mjs'
 
-export async function prepareConscripts(files,count){
+export async function prepareConscripts(files,count,exact=false){
   assert(Number.isInteger(count) && count>0 && count<=10000)
   const bytes=Buffer.from(await files.base.get('maps02.mix').arrayBuffer())
   assert.equal(createHash('sha256').update(bytes).digest('hex'),'8ff61284f726a67760563c7a278c9034ff44baa5ca86a6790eddeb273301b11f')
@@ -18,6 +18,17 @@ export async function prepareConscripts(files,count){
     cells.push([1+(u+v)/2,55+(v-u)/2])
   // Alternate rows to leave room for movement between triples.
   cells.sort(([x,y],[a,b])=>((x+y)%2)-((a+b)%2)||Math.abs(x+y-145)-Math.abs(a+b-145))
+  // On this exact SOV01 snapshot four triples disappear before tick one.
+  // The adjacent row is vacant. Preserve the other placements and map entry order.
+  if(exact){
+    assert.equal(count,10000)
+    const holes=new Set([85045,83045,84088,86088])
+    for(const cell of cells.slice(0,Math.ceil(count/3))){
+      if(holes.delete(cell[1]*1000+cell[0]))cell[0]++
+    }
+    assert.equal(holes.size,0)
+    assert.equal(new Set(cells.slice(0,Math.ceil(count/3)).map(([x,y])=>y*1000+x)).size,3334)
+  }
   const rows=[]
   for(let n=0;n<count;n++){
     const [x,y]=cells[Math.floor(n/3)]
