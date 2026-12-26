@@ -123,8 +123,10 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
+    if fast_yuri and (fast_ra2 or not static_arena):
+        raise ValueError("Yuri hot dispatch requires its own static arena build")
     if static_arena:
         if json.loads((dest/'meta.json').read_bytes())['launcher']:
             raise ValueError('static arena requires a main module')
@@ -150,11 +152,14 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
         if fast_ra2 or static_arena:
-            from hot_blocks import HOT, specialize
+            from hot_blocks import HOT, YURI_HOT, specialize
             meta = json.loads((dest/'meta.json').read_bytes())
             if (fast_ra2 and meta['game']!='ra2') or meta['launcher']:
                 raise ValueError('expected the RA2 main program')
-            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp),HOT if fast_ra2 else set())
+            if fast_yuri and meta['game']!='yuri':
+                raise ValueError('expected the Yuri main program')
+            hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
+            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp),hot)
             src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         if peer:
@@ -263,6 +268,7 @@ def main():
     parser.add_argument('--merge',type=Path,action='append',default=[],
                         help='additional matching trusted main-program trace or cache directory')
     parser.add_argument('--fast-ra2',action='store_true',help='inline frequently executed RA2 guest blocks')
+    parser.add_argument('--fast-yuri',action='store_true',help='inline Yuri pixel loops with a static guest arena')
     parser.add_argument('--static-arena',action='store_true',help='experiment with a fixed main guest arena and direct code lookup')
     parser.add_argument('--render-probe',action='store_true',help='experimental main-thread redraw entry for local measurements')
     parser.add_argument('-j',type=int,default=4)
@@ -290,7 +296,7 @@ def main():
         prepare(args.cache,out,args.merge)
     for sub in ('launcher',''):
         compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub,
-                      static_arena=args.static_arena and not sub)
+                      static_arena=(args.static_arena or args.fast_yuri) and not sub,fast_yuri=args.fast_yuri and not sub)
 
 
 def prepare(cache,out,extra=()):

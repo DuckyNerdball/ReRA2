@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         flag = int(os.environ.get('DIRTY','0'))
         if flag not in (0,1,2):
             raise ValueError('invalid redraw request')
-        config['drawProbe'] = dict(dirty=flag, audit=os.environ.get('AUDIT')=='1')
+        config['drawProbe'] = dict(dirty=flag, sample=os.environ.get('BLOCKS')=='1', audit=os.environ.get('AUDIT')=='1')
         path.write_text(json.dumps(config))
         for item in ('tests/draw-state.mjs','tools/observe.mjs','tools/sim-rng.mjs'):
             dest = stage/Path(item).name

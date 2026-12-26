@@ -248,6 +248,15 @@ async function execute({parent,child},session,files,signal) {
         probe.mutations={nextObject:0,random:0,objects:0}
         probe.audited=0
         let next=0,sp=0,start,tick,damage,before
+        if(session.sampleDrawBlocks){
+          const counts=new Map()
+          window.drawSamples=counts
+          session.drawSlice=()=>{
+            if(!sp)return
+            const pc=x.last()
+            counts.set(pc,(counts.get(pc)??0)+1)
+          }
+        }
         session.redraw=()=>{
           if (!returns.includes(host.get(x.stack()))) return false
           // The sentinel restores the original Sleep. Let it run exactly once.
@@ -327,6 +336,7 @@ async function execute({parent,child},session,files,signal) {
       const begin=stats?performance.now():0
       const pc=x.run(session.now()), name=meta.imports[pc]
       if (stats) stats.wasmMs+=performance.now()-begin
+      if(pc===0x20504 && stats)session.drawSlice?.()
       if(sync) {
         const step=sync.poll(host,x,name)
         if(step===true)continue
@@ -381,6 +391,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   }
   if(location.hash==='#redraw' && config.drawProbe && !sync){
     session.drawRequest=config.drawProbe.dirty
+    session.sampleDrawBlocks=config.drawProbe.sample
     if(config.drawProbe.audit)session.drawAudit=(await import('./draw-state.mjs')).drawState
   }
   if (id==='yuri' && config.menuClip && !files.modPaths?.has('langmd.mix')) {

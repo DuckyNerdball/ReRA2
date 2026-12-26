@@ -352,6 +352,11 @@ try {
       if(samples.at(-1)[0]>=samples[0][0]+10) return samples.slice(start)
     },360)
     if (redraw) {
+      if(process.env.BLOCKS==='1'){
+        const counts=await evaluate('[...window.drawSamples].sort((a,b)=>b[1]-a[1])')
+        console.log('DRAW_SAMPLES',JSON.stringify({total:counts.reduce((s,c)=>s+c[1],0),
+          top:counts.slice(0,32).map(([pc,count])=>[pc.toString(16),count])}))
+      }
       const stats=await evaluate('window.redrawStats')
       console.log('REDRAW',JSON.stringify(stats))
       if(stats.large!==undefined)assert.equal(stats.returns,stats.large+stats.smallOnly+stats.unchanged)

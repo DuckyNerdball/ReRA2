@@ -24,6 +24,7 @@ const archives=ra2?['movies01.mix','movies02.mix']:['movmd03.mix']
 if (video) for (const name of archives) assert(entries[name],name)
 if (!video) for (const path of ['movies01.mix','movies02.mix','movmd03.mix']) delete entries[path]
 const mission=process.env.MISSION,loadSave=process.env.LOAD_SAVE
+const pixels=mission && process.env.PIXEL_TRACE==='1' && createHash('sha256')
 assert(!(mission && loadSave),'choose MISSION or LOAD_SAVE')
 const direct=process.env.DIRECT_SKIRMISH==='1'
 const scripted=mission || loadSave || direct
@@ -133,6 +134,10 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
     assert.equal(bits,16)
     assert.equal(bytes.byteLength,pitch*h)
     frames++
+    if(pixels){
+      pixels.update(JSON.stringify([frames,tick,w,h,pitch]))
+      pixels.update(bytes)
+    }
     if (reload && loadFrame && w===1024 && h===768 && frames-loadFrame>200) {
       const rows=Array.from({length:13},(_,j)=>bytes.slice((3+j)*pitch+1738,(3+j)*pitch+1954))
       if (createHash('sha256').update(Buffer.concat(rows)).digest('hex').startsWith('f9ae396e1c6f03ab')) {
@@ -325,7 +330,7 @@ async function execute(dir) {
       }
       const sim=host.get(frameAddress)
       if (sim>0 && sim<100000 && firstTick===undefined) firstTick=sim
-      if (sim>=firstTick+10 && sim<100000) {
+      if (sim>=firstTick+(pixels?120:10) && sim<100000) {
         lastTick=sim
         stopped=true
         break
@@ -417,6 +422,7 @@ async function execute(dir) {
       events.push('verified-difficulty:'+difficulty)
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
+    if(pixels)console.log('PIXELS',JSON.stringify({game,mission,frames,firstTick,lastTick,digest:pixels.digest('hex')}))
     writeFileSync(root+'/events.json',JSON.stringify(events))
     console.log(direct?'Direct skirmish':mission??'Loaded save','guest ticks',firstTick,lastTick)
     return
