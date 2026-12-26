@@ -1,6 +1,6 @@
 // Start tools/serve-aot.py separately. The temporary browser never uses a personal profile.
 import assert from 'node:assert/strict'
-import {mkdtemp,rm,readFile} from 'node:fs/promises'
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawn} from 'node:child_process'
@@ -9,11 +9,12 @@ import {setTimeout as delay} from 'node:timers/promises'
 const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600']=process.argv.slice(2)
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const mission=process.env.MISSION
+const foreground=process.env.FOREGROUND==='1'
 const url='http://127.0.0.1:'+port+'/'+(mission?'#measure':'')
 const dir=await mkdtemp(join(tmpdir(),'aot-'))
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ['--headless=new','--no-first-run','--disable-background-networking','--remote-debugging-port=0',
-   '--window-size=1200,1100','--user-data-dir='+dir,url],{stdio:'ignore'})
+  [...(foreground?['--window-position=0,0']:['--headless=new']),'--no-first-run','--disable-background-networking','--remote-debugging-port=0',
+   foreground?'--window-size=1200,960':'--window-size=1200,1100','--user-data-dir='+dir,url],{stdio:'ignore'})
 const exited=new Promise(resolve=>browser.once('close',resolve))
 async function until(test,seconds=30) {
   for (let i=0;i<seconds*2;i++) {
@@ -84,6 +85,10 @@ try {
         return [c.width,c.height,new Set(new Uint32Array(pixels.data.buffer)).size,
           [r.left+(${x??0}+(c.width-800)/2)*r.width/c.width,r.top+(${y??0}+(c.height-600)/2)*r.height/c.height]]
       })()`)
+      if(process.env.MENU_CAPTURE && dialog===226 && x) {
+        const url=await evaluate("document.querySelector('canvas').toDataURL()")
+        await writeFile(process.env.MENU_CAPTURE,Buffer.from(url.split(',')[1],'base64'))
+      }
       console.log({profile,dialog,w,h,colors})
       assert(w+"x"+h===resolution && colors>1)
       if(x) await click(point)
@@ -92,12 +97,17 @@ try {
   }
   async function campaign() {
     await until(()=>evaluate("!!document.querySelector('section label select')"))
+    if (foreground) await call('Page.bringToFront')
     const duration=Number(process.env.SAMPLE_MS??0)
     assert(Number.isSafeInteger(duration) && duration>=0 && duration<=240000)
     const profiling=duration && process.env.PROFILE==='1'
     if(profiling) await call('Profiler.enable')
     await evaluate(`window.framesSeen=[]
       window.paintSamples=[]
+      window.focusLost=false
+      for(const evt of ['blur','visibilitychange']) window.addEventListener(evt,()=>{
+        if(framesSeen.length && (!document.hasFocus() || document.hidden)) window.focusLost=true
+      })
       function observePaint(t) {
         if(framesSeen.length) paintSamples.push([framesSeen.length,t])
         requestAnimationFrame(observePaint)
@@ -146,8 +156,15 @@ try {
     if(duration) {
       const gaps=frames.slice(1).map(([,t],i)=>t-frames[i][1]).sort((a,b)=>a-b)
       const paints=await evaluate('paintSamples')
-      const changes=new Set(paints.filter(([i])=>i>start && i<=start+frames.length).map(([i])=>i))
-      console.log('TIMING',JSON.stringify({profile,mission,elapsed,changes:frames.length,
+      const visible=await evaluate('[!document.hidden && document.hasFocus() && !window.focusLost,screen.width,screen.height,devicePixelRatio]')
+      if(foreground) assert(visible[0],'lost foreground focus, discard timing')
+      const sampled=paints.filter(([i,t])=>i>start && t>=frames[0][1] && t<=frames.at(-1)[1])
+      const changes=new Set(sampled.map(([i])=>i))
+      const intervals=sampled.slice(1).map(([,t],i)=>t-sampled[i][1]).sort((a,b)=>a-b)
+      const median=intervals[Math.floor(intervals.length/2)]
+      const rafHz=median?1000/median:null
+      console.log('TIMING',JSON.stringify({profile,mission,elapsed,changes:frames.length,foreground,visible,rafHz,rafCount:sampled.length,
+        changedAtRafPerSecond:1000*changes.size/elapsed,
         updatesPerSecond:1000*gaps.length/elapsed,p95:gaps[Math.ceil(gaps.length*.95)-1],
         worst:gaps.at(-1),late:gaps.filter(x=>x>1000/120).length,distinctAtRaf:changes.size}))
     }
