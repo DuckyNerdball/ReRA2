@@ -62,6 +62,8 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
         army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent')}
+        if os.environ.get('ARMY_STEPS'):
+            army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:
             raise ValueError('ARMY_STREAM and ARMY_ADJACENT require ARMY_BURST=1')
         for marker,hook in [

@@ -187,6 +187,8 @@ if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:testMa
     ...(teams && process.env.RANDOM_MAP?[{country:1,color:0,ai:2,team:0}]:[]),
     ...(tournament?[0,3,4,5,6,7].map((color,i)=>({country:i,color,position:i+2,ai:1,team:i%2})):[])
   ]})
+const stream=process.env.ARMY_STREAM==='1'
+if(stream)assert(loadSave && ra2 && process.env.CONSCRIPTS==='10000')
 const stress=process.env.CONSCRIPTS && await import('./conscript.mjs')
 if(stress) {
   assert(ra2 && (mission==='sov01t.map'||loadSave))
@@ -273,6 +275,7 @@ async function execute(dir) {
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   const profile=stress && !meta.launcher && process.env.ARMY_PROFILE && stress.profile()
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick, move
+  let sampledFrame
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const before=profile && move && performance.now()
     const pc = x.run(tick)
@@ -347,7 +350,15 @@ async function execute(dir) {
         if(stress)console.log('CENSUS',sim,stress.roster(host).size,'live E2')
       }
       if(stress && loadSave && sim>=firstTick && sim<100000){
-        move??=stress.movement(host,sim,Number(process.env.CONSCRIPTS))
+        move??=stress.movement(host,sim,Number(process.env.CONSCRIPTS),console.log,{burst:stream,stream})
+        if(stream){
+          if(sampledFrame===sim)move.pump(sim,x)
+          else{
+            sampledFrame=sim
+            const units=Array.from(stress.roster(host),([id,{x,y}])=>[id,x,y])
+            console.log('ROSTER',sim,units.length,createHash('sha256').update(JSON.stringify(units)).digest('hex'))
+          }
+        }
         if(move(sim)){
           lastTick=sim
           stopped=true

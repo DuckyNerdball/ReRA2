@@ -17,6 +17,15 @@ export async function restoreArmy(files,session,options) {
   let move,start,edges={},prior={}
   const loading={},steps=[]
   let lastMs
+  const sampled=new Set(options?.sampleSteps)
+  let exits={},callers={}
+  function recordStep(frame){
+    const top=counts=>Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,12)
+    record('STEP',frame,JSON.stringify({total:Object.values(exits).reduce((a,b)=>a+b,0),
+      exits:top(exits),stack:top(callers)}))
+    exits={}
+    callers={}
+  }
   function cost(phase){
     const current=session.timings
     const delta={}
@@ -62,6 +71,17 @@ export async function restoreArmy(files,session,options) {
     }
     if(pc===0x20504){
       const key=x.last().toString(16)
+      if(sampled.has(results.frame)){
+        exits[key]=(exits[key]??0)+1
+        const sp=x.stack()
+        for(let i=0;i<16;i++){
+          const value=host.get(sp+4*i)
+          if(value>=0x401000 && value<0x7a0000){
+            const addr=value.toString(16)
+            callers[addr]=(callers[addr]??0)+1
+          }
+        }
+      }
       results.slices[key]=(results.slices[key]||0)+1
       if(x.nextPC){
         const pair=key+'>'+x.nextPC().toString(16)
@@ -69,6 +89,7 @@ export async function restoreArmy(files,session,options) {
       }
     }
     if(frame===results.frame){move?.pump?.(frame,x);return}
+    if(sampled.has(results.frame))recordStep(results.frame)
     if(options?.burst){
       const ms=session.timings.wasmMs
       if(lastMs!==undefined)steps.push([results.frame,Math.round(ms-lastMs)])
