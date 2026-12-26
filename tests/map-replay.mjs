@@ -2,13 +2,15 @@
 // observe its simulation frame, file reads and persisted scenario selection.
 import assert from 'node:assert/strict'
 import {importMaps,listMaps} from '../web/maps.mjs'
+import {scoreReplay} from './map-score.mjs'
 import {content} from './map-field.mjs'
 
 export async function mapReplay(mode,game,files,session) {
-  assert(['builtin','custom'].includes(mode),'MAP_TEST=builtin or custom')
-  const ra2=game==='ra2',custom=mode==='custom'
+  assert(['builtin','custom','score'].includes(mode),'MAP_TEST=builtin, custom or score')
+  const ra2=game==='ra2',custom=mode!=='builtin'
   const path=ra2?'probe.mpr':'probe.yrm'
   const evidence={game,mode,frames:[],reads:0}
+  const score=mode==='score'?scoreReplay(ra2,evidence,session):null
   let started=false
   if (custom) {
     await importMaps(files.store,game,[new File([content],path)])
@@ -32,6 +34,7 @@ export async function mapReplay(mode,game,files,session) {
     }
   }
   const route=[[226,1667],[256,1401],[258,1450],[107,1733],[258,1559],[181,1314],[182,1737]]
+  if (score) route.splice(5)
   const command=session.onCommand
   session.onCommand=(box,id)=>{
     if (box.resourceId===258 && id===1559) started=true
@@ -41,7 +44,8 @@ export async function mapReplay(mode,game,files,session) {
   session.onDialog=(box,post)=>{
     if (box.resourceId===226) session.menu=true
     if (!route.length) {
-      if (box.resourceId===258) complete=true
+      if (score) score.dialog(box)
+      else if (box.resourceId===258) complete=true
       return
     }
     const [dialog,id]=route[0]
@@ -54,9 +58,8 @@ export async function mapReplay(mode,game,files,session) {
       if (dialog===107 && evidence.index===undefined) {
         const list=box.items.find(c=>c.id===1363)
         const rows=list.options
-        // The pinned YR installation displays this synthetic fixture as No Name.
         const matches=rows.flatMap(({text},i)=>
-          (custom?/^(FlatField Local \(2\)|No Name)$/.test(text):text==='Urban Rush (2)')?[i]:[])
+          (text===(custom?'FlatField Local (2)':'Urban Rush (2)'))?[i]:[])
         assert.equal(matches.length,1,'expected one matching map in '+rows.length+' rows')
         const i=matches[0]
         Object.assign(evidence,{index:i,label:rows[i].text,rows:rows.length})
@@ -89,8 +92,9 @@ export async function mapReplay(mode,game,files,session) {
       }
       pending?.()
     },
-    present(){},
+    present(...args){score?.present(...args)},
     input(host,n) {
+      if (score) { complete=score.input(host,n); return }
       const stage=evidence.frames.length
       if (stage>=3 || n<500+stage*15) return
       const frame=host.get(ra2?0xa40d2c:0xa8ed84)
@@ -105,7 +109,7 @@ export async function mapReplay(mode,game,files,session) {
       if (stage) host.ui.post(win.hwnd,0x200+stage,Number(stage===1),pos)
     },
     async verify() {
-      assert(complete && started,'expected a return to skirmish after aborting the match')
+      assert(complete && started,score?'missing skirmish score':'expected a return to skirmish after aborting the match')
       assert(evidence.frames.length===3 && evidence.frames[2]>evidence.frames[0],'no simulation progress')
       const ini=await files.open(ra2?'ra2.ini':'ra2md.ini')
       const data=Buffer.from(await ini.read(await ini.size())).toString('latin1')
@@ -113,7 +117,7 @@ export async function mapReplay(mode,game,files,session) {
       if (custom) assert(evidence.reads>=content.length,'missing custom map data after start')
       if (!custom) assert.equal(evidence.scenario,1,'unexpected built-in scenario')
       else assert(Number.isInteger(evidence.scenario) && evidence.scenario>0,'unexpected custom scenario')
-      console.log('Skirmish returned after abort. Settlement not tested.',evidence)
+      console.log(score?'Skirmish score displayed.':'Skirmish returned after abort. Settlement not tested.',evidence)
     }
   }
 }

@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto'
+
 // Synthetic flat field for compatibility tests. Each block uses just one
 // LZO literal run and an end marker, with no external data or encoder.
 function pack(data) {
@@ -26,7 +28,7 @@ for (let y=0;y<64;y++) for (let x=0;x<127;x++) {
   p+=11
 }
 const gray=Buffer.alloc(126*64*3,110)
-export const content=`; Local test map
+const field=`; Local test map
 [Header]
 Width=60
 Height=54
@@ -48,6 +50,8 @@ GameMode=standard
 Official=no
 MaxPlayer=2
 MinPlayer=2
+MaxPlayers=2
+MinPlayers=2
 NewINIFormat=4
 MultiplayerOnly=1
 
@@ -64,3 +68,6 @@ LocalSize=2,4,60,54
 1=65098
 
 `
+
+// The original loose-map scanner reads the Basic and Digest sections together.
+export const content=field+'[Digest]\n1='+createHash('sha1').update(field).digest('base64')+'\n'

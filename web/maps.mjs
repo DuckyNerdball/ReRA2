@@ -110,7 +110,7 @@ export function parseMap(id,text,preview=false) {
     if (line.startsWith('[')) {
       const section=line.slice(1,-1).trim().toLowerCase()
       current=null
-      if (!['basic','map','waypoints','isomappack5','preview','previewpack'].includes(section)) continue
+      if (!['basic','map','waypoints','isomappack5','preview','previewpack','digest'].includes(section)) continue
       requireMap(line.endsWith(']') && !sections.has(section))
       sections.set(section,current=new Map())
     } else if (line && current) {
@@ -137,12 +137,21 @@ export function parseMap(id,text,preview=false) {
         starts.some(p=>p.u===u && p.v===v)) throw Error('出生点缺号、重叠或越界')
     starts.push({u,v})
   }
-  const max=Number(basic.get('maxplayer')??starts.length)
-  const min=Number(basic.get('minplayer')??2)
+  function players(key,fallback) {
+    const singular=basic.get(key),plural=basic.get(key+'s')
+    if (singular!==undefined && plural!==undefined && Number(singular)!==Number(plural))
+      throw Error('地图人数设置冲突')
+    return Number(plural??singular??fallback)
+  }
+  const max=players('maxplayer',starts.length)
+  const min=players('minplayer',2)
   if (!(Number.isInteger(max) && Number.isInteger(min) && min>=1 && max>=Math.max(2,min) &&
       max<=starts.length)) throw Error('人数与出生点不符')
   blocks(sections.get('isomappack5'),(2*w-1)*h*11+4)
   const info={name:basic.get('name'),theater,w,h,starts:starts.slice(0,max),min,max}
+  if (!sections.get('digest')?.get('1')) {
+    info.warning=id==='ra2'?'缺少 Digest 段，游戏可能无法列出此地图':'缺少 Digest 段，游戏中可能显示为 No Name'
+  }
   if (preview && sections.has('previewpack')) {
     const [width,height]=dimensions(sections.get('preview'))
     info.preview={width,height,rgb:blocks(sections.get('previewpack'),width*height*3,true)}

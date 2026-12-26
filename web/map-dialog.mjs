@@ -83,7 +83,7 @@ export function mapButton(store) {
       list.replaceChildren()
       for (const row of await listMaps(store,id)) {
         const line=document.createElement('p')
-        line.append(row.path+' · '+(row.error || [row.name,row.theater,row.max+' 人'].filter(Boolean).join(' · ')))
+        line.append(row.path+' · '+(row.error || [row.name,row.theater,row.max+' 人',row.warning].filter(Boolean).join(' · ')))
         if (!row.error) line.append(button('预览',()=>task(async()=>{
           showPreview(panel,id,await mapAction(store,id,row))
           panel.scrollIntoView({block:'nearest'})

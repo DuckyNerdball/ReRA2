@@ -27,8 +27,12 @@ Size=0,0,2,1
 `
 const file=(name,body=text)=>new File([body],name)
 for (const id of ['ra2','yuri']) {
+  assert.throws(()=>parseMap(id,text.replace('MaxPlayer=2','MaxPlayers=3')),/出生点/)
+  assert.throws(()=>parseMap(id,content.replace('MinPlayers=2','MinPlayers=1')),/冲突/)
   const flat=parseMap(id,content,true)
   assert.equal(flat.name,'FlatField Local (2)')
+  assert.equal(flat.warning,undefined)
+  assert.match(parseMap(id,text).warning,/Digest/)
   assert.deepEqual(flat.starts,[{u:28,v:30},{u:96,v:98}])
   assert.equal(flat.preview.rgb.length,126*64*3)
   assert(flat.preview.rgb.every(channel=>channel===110))

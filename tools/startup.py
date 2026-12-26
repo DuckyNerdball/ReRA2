@@ -176,6 +176,7 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
         edges.update((0x61c690,0x618d40,0x617250,0x61d950,0x61d6d0,0x614b30,0x614190,
                       0x6153e0,0x6137d0,0x61e700,0x612b70,0x6163a0,0x616980,0x61eca0,
                       0x612a60,0x610ca0,0x610570))
+        edges.add(0x5c9b10)  # skirmish score dialog 264 at 0x5c9777, called at 0x62267f
         edges.add(0x5e66f0)  # map selection callback at 0x5e6904, called at 0x775a52
         edges.add(0x775b40)  # CreateDialogParamA at 0x775ca6
         edges.add(0x626660)  # passed at 0x62646c, invoked at 0x6264a1
@@ -183,6 +184,7 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
         edges.add(0x407a60)  # callback assigned at 0x40796c
         edges.update((0x7cebe8,0x7ceb82,0x7ceb28,0x7cebd0,0x7ceed8))  # CRT callbacks at 0x7c8f5e
     elif not launcher:
+        edges.add(0x5aae40)  # skirmish score dialog 264 at 0x5aaa9e, called at 0x5ff63f
         edges.add(0x5c67c0)  # map selection callback at 0x5c69bf, called at 0x735a52
         # Named handlers in the RA2 data table reached from 0x69bb9f.
         edges.update(int.from_bytes(image.data[p:p+4],"little")
