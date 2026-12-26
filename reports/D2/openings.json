@@ -1,0 +1,331 @@
+[
+  {
+    "game": "ra2",
+    "mission": "all02s.map",
+    "guestMiB": 224,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 987136,
+      "contents": 974025
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "sov01t.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1772"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 961024,
+      "contents": 948414
+    }
+  },
+  {
+    "game": "yuri",
+    "mission": "all02umd.map",
+    "guestMiB": 320,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770",
+      "primary"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1730560,
+      "contents": 1711698
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "trn01t.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1771"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 577024,
+      "contents": 567389
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "all01t.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 722432,
+      "contents": 711391
+    }
+  },
+  {
+    "game": "yuri",
+    "mission": "all01umd.map",
+    "guestMiB": 320,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770",
+      "primary"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1140736,
+      "contents": 1126629
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "trn02t.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1771"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 440832,
+      "contents": 432518
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "all12s.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 926208,
+      "contents": 913444
+    }
+  },
+  {
+    "game": "ra2",
+    "mission": "sov12s.map",
+    "guestMiB": 320,
+    "events": [
+      "image:fe67fdac5073530a79baec14c4e072b5e7e4c0c462cee9659870c5330e9e6e3e",
+      "imports",
+      "entry:0x785aa0",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1772"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1061888,
+      "contents": 1048407
+    }
+  },
+  {
+    "game": "yuri",
+    "mission": "all07smd.map",
+    "guestMiB": 320,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1770",
+      "primary"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1734144,
+      "contents": 1715344
+    }
+  },
+  {
+    "game": "yuri",
+    "mission": "sov07tmd.map",
+    "guestMiB": 320,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1772",
+      "primary"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1553920,
+      "contents": 1536895
+    }
+  },
+  {
+    "game": "yuri",
+    "mission": "sov01umd.map",
+    "guestMiB": 320,
+    "events": [
+      "image:7b8a068535d6af06845edf95ae829b113d00c02909330e16f197426cd7db94b6",
+      "imports",
+      "entry:0x7cd80f",
+      "window",
+      "ddraw",
+      "primary",
+      "frame",
+      "video:skip",
+      "dialog:226",
+      "press:1667",
+      "dialog:256",
+      "press:1672",
+      "dialog:148",
+      "press:1772",
+      "primary"
+    ],
+    "firstTick": 1,
+    "lastTick": 11,
+    "save": {
+      "size": 1155584,
+      "contents": 1141673
+    }
+  }
+]
