@@ -13,7 +13,7 @@ export async function restoreArmy(files,session) {
   const save=await saved.import(await response.blob())
   if(save!=='sov01t.sav')throw Error('Expected isolated SOV01 test save')
   files.saves=saved
-  const results=window.army={lines:[],slices:{},frame:0}
+  const results=window.army={lines:[],phases:{},slices:{},frame:0}
   let move,start
   function record(...args){
     results.lines.push(args)
@@ -24,6 +24,7 @@ export async function restoreArmy(files,session) {
       const top=Object.entries(results.slices).sort((a,b)=>b[1]-a[1]).slice(0,16)
       const total=Object.values(results.slices).reduce((a,b)=>a+b,0)
       results.lines.push(['SLICES',phase,JSON.stringify({top,total})])
+      results.phases[phase]=results.slices
       results.slices={}
     }
   }

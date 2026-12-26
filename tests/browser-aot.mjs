@@ -275,6 +275,7 @@ try {
         if(done)return evaluate('({timings:army.timings,focusLost})')
       },1800)
       if(foreground)assert(!result.focusLost)
+      if(process.env.ARMY_PROFILE_OUT)await writeFile(process.env.ARMY_PROFILE_OUT,await evaluate('JSON.stringify(army.phases)'),{flag:'wx'})
       console.log('ARMY',JSON.stringify(result))
       return
     }

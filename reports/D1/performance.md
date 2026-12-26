@@ -297,3 +297,19 @@ python3 tests/render-stage.py build/benchmarks/sov01t-hot.wasm 1024x768
 单次测量没有显示改善，撤回实验代码，保留测量日志。
 本机 8940 验证加载优化版模块，新开局和刷新后继续游戏分别为 31.07 和
 31.23 步/秒（普通兵力、无头 Chrome，同时有编译任务）。
+
+### 完整切片分布
+
+在上述隔离浏览器测试命令前设置
+`ARMY_PROFILE_OUT="$PWD/build/benchmarks/trace/samples.json"`（父目录需存在，文件需为新文件）。
+运行后执行
+`python3 tools/army_profile.py build/benchmarks/trace/samples.json build/drag-ra2/src/manifest.json`。
+按阶段统计每次 8192 块让出前执行的最后一个地址。频率反映样本覆盖率，不能当作 CPU 时间占比。
+
+| 阶段 | 样本数 | 不同地址数 | 已内联 | 按本阶段频率追加 256 个地址 |
+| --- | ---: | ---: | ---: | ---: |
+| 准备 | 38,568 | 631 | 86.6% | 99.1% |
+| 下令 | 1,378,008 | 3,026 | 76.0% | 94.6% |
+| 排空后 | 392,191 | 2,221 | 49.4% | 90.3% |
+
+这一次加载优化版实测下令 0.784 步/秒，排空后 0.723 步/秒。
