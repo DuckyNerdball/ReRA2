@@ -30,7 +30,7 @@ PYTHONPATH=tools python3.11 -B -c "from site_index import refresh_offline, Path;
 python3.11 tools/serve-stage.py build/omega-site --port 8993
 ```
 
-在另一终端执行以下浏览器测试。
+在另一终端运行 `PORT=8993 node tests/omega-browser.mjs suite`，依次在独立的 Chrome 配置中验证四个阵营和遭遇战。本机默认端口 8940 可省略 PORT。也可以单独执行以下测试。
 
 ```sh
 PORT=8993 node tests/omega-browser.mjs campaign
@@ -42,7 +42,7 @@ PORT=8993 node tests/omega-browser.mjs skirmish
 
 ## 验证范围
 
-浏览器检查盟军、苏军、厄普西隆、焚风各自第一关和标准地图 Action Reaction 是否能推进到第 30 步。
+浏览器检查盟军、苏军、厄普西隆、焚风各自第一关和标准地图 Action Reaction 能否从首次观测到正数步数起继续推进至少 30 步，并确认只请求 MO 模块和尤里启动器两个 Wasm。
 焚风第一关 FNOBODY 会经过条件回调。旧的生成器遗漏了用借位或符号掩码选择的返回地址，
 因此在第一步报错 `0x20520 → 0x62fe43`。修复后生成 1,445 个挂接点和 4,704 个额外的尤里代码块。
 已有旧源码包需要更新 MO 的翻译源码和目标摘要。仅重新编译旧包不会补齐入口。
@@ -73,3 +73,5 @@ Action Reaction 为第 33 步。8940 站点返回相同摘要，焚风再次运�
 浏览器回归测试还检查实际请求的资源。组装站点上的 FNOBODY 和 Action Reaction
 分别推进至第 125 和 31 步，均请求了 omega/debug.wasm、omega/meta.json 和
 omega/data.bin，另一个 Wasm 请求是尤里启动器。两次均未发现 DLL 请求。
+
+在 8940 上运行 suite，五次均从第 1 步开始观测。盟军、苏军、厄普西隆、焚风第一关分别推进至第 32、32、36、126 步，Action Reaction 推进至第 34 步。五次都只加载扩展版 Wasm 和尤里启动器，未请求 DLL。
