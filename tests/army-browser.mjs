@@ -123,6 +123,7 @@ export async function restoreArmy(files,session,options) {
       if(lastMs!==undefined)steps.push([results.frame,Math.round(ms-lastMs)])
       lastMs=ms
     }
+    if(x.listCount)record('LISTS',frame,JSON.stringify(Array.from({length:11},(_,i)=>x.listCount(i))))
     results.frame=frame
     move??=movement(host,frame,10000,record,options)
     if(options?.roster)snapshots.push(snapshot(host,frame))

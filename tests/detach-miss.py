@@ -1,5 +1,6 @@
 """Differential test with the local translated RA2 source kit, no game data."""
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -7,12 +8,12 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
-from hot_blocks import ARMY_TRACES, DETACH_MISS, PATH_CHECK, SCAN_BLOCKS, detach_miss, path_check, reference_scans
+from hot_blocks import INFANTRY_CELL, INFANTRY_NEXT, ARMY_TRACES, DETACH_MISS, PATH_CHECK, SCAN_BLOCKS, detach_miss, path_check, reference_scans
 
 src = ROOT/'build/standalone-src/src/ra2/main'
 bodies = {}
 for file, pcs in json.loads((src/'manifest.json').read_text()).items():
-    selected = set(pcs).intersection(DETACH_MISS + ARMY_TRACES[0] + (0x59477b,) + SCAN_BLOCKS)
+    selected = set(pcs).intersection(INFANTRY_CELL + INFANTRY_NEXT + DETACH_MISS + ARMY_TRACES[0] + (0x59477b,) + SCAN_BLOCKS)
     if not selected:
         continue
     text = (src/file).read_text()
@@ -57,15 +58,78 @@ void recomp_jump(X86*c,uint32_t t){c->eip=t;}
 #define hot_00503603 fn_00503603
 #define hot_006ecc17 fn_006ecc17
 '''
+prefix += """
+#define TAIL_FN(pc) c->eip=0x##pc
+#define hot_005038cb fn_005038cb
+"""
+fast += runpy.run_path(str(ROOT/'tests/occupant-list.py'))['FAST']
 reference = 'void original(X86*c){\n' + '\n'.join(
     f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in DETACH_MISS) + '\n}'
 for pc in PATH_CHECK[3:28:4]:
     prefix += f'#define hot_{pc:08x} fn_{pc:08x}\n'
 reference += 'int path_original(X86*c,uint32_t &last){int n=0; for(;;){switch(c->eip){\n' + '\n'.join(
     f'case {pc}: last={pc}; fn_{pc:08x}(c); ++n; break;' for pc in sorted(set(PATH_CHECK + (0x59477b,)))) + 'default: return n;}}}'
+reference += 'void list_original(X86*c){' + ''.join(
+    f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in INFANTRY_CELL) + '}'
 checks = r'''
 int main(){
     const uint32_t sp=0xc00000, obj=0x840000, table=0x810000, target=0x920000;
+    {
+        const uint32_t vt=0x810000,loc=0x830000,base=0x920000;
+        wr32(obj,vt); wr32(obj+0x5a8,0x850000); wr32(obj+0x1b4,123);
+        wr32(vt+0x16c,0x594770); wr32(vt+0x2c,0x509800);
+        wr32(vt+0x3c,0x6c7430); wr32(vt+0x10,0x71dea0);
+        RECOMP_GUEST_BASE[0x503a5e]=1; wr32(0x503a44,0x5038a3);
+        for(uint32_t sp:{0x180000u,0x900000u,0xc00000u})for(int n=1;n<=6;n++){
+            for(int i=0;i<n;i++){
+                uint32_t p=base+i*0x1000,l=loc+i*0x100;
+                wr32(p,vt); wr32(p+0x1b4,123); wr32(p+0x564,l);
+                wr32(p+0x30,i+1<n?p+0x1000:0);
+                wr32(l,vt); RECOMP_GUEST_BASE[l+0x30]=3+i;
+            }
+            for(unsigned kind=0;kind<256;kind++){
+                if(kind==7||kind==8||kind==9||kind==17||kind==11||kind==25||kind==5)continue;
+                wr32(obj+0x98,kind);
+                X86 initial={{123,456,789,99,sp,obj,base,11},0x503453,1,0,1,0,1,1};
+                X86 c=initial,ref=c;
+                auto stack=RECOMP_GUEST_BASE+sp-32;
+                memset(stack,0xbb,64);
+                for(int i=0;i<n;i++){
+                    list_original(&ref);
+                    if(i+1<n)fn_005038d2(&ref);
+                }
+                unsigned char expected[64]; memcpy(expected,stack,64);
+                memset(stack,0xbb,64);
+                assert(!moving_list(&c,n*60-2));
+                assert(!memcmp(&c,&initial,sizeof c));
+                for(int j=0;j<64;j++)assert(stack[j]==0xbb);
+                assert(moving_list(&c,n*60-1)==n*60-1);
+                assert(!memcmp(&ref,&c,sizeof c));
+                assert(!memcmp(stack,expected,64));
+            }
+        }
+        for(uint32_t at:{base,base+0x564,base+0x30,base+0x1b4,loc,vt+0x10,vt+0x2c,
+                         vt+0x3c,vt+0x16c,obj+0x588,obj+0x5a8,0x503a44u}){
+            X86 c={{123,456,789,99,sp,obj,base,11},0x503453,1,0,1,0,1,1},ref=c;
+            auto old=rd32(at);
+            wr32(at,sp-16);
+            assert(!moving_list(&c,8192));
+            assert(!memcmp(&c,&ref,sizeof c));
+            wr32(at,old);
+        }
+        for(uint32_t at:{base+0x30,loc+0x30,obj+0x98,obj+0x588,0x850c14u}){
+            X86 c={{123,456,789,99,sp,obj,base,11},0x503453,1,0,1,0,1,1},ref=c;
+            uint32_t old=rd32(at);
+            wr32(at,at==base+0x30?base:at==loc+0x30?0:7);
+            unsigned char before[64];
+            memcpy(before,RECOMP_GUEST_BASE+sp-32,64);
+            assert(!moving_list(&c,8192));
+            assert(!memcmp(&c,&ref,sizeof c));
+            assert(!memcmp(before,RECOMP_GUEST_BASE+sp-32,64));
+            wr32(at,old);
+        }
+        memset(RECOMP_GUEST_BASE,0,GUEST_SIZE);
+    }
     // Stop at every partial budget, including a yield between CMP and its
     // successor. Compare all 256 slot masks, vector hits and signed limits.
     for(int mode=0;mode<2;mode++)for(int mask=0;mask<256;mask++){
@@ -182,4 +246,4 @@ with TemporaryDirectory() as tmp:
     exe = file.with_suffix('')
     subprocess.run(['c++','-std=c++17','-O2',file,'-o',exe],check=True)
     subprocess.run([exe],check=True)
-print('Scans, path and detach: original registers, flags, stack bytes, branch and alias fallbacks OK')
+print('Scans, path, moving lists and detach: original registers, flags, stack bytes, branch and alias fallbacks OK')
