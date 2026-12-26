@@ -4,6 +4,8 @@
 
 当前已建立 A1–A5 输入和启动基线、B1–B4 独立绘制测试。见[原版冷启动与存读档](../../reports/A4.md)、[启动事件](../../reports/A5.md)和[测试入口](../../README.md)。C1–C4 已验证 YR Wasm 启动、资源挂载、菜单和单机遭遇战，详见[启动记录](../../reports/C3/README.md)和[遭遇战记录](../../reports/C4/README.md)。[C5](../../reports/C5/README.md) 已验证 RA2 独立构建和双版本菜单、文件隔离。原版网络仅观察菜单，实际联机和完整地图验证待完成。先读[输入、参考实现与仓库边界](baseline.md)，再按下表执行。[验收矩阵](acceptance.md)定义各阶段如何判定完成。
 
+本机增量进展见[独立包入口](../../README.md)、[C6 对照](../../reports/C6/README.md)、[D2 逐关开局](../../reports/D2/README.md)、[D3 自制图计分](../../reports/D3/README.md)、[S1 存档](../../reports/S1/README.md)和[H2 分场景实测](../../reports/H2/README.md)。两个版本无视频共 40 项独立开局通过。尚未完成逐关胜负、连续战役、可选视频、离线发布及[全场景帧率验收](../../reports/D1/performance.md)。尚未上传云端。
+
 详见[下载版文件、R2 布局、心灵终结与双版本规则](content.md)及[候选文件指纹](assets.csv)。
 
 ## 联机入口
