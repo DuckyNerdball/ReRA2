@@ -51,7 +51,12 @@ else if (ra2) {
   const intro=/(\[Intro\]\r?\nPlay=)(?:yes|no)/i
   assert(intro.test(source))
   const updated=source.replace(intro,video?'$1yes':'$1no')
-  await (await files.open('ra2.ini','w')).write(Buffer.from(updated,'latin1'))
+  let bytes=Buffer.from(updated,'latin1')
+  if(process.env.CONSCRIPTS) {
+    const {engineIni}=await import('../web/options.mjs')
+    bytes=engineIni(bytes,{speed:4,scroll:4,resolution:'1024x768'})
+  }
+  await (await files.open('ra2.ini','w')).write(bytes)
 }
 const modCheck=process.env.MOD_TEST && await (await import('./mod-fixture.mjs')).installFixture(game,files,process.env.MOD_TEST)
 let tick = 0
@@ -182,6 +187,11 @@ if (direct) await installCampaign(files,session,{game,kind:'skirmish',map:testMa
     ...(teams && process.env.RANDOM_MAP?[{country:1,color:0,ai:2,team:0}]:[]),
     ...(tournament?[0,3,4,5,6,7].map((color,i)=>({country:i,color,position:i+2,ai:1,team:i%2})):[])
   ]})
+const stress=process.env.CONSCRIPTS && await import('./conscript.mjs')
+if(stress) {
+  assert(ra2 && (mission==='sov01t.map'||loadSave))
+  if(mission)await stress.prepareConscripts(files,Number(process.env.CONSCRIPTS))
+}
 if (mission) await installCampaign(files,session,campaignRequest(game,{mission,difficulty:Number(process.env.DIFFICULTY??1)}))
 if (loadSave || portable || mission && process.env.PROBE_SAVE==='portable') {
   // Only for locally generated guest fixtures. Never present a bare SAV as a
@@ -261,9 +271,12 @@ async function execute(dir) {
   const sync=pair && !meta.launcher && (await import('./pair-endpoint.mjs')).endpoint(game,host,seeds,pair.local,pair.pointer?session:undefined)
   const observe = tracePath && observer(ra2 ? 'ra2' : 'yuri')
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
-  let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick
+  const profile=stress && !meta.launcher && process.env.ARMY_PROFILE && stress.profile()
+  let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick, move
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
+    const before=profile && move && performance.now()
     const pc = x.run(tick)
+    if(profile && move)profile(pc===0x20504?hex(x.last()):meta.imports[pc],host.get(frameAddress),performance.now()-before)
     if (sync && (startCommand||pair.battle&&seeds.length===2)) {
       const pending=sync()
       if(pending && await pending)return
@@ -329,8 +342,20 @@ async function execute(dir) {
         }
       }
       const sim=host.get(frameAddress)
-      if (sim>0 && sim<100000 && firstTick===undefined) firstTick=sim
-      if (sim>=firstTick+(pixels?120:10) && sim<100000) {
+      if (sim>0 && sim<100000 && firstTick===undefined) {
+        firstTick=sim
+        if(stress)console.log('CENSUS',sim,stress.roster(host).size,'live E2')
+      }
+      if(stress && loadSave && sim>=firstTick && sim<100000){
+        move??=stress.movement(host,sim,Number(process.env.CONSCRIPTS))
+        if(move(sim)){
+          lastTick=sim
+          stopped=true
+          break
+        }
+        assert(sim-firstTick<300,'orders did not drain')
+      }
+      if (!move && sim>=firstTick+(pixels?120:10) && sim<100000) {
         lastTick=sim
         stopped=true
         break

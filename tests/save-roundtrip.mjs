@@ -8,6 +8,8 @@ import {fileURLToPath} from 'node:url'
 import {localStore} from '../tools/local-store.mjs'
 
 const mission=process.argv[3]
+const army=process.env.CONSCRIPTS
+if(army)assert(mission==='sov01t.map' && /^[1-9]\d*$/.test(army) && Number(army)<=10000)
 const source=realpathSync(process.argv[2])
 const mount=JSON.parse(readFileSync(join(source,'mount.json')))
 mount.image=resolve(source,mount.image)
@@ -20,10 +22,12 @@ function run(env) {
   writeFileSync(join(dir,'mount.json'),JSON.stringify(mount))
   try {
     const log=execFileSync(process.execPath,[driver,dir],{
-      env:{MEDIA:'skip',...env},encoding:'utf8',timeout:480000,stdio:'pipe'
+      env:{MEDIA:'skip',...(army?{CONSCRIPTS:army,ARMY_PROFILE:process.env.ARMY_PROFILE}:{}),...env},encoding:'utf8',timeout:army?1800000:480000,stdio:'pipe'
     })
+    if(army)console.log(log.trim())
     return {dir,log}
   } catch(e) {
+    if(army)console.error(e.stdout?.slice(-700))
     const miss=e.stdout?.match(/Missing block [^\n]+|unresolved [^\n]+/)
     throw Error(miss?.[0]??e.stderr?.slice(0,500)??e.message)
   }
