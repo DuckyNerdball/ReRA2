@@ -291,7 +291,21 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         if(id==='mental-omega')omegaMaps(catalog,settings.language,error)
         else openSkirmish(id,settings.language,settings.speed,start)
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
-      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
+      const startMatch=(campaign,bind)=>{
+        start(id,campaign,bind)
+        const match=active
+        return ()=>{
+          if(match && active===match){
+            leave()
+            status.textContent=text('联机已中断。','Match disconnected.')
+          }
+        }
+      }
+      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>{
+        const available=!error && !modErrors[id] && id!=='mental-omega' && index[id]?.saves &&
+          !mods[id]?.packs.some(p=>p.enabled)
+        openLobby(id,settings.language,available?index[id]:null,startMatch)
+      },false)
       lan.setAttribute('aria-haspopup','dialog')
       if(!local && !index[id]?.installed) {
         const online=action(panel,'mode online',text('网际大厅','Internet'),()=>{
@@ -299,16 +313,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
             status.textContent=text('请先禁用模组再进入网际大厅。','Disable mods before joining an Internet room.')
             return
           }
-          openInternet(id,index[id],settings.language,(campaign,bind)=>{
-            start(id,campaign,bind)
-            const match=active
-            return ()=>{
-              if(match && active===match){
-                leave()
-                status.textContent=text('联机已中断。','Match disconnected.')
-              }
-            }
-          })
+          openInternet(id,index[id],settings.language,startMatch)
         },!!error||!!modErrors[id]||id==='mental-omega'||!index[id]?.saves)
         online.setAttribute('aria-haspopup','dialog')
       }

@@ -3,8 +3,9 @@ import {onlineStage,stage} from '../tools/serve-online.mjs'
 export {stage}
 const file=path=>new URL('..'+path,import.meta.url)
 
-export function rtcStage(peer,root=stage) {
+export function rtcStage(peer,root=stage,download) {
   function override(path) {
+    if(download && path.startsWith('/download/'))return new URL(path.slice(10),download)
     if(peer && path===peer.path)return peer.source
     if(/^\/[\w-]+\.mjs$/.test(path)&&existsSync(file('/web'+path)))return file('/web'+path)
     if(['/observe.mjs','/sim-rng.mjs'].includes(path))return file('/tools'+path)

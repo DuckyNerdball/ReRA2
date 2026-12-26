@@ -1,4 +1,4 @@
-// LAN directory only. No access to launcher storage, game files or engine.
+// The directory handles membership and signaling only.
 const games={ra2:'Red Alert 2',yuri:'Yuri’s Revenge','mental-omega':'Mental Omega'}
 let directory='http://127.0.0.1:8942', nickname=''
 
@@ -44,7 +44,7 @@ dialog.lobby{width:min(38rem,94vw);padding:0;background:linear-gradient(130deg,c
 .lobby code{display:block;margin:.4rem 0;color:#e6ebf1}
 `
 
-export function openLobby(game,language='en') {
+export function openLobby(game,language='en',profile,startMatch) {
   if (!Object.hasOwn(games,game)) throw Error('Unknown game')
   const t=(en,zh)=>language==='zh-CN'?zh:en
   function el(tag,cls='',text='') {
@@ -108,12 +108,15 @@ export function openLobby(game,language='en') {
       '，换成主机实际内网地址。所有玩家连接该地址的 8942 端口。仅限可信网络。'))
   details.append(summary,group('stack',group('row bottom',server,connect),guide))
   const close=button(t('Close','关闭'),()=>dialog.close())
-  const foot=group('row foot',el('span','hint',t(
+  const foot=group('row foot',el('span','hint',profile?t(
+    'Two players · Fixed map · Vehicle movement and MCV deployment only.',
+    '双人固定地图，目前仅支持车辆移动与基地车展开。'):t(
     'Rooms and ready checks only. Matches are not available yet.',
     '目前支持组房和准备，暂不能开始对战。')),close)
   dialog.append(el('style','',lobbyCSS),group('body',heading,error,browser,roomPanel,details,foot))
 
   const errors={
+    build:t('Game builds must match.','双方的游戏版本必须一致。'),
     full:t('That room is full.','房间已满。'),
     missing:t('Room unavailable or membership expired.','房间已关闭或成员资格已过期。'),
     name:t('That name is taken. Choose another name.','房间内已有人使用此昵称，请更换。'),
@@ -123,14 +126,25 @@ export function openLobby(game,language='en') {
     member:t('Already in a room.','已加入房间。')
   }
   let origin=directory,room,online=false,pending=false,closed=false,joining=false,timer,controller,previous
-  function join(id) {
+  let preset,connection,playing=false
+  async function join(id) {
     if (!name.value.trim()) {
       error.textContent=t('Enter a player name.','请输入昵称。')
       return name.focus()
     }
     nickname=name.value.trim()
-    if (id) send('join',{name:nickname,room:id})
-    else send('create',{name:nickname,title:roomTitle.value.trim()||suggestion()})
+    if(profile && !preset) {
+      try {
+        const {duelPreset}=await import('./online-duel.mjs')
+        preset=await duelPreset(game,profile)
+      } catch {
+        error.textContent=t('Game setup failed.','游戏配置失败。')
+        return
+      }
+    }
+    const version=preset?{build:preset.config.build}:{}
+    if (id) send('join',{...version,name:nickname,room:id})
+    else send('create',{...version,name:nickname,title:roomTitle.value.trim()||suggestion()})
   }
   function reconnect() {
     if (room || pending) return
@@ -185,6 +199,30 @@ export function openLobby(game,language='en') {
     roomPanel.replaceChildren(group('row',el('strong','grow',r.title),el('span','seat',r.count+' / '+r.capacity)),roster,
       el('div','hint',t('Everyone must ready up again when players or the host change.','成员或房主变化后，所有玩家需重新准备。')),
       group('row',leave,ready))
+    if(me.host && preset && r.build===preset.config.build && r.count===2 && r.players.every(p=>p.ready))
+      roomPanel.lastChild.append(button(t('Start game','开始游戏'),()=>send('start',membership),'action start'))
+  }
+  async function connectMatch(r) {
+    roomPanel.replaceChildren(el('div','hint',t('Connecting to player…','正在连接对方…')))
+    let disconnect
+    function end() {
+      if(playing)return disconnect?.()
+      if(closed)return
+      error.textContent=t('Direct connection failed. Check your LAN and try again.','直连失败，请检查局域网后重试。')
+      connection=null
+      send('leave')
+    }
+    try {
+      const [{duel},{lanTransport}]=await Promise.all([import('./online-duel.mjs'),import('./lan-duel.mjs')])
+      if(closed)return
+      connection=duel(preset,{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,
+        onStart(campaign,bind) {
+          disconnect=startMatch(campaign,bind)
+          playing=true
+          dialog.close()
+        }
+      })
+    } catch { end() }
   }
   function render(data) {
     const state=JSON.stringify(data)
@@ -210,7 +248,7 @@ export function openLobby(game,language='en') {
     const timeout=setTimeout(()=>current.abort(),4500)
     pending=op!=='list'
     joining=op==='join' || op==='create'
-    if (pending) error.textContent=''
+    if (pending && op!=='leave') error.textContent=''
     controls()
     let delay=1500
     try {
@@ -252,7 +290,8 @@ export function openLobby(game,language='en') {
         joining=false
         pending=false
         controls()
-        if (delay) timer=setTimeout(()=>send('list'),delay)
+        if(room?.session && op!=='leave' && online)connectMatch(room)
+        else if (delay) timer=setTimeout(()=>send('list'),delay)
       }
     }
   }
@@ -262,6 +301,7 @@ export function openLobby(game,language='en') {
   function cleanup() {
     if (closed) return
     closed=true
+    if(!playing)connection?.close()
     clearTimeout(timer)
     // Finish admission first so a late join cannot arrive after leave.
     if (!joining) {

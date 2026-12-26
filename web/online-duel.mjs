@@ -21,7 +21,7 @@ export async function duelPreset(game,profile) {
   return {game,seeds,campaign,config:{game,build,map,rules,mods:[],seed:seeds[1],first:1,delay:1}}
 }
 
-export function duel(preset,{session,name,onRoom,onStart,onEnd,openPeer}) {
+export function duel(preset,{session,name,onRoom,onStart,onEnd,openPeer,transport=onlineRoom}) {
   const {game,seeds,campaign,config}=preset
   let match,sync,closed=false
   function close(reason) {
@@ -32,7 +32,7 @@ export function duel(preset,{session,name,onRoom,onStart,onEnd,openPeer}) {
     client.close()
     onEnd(reason)
   }
-  const client=onlineRoom({...config,name,session,openPeer,capacity:2,
+  const client=transport({...config,name,session,openPeer,capacity:2,
     onEnd:close,onState:(state,seat)=>match?.state(state,seat),
     receive:(bytes,seat)=>match.receive(bytes,seat),
     // No verified checkpoint for an in-progress simulation yet.
