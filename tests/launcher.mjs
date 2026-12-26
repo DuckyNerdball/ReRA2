@@ -51,3 +51,19 @@ try {
   } finally { globalThis.fetch = oldFetch }
   console.log('D1 directory and preferences OK')
 } finally { await rm(tmp,{recursive:true,force:true}) }
+
+const {campaignModule}=await import('../web/launcher.mjs')
+const config={profile:'ra2',wasm:'base',campaignModules:{'sov01t.map':'army','all01t.map':'intro'}}
+const load={kind:'load',game:'ra2',save:'sov01t.sav'}
+const library=(mission,mode='campaign')=>({async read(name){
+  assert.equal(name,load.save)
+  return {meta:{mode,mission}}
+}})
+assert.equal(await campaignModule(config,load,library('sov01t.map')),'base')
+config.resumeMissions=['sov01t.map']
+assert.equal(await campaignModule(config,load,library('sov01t.map')),'army')
+assert.equal(await campaignModule(config,load,library('sov01t.map','skirmish')),'base')
+assert.equal(await campaignModule(config,load,library('all01t.map')),'base')
+assert.equal(await campaignModule(config,{...load,game:'yuri'},library('sov01t.map')),'base')
+assert.equal(await campaignModule(config,{game:'ra2',kind:'new',mission:'all01t.map'}),'intro')
+await assert.rejects(campaignModule(config,load,{read(){throw Error('bad save')}}),/bad save/)

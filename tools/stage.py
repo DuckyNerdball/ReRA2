@@ -245,6 +245,7 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
             target = code/('sov01t-'+sha256(data).hexdigest()+'.wasm')
             (output/target).write_bytes(data)
             config.setdefault('campaignModules',{})['sov01t.map']='./'+target.as_posix()
+            config['resumeMissions']=['sov01t.map']
             write(path,config)
         offline_index(output,index)
         if mo_dirs:

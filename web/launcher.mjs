@@ -102,6 +102,20 @@ async function request(url,signal) {
   return response
 }
 
+// A compatible opening module need not cover the guest load path.
+// Only opt in after a separate restore test against this build.
+export async function campaignModule(config,campaign,library) {
+  const modules=config.campaignModules
+  if(!modules || campaign?.game!==config.profile)return config.wasm
+  let mission
+  if(campaign.kind==='new')mission=campaign.mission
+  if(campaign.kind==='load' && library && config.resumeMissions?.length){
+    const {meta}=await library.read(campaign.save)
+    if(meta.mode==='campaign' && config.resumeMissions.includes(meta.mission))mission=meta.mission
+  }
+  return mission && Object.hasOwn(modules,mission) ? modules[mission] : config.wasm
+}
+
 export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods}) {
   const profile = index[id]
   if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
@@ -125,8 +139,17 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }).catch(()=>{}) // Optional hints. Normal demand reads report errors.
   }
   const game=id==='mental-omega'?'mo':id
-  const opening=!mods?.packs.some(p=>p.enabled) && !installations && campaign?.kind==='new' && campaign.game===id
-  const wasm=opening && config.campaignModules?.[campaign.mission] || config.wasm
+  let library
+  if (profile.saves) {
+    if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
+        config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
+      throw Error('存档版本索引不匹配')
+    library=new Saves(store,id,mods?await modProfile(profile,mods):profile)
+  }
+  const baseGame=!mods?.packs.some(p=>p.enabled) && !installations
+  const opening=baseGame && campaign?.kind==='new' && campaign.game===id
+  const wasm=baseGame ? await campaignModule(config,campaign,library) : config.wasm
+  signal.throwIfAborted()
   const [module,entries,overlay,settings] = await Promise.all([
     request(wasm,signal).then(async response=>{
       const mime=response.headers.get('Content-Type')?.split(';')[0].trim()
@@ -141,11 +164,8 @@ export async function launch({id,index,store,installations,signal,run,options,co
   } else delete config.briefingMedia
   const files = new Files(game,entries,overlay)
   if (mods) await mountMods(files,store,id,mods)
-  if (profile.saves) {
-    if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
-        config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
-      throw Error('存档版本索引不匹配')
-    files.saves=new Saves(store,id,mods?await modProfile(profile,mods):profile)
+  if (library) {
+    files.saves=library
     files.onSaveError=e=>{
       if (!signal.aborted) container.dispatchEvent(new CustomEvent('saveerror',{detail:e.message}))
     }

@@ -195,7 +195,7 @@ try {
     }
     console.log('roundTripMs',Date.now()-start)
   }
-  async function campaign() {
+  async function campaign(load=resume) {
     await openGame()
     await evaluate("document.querySelector('section:not([hidden]) .campaign').click()")
     await until(()=>evaluate("!!document.querySelector('section label select')"))
@@ -233,7 +233,7 @@ try {
       if(!select)return
       select.value=${JSON.stringify(mission)}
       if(!select.value)throw Error('unverified mission')
-      const button=select.closest('.missions').querySelector('${resume?'.launch + button':'.launch'}')
+      const button=select.closest('.missions').querySelector('${load?'.launch + button':'.launch'}')
       button.scrollIntoView()
       const r=button.getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
@@ -255,6 +255,11 @@ try {
         }
       })`)
     await click(point)
+    if(load)await until(async()=>{
+      const [playing,error]=await evaluate("[document.body.classList.contains('playing'),document.querySelector('.missions[open] [role=status]')?.textContent]")
+      if(!playing && error)throw Error(error)
+      return playing
+    },10)
     if(!await evaluate("document.body.classList.contains('playing')")) {
       const hit=await evaluate('document.elementFromPoint('+point.join(',')+')?.outerHTML.slice(0,160)')
       throw Error('Campaign click missed '+point.join(',')+' '+hit)
@@ -387,7 +392,7 @@ try {
     const times=await evaluate('loadTimes')
     const field=times.field
     const chosen=Object.entries(times).find(([key])=>key.startsWith('battle:'))?.[1]
-    if(!resume) assert(!times['dialog:226'] && !times['dialog:256'] && !times['dialog:148'])
+    if(!load) assert(!times['dialog:226'] && !times['dialog:256'] && !times['dialog:148'])
     console.log('LOAD',JSON.stringify({profile,mission,clickToField:field-times.click,
       apiToField:chosen?field-chosen:undefined}))
     if(profiling) {
@@ -494,7 +499,7 @@ try {
   assert(Math.abs(dw-w*scale)<=1 && Math.abs(dh-h*scale)<=1 &&
     Math.abs(x-(vw-dw)/2)<=1 && Math.abs(y-(vh-dh)/2)<=1,JSON.stringify(fit))
   console.log('Viewport',fit.join(' '))
-  if (process.env.REVISIT==='1') {
+  if (['1','resume'].includes(process.env.REVISIT)) {
     await evaluate("window.firstVisit=true")
     await call('Page.reload',{ignoreCache:true})
     await until(async()=>{
@@ -502,7 +507,7 @@ try {
       catch { return false }
     })
     console.log('Revisit')
-    if (mission) await campaign()
+    if (mission) await campaign(resume || process.env.REVISIT==='resume')
     else await roundTrip()
   }
   const openOptions=async()=>{

@@ -2,7 +2,7 @@
 
 ## 本地独立 Wasm 验证包
 
-本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。新开苏军第一关使用专用优化模块，读档仍走通用模块。
+本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。新开苏军第一关和恢复带该关标识的战役存档时使用专用优化模块。未标识关卡的存档继续使用通用模块。
 
 ```sh
 node tools/audit-stage.mjs build/local-standalone --all-choices --offline
@@ -28,7 +28,7 @@ python3 tools/stage.py build/recheck build/drag-ra2 build/drag-yuri --release lo
   --evidence reports/D2/final.jsonl --evidence reports/D2/direct.jsonl \
   --evidence reports/D2/drag.jsonl --traces build/drag-logs \
   --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri \
-  --sov01-module build/benchmarks/sov01t-hot.wasm --previews build/map-previews --menu-clip build/menu-yuri.webm \
+  --sov01-module build/benchmarks/detach/debug.wasm --previews build/map-previews --menu-clip build/menu-yuri.webm \
   --mo-dirs ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch
 ```
 
