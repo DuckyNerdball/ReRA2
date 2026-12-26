@@ -71,3 +71,28 @@ with 31 changed updates (37.17 intervals/s). This short measurement cannot
 establish either sustained FPS or visible scanout. The YR all02umd.map probe
 on the initial 224679-block build reached the faction selection but then
 missed 0x6ddf3e → 0x447110 despite the separate Node opening passing.
+
+### Per-opening manifests
+
+Use isolated Node processes to load the same staged object table with the
+browser range reader and a fresh block store per mission. The transport
+below supplies local 206 responses from the stage. This measures cold
+byte ranges without HTTP overhead or personal installation settings.
+
+```sh
+mkdir -p build/scene-logs
+python3 tools/stage.py build/next-stage build/next-ra2 build/next-yuri --release next
+for game in ra2 yuri; do
+  STAGED_TREE=build/next-stage TRACE_DIR=build/scene-logs \
+    node tests/campaign-batch.mjs build/next-$game > build/$game.jsonl
+done
+python3 tools/stage.py build/scenes build/next-ra2 build/next-yuri --release next \
+  --evidence build/ra2.jsonl --evidence build/yuri.jsonl --traces build/scene-logs
+```
+
+For each profile, common.json contains blocks read in every accepted opening.
+Each campaign/<mission>.json adds only the ranges outside the intersection.
+Adjacent ranges are joined and the last partial block is preserved. These
+are observed transfer lists, not complete dependencies for offline play.
+The runtime still fetches uncached ranges on demand. Keep the object store
+intact. Stage generation rejects missing traces and mismatched Wasm hashes.

@@ -1,5 +1,6 @@
 """Assemble a private static test tree, without contacting Cloudflare."""
 import argparse
+from scenarios import manifests
 import csv
 from hashlib import sha256
 import json
@@ -65,7 +66,7 @@ def verified_missions(game, wasm, evidence, mounted):
     return sorted(name for name, ok in results.items() if ok)
 
 
-def build_profile(package, output, release, catalogue, index, include_video, evidence):
+def build_profile(package, output, release, catalogue, index, include_video, evidence, traces):
     mount = json.loads((package/'mount.json').read_bytes())
     game = mount['game']
     if game not in ('ra2', 'yuri') or game in index or mount['image'] != 'assets.bin':
@@ -123,9 +124,12 @@ def build_profile(package, output, release, catalogue, index, include_video, evi
     missions = verified_missions(game, hashes['debug.wasm'], evidence, {m['path'] for m in mounts})
     if missions:
         index[game]['campaign'] = missions
+        if traces:
+            for path, data in manifests(traces, menu, game, hashes['debug.wasm'], missions).items():
+                write(profile/path, data)
 
 
-def stage(packages, dest, release, include_video=False, evidence=()):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -135,7 +139,7 @@ def stage(packages, dest, release, include_video=False, evidence=()):
         output = Path(work)/'tree'
         index = {}
         for p in packages:
-            build_profile(p,output,release,catalogue,index,include_video,evidence)
+            build_profile(p,output,release,catalogue,index,include_video,evidence,traces)
         if not index:
             raise ValueError('empty release')
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs'))]:
@@ -154,6 +158,7 @@ if __name__ == '__main__':
     p.add_argument('--video',action='store_true')
     p.add_argument('--evidence', type=Path, action='append', default=[],
                    help='JSON lines produced by tests/campaign-batch.mjs')
+    p.add_argument('--traces',type=Path,help='directory of cold staged campaign traces')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces)

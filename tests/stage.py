@@ -48,3 +48,24 @@ assert available(row,row)==['all02s.map']
 for change in [dict(game='yuri'),dict(wasm='old'),dict(lastTick=1),dict(events=[]),dict(mission='sov01t.map')]:
     assert not available(dict(row,**change))
 assert not available(dict(row,passed=False),row)
+
+from scenarios import manifests, expand
+with TemporaryDirectory() as d:
+    root=Path(d)
+    menu=dict(blockSize=4,objects={'a':dict(size=11)})
+    paths={'all01t.map':[['a',0,8],['a',4,4]], 'all02s.map':[['a',4,7]]}
+    for name,ranges in paths.items():
+        write(root/('ra2-'+name+'.json'),dict(game='ra2',mission=name,wasm='abc',ranges=ranges))
+    result=manifests(root,menu,'ra2','abc',paths)
+    common=expand(menu,result['common.json']['ranges'])
+    assert common=={('a',4)}
+    for name, expected in paths.items():
+        extra=expand(menu,result['campaign/'+name+'.json']['ranges'])
+        assert not common & extra and common | extra == expand(menu,expected)
+    for check in [lambda:manifests(root,menu,'ra2','old',paths),
+                  lambda:expand(menu,[['a',1,8]]),lambda:expand(menu,[['a',0,12]])]:
+        try:
+            check()
+        except ValueError:
+            continue
+        raise AssertionError('invalid trace accepted')
