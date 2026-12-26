@@ -437,7 +437,8 @@ async function execute(dir) {
             sampledFrame=sim
             if(x.pathStats){
               const fields=['searches','expanded','repeated','checks','revisits','disagreements',
-                'maxChecks','invalid','infantry','waiting']
+                'maxChecks','invalid','infantry','waiting','stored','repeatStored',
+                'changedRegs','changedFlags','changedSaved','comparable','differentCost']
               const values=fields.map((_,i)=>x.pathStats(i)>>>0)
               const sample=Object.fromEntries(fields.map((key,i)=>[key,
                 pathPrevious && key!=='maxChecks' && key!=='waiting' ? (values[i]-pathPrevious[i])>>>0 : values[i]]))

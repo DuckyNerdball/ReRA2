@@ -12,6 +12,27 @@ from tempfile import TemporaryDirectory
 def build(kit, dest, jobs):
     sys.path.insert(0, str(kit/'tools'))
     import aot
+    import hot_blocks
+    specialize = hot_blocks.specialize
+
+    def with_counters(src, parts, main, headers, work, *args, **kwargs):
+        specialize(src, parts, main, headers, work, *args, **kwargs)
+        header = work/'x86.h'
+        watch = 'static inline void recomp_watch(uint32_t a, uint32_t n, uint64_t v) {'
+        header.write_text(hot_blocks.replace_once(header.read_text(), watch, watch + """
+    extern uint32_t pathStack, pathStores;
+    if (pathStack && (pathStack-a > 512u || pathStack-a < n)) ++pathStores;"""))
+        dispatch = work/'main.cpp'
+        loop = 'for (int i=0; i<8192; ++i)'
+        code = hot_blocks.replace_once(dispatch.read_text(), loop,
+            'extern uint32_t pathEpoch, pathIndex; ++pathEpoch; ' + loop)
+        for pc in ('00427814', '00427837'):
+            call = f'hot_{pc}(&cpu);'
+            if call not in code:
+                raise ValueError(f'expected hot dispatch at {pc}')
+            code = code.replace(call, 'pathIndex=i; ' + call)
+        dispatch.write_text(code)
+
     src = kit/'src/ra2/main'
     parts = json.loads((src/'manifest.json').read_text())
     probes = {0x427370:'begin', 0x42767e:'expand', 0x427814:'query', 0x427837:'result'}
@@ -32,9 +53,15 @@ def build(kit, dest, jobs):
             if name != owner:
                 (root/name).symlink_to(src/name)
         (root/owner).write_text(text + Path(__file__).with_suffix('.cpp').read_text())
-        aot.EXPORTS = [*aot.EXPORTS, 'pathStats']
-        aot.compile_guest(root, root, jobs, 2, fast_army=True, peer=True,
-                          simd_display=True, core=kit/'core')
+        exports = aot.EXPORTS
+        aot.EXPORTS = [*exports, 'pathStats']
+        hot_blocks.specialize = with_counters
+        try:
+            aot.compile_guest(root, root, jobs, 2, fast_army=True, peer=True,
+                              simd_display=True, core=kit/'core')
+        finally:
+            hot_blocks.specialize = specialize
+            aot.EXPORTS = exports
         (root/'debug.wasm').replace(dest/'ra2.wasm')
 
 
@@ -56,6 +83,13 @@ def summarize(lines):
                 and 0 <= row['repeated'] <= row['expanded']
                 and 0 <= row['infantry'] <= row['checks']):
             raise ValueError(f'inconsistent counters at tick {tick}')
+        if not (0 <= row['repeatStored'] <= min(row['stored'], row['revisits'])
+                and row['stored'] <= row['checks']
+                and 0 <= row['changedSaved'] <= row['checks']
+                and 0 <= row['changedRegs'] <= row['revisits']
+                and 0 <= row['changedFlags'] <= row['revisits']
+                and 0 <= row['differentCost'] <= row['comparable'] <= row['revisits']):
+            raise ValueError(f'inconsistent side effects at tick {tick}')
         peak = max(peak, (row['checks'], n))
         max_checks = max(max_checks, row.pop('maxChecks'))
         total.update(row)
