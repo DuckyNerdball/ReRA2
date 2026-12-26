@@ -2,6 +2,32 @@
 
 [逐关记录](../campaign.csv) 按 A4 的 RA2 1.006、YR 1.001 分版，语言未独立核验。采用本地安装的原版任务初始化和跳过视频路径。独立开局的通过条件是引擎实际请求目标地图，并在同一次启动中观察到至少 10 个递增的模拟帧计数差。此条件不证明简报内容、触发器、难度、初始单位、完整胜负流程或相邻任务衔接正确。
 
+## 最终独立开局结果
+
+[最终记录](final.jsonl) 包括 RA2 26/26、YR 14/14。所有 40 个任务均由桌面 Node 运行本地 Wasm 和部署资源，在各自的新进程和空用户目录中请求目标地图。实测计数从 1 增至 11，产生可解析的同名自动档，且每关的读取轨迹均非空并匹配相应 Wasm 摘要。该结果不等于浏览器通关。自动档实际恢复仅由 [S1](../S1/README.md) 另测两版盟军第二关。
+
+RA2 在补译苏军第五关缺失的分支后，先单独复测该关，再用相同构建重跑其余 25 关，总并发最多 3。YR 保留第二轮全部 14 关的成功记录，没有把未测的新构建计入通过项。下列串行命令使用相同部署和隔离策略。
+
+```sh
+mkdir -p build/final-logs build/scene-logs
+STAGED_TREE=build/final-check TRACE_DIR=build/final-logs node tests/campaign-batch.mjs build/final-ra2
+STAGED_TREE=build/next-stage TRACE_DIR=build/scene-logs node tests/campaign-batch.mjs build/next-yuri
+```
+
+## 第二轮部署资源复测
+
+[第二轮全量记录](next.jsonl) 使用本机部署树，40 关都独立启动了新进程和空用户目录。RA2 通过 25/26，YR 通过 14/14。39 个通过项都从模拟计数 1 推进到 11，产生可解析的同名自动档和非空读取轨迹。自动档恢复仅由 S1 另测两版盟军第二关。此轮只验开局，不计作通关。
+
+第二轮的 RA2 苏军第五关 sov05u.map 已请求正确的地图，但 0x40aed7 → 0x4b25e0 缺少翻译块，未观察到模拟推进。该失败没有完整的关卡读取轨迹。
+
+复测使用相同的 STAGED_TREE 和 TRACE_DIR 环境变量，实际分别先跑盟军第二关，再跑剩余任务，总并发最多 3。下列串行命令使用相同的独立目录策略。结果附带 Wasm 摘要，读取日志仅保存在本机。
+
+```sh
+mkdir -p build/scene-logs
+STAGED_TREE=build/next-stage TRACE_DIR=build/scene-logs node tests/campaign-batch.mjs build/next-ra2
+STAGED_TREE=build/next-stage TRACE_DIR=build/scene-logs node tests/campaign-batch.mjs build/next-yuri
+```
+
 ## 核对目录
 
 在仓库根目录运行以下命令。
@@ -46,9 +72,9 @@ node tests/campaign-batch.mjs build/combined-yuri all02umd.map
 
 另见[合并包抽测](combined.jsonl)。该轮使用 160006 块的 RA2 合并包和 171593 块的 YR 合并包，两个版本的盟军第二关与 RA2 苏军第一关通过。其余所测任务均正确请求目标地图，但这些较早的合并包缺少分支。每行附构建摘要，不能用后续独立诊断的成功覆盖旧包的失败。
 
-逐关表的 direct_start 中，pass 表示合并包通过，diagnostic-only 表示仅独立增量翻译构建通过，blocked 表示尚未进入目标关卡的模拟。合并构建的代码覆盖取决于打包时包含的各个本地轨迹，浏览器端完整对局需另验。
+逐关表的 direct_start 按最终独立开局记录，pass 表示独立开局通过，blocked 表示未进入目标关卡的模拟。合并构建的代码覆盖取决于打包时包含的各个本地轨迹，浏览器端完整对局需另验。
 
-## 合并包全量验证和补译
+## 第一轮全量验证和补译
 
 首次全量验证中，RA2 的 26 关通过 12 关，YR 的 14 关通过 5 关。其余 23 关都正确请求了地图，随后遇到缺失代码块。12 关独立诊断的结果与本轮存在重叠，不可相加。两版盟军第二关均另有 S1 读档证据。其他关卡的读回、逐关完成、跨关和结局仍待验证。
 
