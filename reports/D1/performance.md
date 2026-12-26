@@ -1736,3 +1736,28 @@ python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/
 排空后 108 步耗时 208.184 和 206.427 秒，分别为 0.519 和 0.523 步/秒。
 Wasm 时间 177.304 和 175.591 秒，第 2 步峰值从 6862 毫秒增至 7098 毫秒。
 单次耗时差 0.84%，无法确认稳定收益。之前的切片命中数不足以预测耗时，未启用到正式构建。
+
+### 按调用位置合并完整步兵通行分支
+
+从 path-routes.py 的 ROUTE 日志选择出现最多的 20 条步兵路径，按代码地址和
+调用栈合并同一位置的分支。只在入口 0x503190 剩余预算至少 198 块时进入，
+遇到循环回边时重新检查剩余预算。每次执行后检查实际 EIP，不缓存通行结果。
+测试模块 2abdb817 在完整的 X86 状态上执行 291 个位置，保留 x87 与循环计数器。
+
+```sh
+python3.11 -B tests/query-graph-check.py
+python3.11 -B tests/query-graph.py build/standalone-src - build/benchmarks/path-routes/run.log --coverage
+python3.11 -B tests/query-graph.py build/standalone-src build/benchmarks/query-direct build/benchmarks/path-routes/run.log
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/query-direct/ra2.wasm --chrome build/benchmarks/query-direct-pair --fixed-clock
+```
+
+单独用第 1 至 55 步选路径时，第 56 至 110 步样本中 46,766 / 48,493 条路径
+完整覆盖，覆盖前缀合计 8,619,685 / 8,759,740 块。正式对照实验使用全部样本选路径，
+可覆盖 58,099 / 59,841 条步兵样本。只统计静态可达的路径，未计切片提前退出，
+采样本身还排除了超过 256 块的调用，不能视为整个游戏的实际命中率。
+
+SOV01T 万人分区存档，同机双 Chrome、固定时钟、速度 4、1024×768。
+与 b53a31bc 比较，110 步存活名单和坐标摘要全等，累计 6318 人移动，尚无人到目标格。
+移动窗口从 205.106 秒增至 216.510 秒，Wasm 从 174.324 秒增至 186.222 秒，
+吞吐从 0.527 降至 0.499 步/秒，第 2 步峰值从 6981 增至 7393 毫秒。
+大范围合并未改善吞吐，保留正式版现有的局部寄存器和分段调度。
