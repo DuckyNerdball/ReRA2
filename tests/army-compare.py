@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def snapshot(lines):
+def snapshot(lines, window=110):
     frames = []
     start = None
     dispatched = False
@@ -30,7 +30,7 @@ def snapshot(lines):
             start = int(match[1])
         elif line.startswith('DISPATCH '):
             dispatched = line == 'DISPATCH 256 10000 0 0 16'
-    if start is None or len(frames) != start + 109 or not dispatched:
+    if start is None or len(frames) != start + window - 1 or not dispatched:
         raise ValueError(f'incomplete army replay ({len(frames)} steps)')
     return frames
 
@@ -57,7 +57,7 @@ def visits(lines):
     return readings
 
 
-def post_rate(lines, last_step):
+def post_rate(lines, last_step, window=110):
     """Reconstruct elapsed time from the drained queue to the final census."""
     def one(prefix):
         rows = [line.removeprefix(prefix) for line in lines if line.startswith(prefix)]
@@ -66,7 +66,7 @@ def post_rate(lines, last_step):
         return rows[0]
 
     frame, count, elapsed = one('DRAIN ').split()
-    if int(frame) != last_step - 108 or int(count) != 10000:
+    if int(frame) != last_step - window + 2 or int(count) != 10000:
         raise ValueError('orders did not drain on the first step after submission')
     moves = [json.loads(line[5:]) for line in lines if line.startswith('MOVE ')]
     if not moves or moves[-1]['frame'] != last_step or moves[-1]['pending'] != 0:
@@ -103,11 +103,12 @@ def replay(module, fixture, launcher, save, log=None):
         return run.stdout.splitlines()
 
 
-def chrome_pair(baseline, candidate, save, output, fixed_clock):
+def chrome_pair(baseline, candidate, save, output, fixed_clock, window=110):
     """Measure concurrent, isolated Chrome profiles on the same local site."""
     output.mkdir(parents=True, exist_ok=False)
     env = {k:v for k,v in os.environ.items() if not k.startswith(('ARMY_', 'OFFLINE_'))}
     env.update(MISSION='sov01t.map', ARMY_SAVE=str(save.resolve(strict=True)), FOREGROUND='0')
+    env['ARMY_WINDOW'] = str(window)
     if fixed_clock:
         env['ARMY_FIXED_CLOCK'] = '1'
     env.setdefault('TEST_STAGE', 'build/cloudflare/site')
@@ -129,8 +130,8 @@ def chrome_pair(baseline, candidate, save, output, fixed_clock):
         return list(pool.map(measure, [('base', baseline), ('candidate', candidate)]))
 
 
-def compare(left, right):
-    a, b = snapshot(left), snapshot(right)
+def compare(left, right, window=110):
+    a, b = snapshot(left, window), snapshot(right, window)
     if len(a) != len(b):
         raise ValueError("replays started orders at different steps")
     for prefix in ('CLOCK ', 'START ', 'TARGETS ', 'CELLS 2 '):
@@ -145,7 +146,13 @@ def compare(left, right):
         if first != second:
             raise ValueError('different target visits or occupancy')
         print(f'Target cell at final step: {first[-1][1]}, ever observed there: {first[-1][2]}')
-    rates = [post_rate(lines, len(a)) for lines in (left, right)]
+    # Older measurements have no position census. Compare it when both
+    # runs provide one, including visits between two MOVE records.
+    for prefix in ('DISTANCE ', 'FIRST_VISIT '):
+        before, after = ([row for row in log if row.startswith(prefix)] for log in (left, right))
+        if before and after and before != after:
+            raise ValueError(f'different {prefix.strip()} observations')
+    rates = [post_rate(lines, len(a), window) for lines in (left, right)]
     print(f'Post-drain steps/s: baseline {rates[0]:.3f}, candidate {rates[1]:.3f}')
     print(f'{len(a)} consecutive live E2 roster and position digests match')
 
@@ -162,10 +169,14 @@ if __name__ == '__main__':
                       help='run both modules concurrently in Chrome and retain logs here')
     parser.add_argument('--fixed-clock', action='store_true',
                         help='use Node guest timing for Chrome determinism checks only')
+    parser.add_argument('--window', type=int, default=110,
+                        help='expected burst observation length including the order step (Chrome or logs)')
     parser.add_argument('--fixture', type=Path, default=ROOT/'build/drag-ra2')
     parser.add_argument('--launcher', type=Path, default=ROOT/'build/source-wasm/ra2-launcher.wasm')
     parser.add_argument('--save', type=Path)
     args = parser.parse_args()
+    if args.window < 110 or (args.window != 110 and not (args.chrome or args.logs)):
+        parser.error('--window requires at least 110 steps, extended lengths require --chrome or --logs')
     if args.fixed_clock and not args.chrome:
         parser.error('--fixed-clock requires --chrome')
     if not args.save:
@@ -181,6 +192,6 @@ if __name__ == '__main__':
         return replay(path, args.fixture, args.launcher, args.save,
                       args.node_logs/name if args.node_logs else None)
     if args.chrome:
-        compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock))
+        compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock, args.window), window=args.window)
     else:
-        compare(collect(args.baseline, 'base.log'), collect(args.candidate, 'candidate.log'))
+        compare(collect(args.baseline, 'base.log'), collect(args.candidate, 'candidate.log'), window=args.window)

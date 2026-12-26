@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {movement,roster,targetCensus,formationOrders,infantryGround} from './conscript-move.mjs'
+import {movement,roster,distanceCensus,targetCensus,formationOrders,infantryGround} from './conscript-move.mjs'
 
 const mem=new Uint8Array(0xa40000),view=new DataView(mem.buffer)
 const get=p=>view.getUint32(p,true),put=(p,v)=>view.setUint32(p,v,true)
@@ -108,7 +108,9 @@ assert.equal(moves.at(-1).atTarget,0)
   }
   write(dispatch+4,231)
   write(dispatch+8,231)
-  const step=movement({mem:data,get:read,put:write},7,10000,()=>{},{burst:true,stream:true,adjacent:true})
+  const visits=[]
+  const log=(event,...args)=>{if(event==='FIRST_VISIT')visits.push(args)}
+  const step=movement({mem:data,get:read,put:write},7,10000,log,{burst:true,stream:true,adjacent:true,windowSteps:180})
   step(7)
   const ids=new Set()
   for(let i=0;i<10000;i++){
@@ -146,6 +148,12 @@ assert.equal(moves.at(-1).atTarget,0)
   assert.equal(ids.size,10000)
   assert.equal(read(dispatch),0)
   step(8)
+  write(0x1000000+0x88,41*256)
+  assert.equal(step(116),false)
+  assert.equal(step(185),false)
+  assert.equal(step(186),true)
+  assert.deepEqual(visits,[[116,100,50041]])
+  assert.throws(()=>movement(host,1,1,log,{burst:true,windowSteps:109}),/110/)
 }
 
 // Several references to one ordered cell count as one unit. Ignore unrelated
@@ -213,6 +221,10 @@ assert.equal(moves.at(-1).atTarget,0)
   assert.equal(formationOrders(host,selected,units,ground)[0].target,55056)
   ground.get(55055).free=true
   assert.equal(formationOrders(host,selected,units,ground)[0].target,55055)
+  ground.set(50051,{zone:1,free:true})
+  put(cells+4*(50*512+51),0x740004)
+  assert.equal(formationOrders(host,selected,units,ground,true)[0].target,50051)
+  assert.equal(formationOrders(host,selected,units,ground)[0].target,55055)
   ground.delete(50050)
   assert.throws(()=>formationOrders(host,selected,units,ground),/off ground/)
 }
@@ -251,4 +263,14 @@ assert.equal(moves.at(-1).atTarget,0)
   }]))
   assert.deepEqual(surveyStarts(ground,10),[3,7,4,6])
   assert.throws(()=>surveyStarts(ground,16),/Insufficient/)
+}
+
+{
+  const pos=(x,y)=>({x:x*256,y:y*256})
+  const start=new Map([1,2,3,4,5].map(id=>[id,pos(7,10)]))
+  const units=new Map([[1,pos(10,14)],[2,pos(7.75,10)],[3,pos(4,6)],[4,pos(8,10)]])
+  const orders=[1,2,3,4,5].map(unit=>({unit,target:unit===4?10009:14010}))
+  const stats=distanceCensus(start,units,orders,new Set([14010]))
+  assert.deepEqual(stats.occupied,{alive:3,leftCell:2,closer:1,farther:1,maxTravel:5,maxGain:5,withinOne:1})
+  assert.deepEqual(stats.vacant,{alive:1,leftCell:1,closer:1,farther:0,maxTravel:1,maxGain:1,withinOne:1})
 }

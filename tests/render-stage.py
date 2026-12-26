@@ -61,7 +61,11 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         shutil.copyfile('web/mission-queue.mjs',queue)
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
-        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed','ground','roster')}
+        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed','ground','near','roster')}
+        if 'ARMY_WINDOW' in os.environ:
+            army['windowSteps']=int(os.environ['ARMY_WINDOW'])
+            if not army['burst'] or army['windowSteps']<110:
+                raise ValueError('ARMY_WINDOW requires ARMY_BURST and at least 110 steps')
         if os.environ.get('ARMY_FIXED_CLOCK')=='1':
             # Match tests/startup.mjs. Use the same guest clock for both
             # processes but independent dispatch counts. Leave wall time alone.

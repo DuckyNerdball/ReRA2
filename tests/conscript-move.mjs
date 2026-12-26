@@ -63,10 +63,35 @@ export function targetCensus({get},orders,units,moved){
   return {alive,missing,matched,changed,arrived,offsets}
 }
 
+// Use cell deltas so subcell motion and changes of infantry slots do not
+// count as progress. Split by occupancy at dispatch, not at observation.
+export function distanceCensus(initial,units,orders,occupied){
+  const group=()=>({alive:0,leftCell:0,closer:0,farther:0,maxTravel:0,maxGain:0,withinOne:0})
+  const groups={vacant:group(),occupied:group()}
+  for(const {unit,target} of orders){
+    const current=units.get(unit)
+    if(!current)continue
+    const start=initial.get(unit),g=occupied.has(target)?groups.occupied:groups.vacant
+    const x=start.x>>8,y=start.y>>8,u=current.x>>8,v=current.y>>8
+    const tx=target%1000,ty=Math.floor(target/1000)
+    const remaining=Math.hypot(tx-u,ty-v)
+    const gain=Math.hypot(tx-x,ty-y)-remaining
+    g.alive++
+    if(x!==u || y!==v)g.leftCell++
+    if(gain>0)g.closer++
+    if(gain<0)g.farther++
+    if(remaining<=1)g.withinOne++
+    g.maxTravel=Math.max(g.maxTravel,Math.hypot(u-x,v-y))
+    g.maxGain=Math.max(g.maxGain,gain)
+  }
+  return groups
+}
+
 // Secondary formation experiment, on the same unmodified save. Adjacent
 // rows in this fixture alternate between occupied and vacant. Aim between
 // the rows and spread overflow without changing any engine path decisions.
-export function formationOrders({get},initial,units,ground){
+export function formationOrders({get},initial,units,ground,near=false){
+  const minimum=near?1:49,preferred=near?2:100
   const cells=get(0x8324e0+0x138)
   assert(cells,'missing map')
   const occupied=new Set([...units.values()].map(({x,y})=>(y>>8)*1000+(x>>8)))
@@ -74,9 +99,12 @@ export function formationOrders({get},initial,units,ground){
   const candidates=[]
   for(let dx=-32;dx<=32;dx++)for(let dy=-32;dy<=32;dy++){
     const d=dx*dx+dy*dy
-    if(d>=49 && d<=1024)candidates.push([dx,dy])
+    if(d>=minimum && d<=1024)candidates.push([dx,dy])
   }
-  const cost=([dx,dy])=>(dx*dx+dy*dy>100?2000:0)+(dx-6)**2+(dy-5)**2
+  const cost=([dx,dy])=>{
+    const d=dx*dx+dy*dy
+    return near?d:(d>preferred?2000:0)+(dx-6)**2+(dy-5)**2
+  }
   candidates.sort((a,b)=>cost(a)-cost(b))
   const acceptable=(key,zone)=>{
     if(!ground)return !occupied.has(key)
@@ -95,7 +123,7 @@ export function formationOrders({get},initial,units,ground){
       if(n>=3||!acceptable(target,zone)||!get(cells+4*(y*512+x)))continue
       if(ground && occupied.has(target)){
         fallback??=target
-        if(dx*dx+dy*dy>100)break
+        if(dx*dx+dy*dy>preferred)break
         continue
       }
       reserved.set(target,n+1)
@@ -118,7 +146,7 @@ export function formationOrders({get},initial,units,ground){
       if(reserved.get(target)>=3 || !acceptable(target,zone))continue
       const dx=target%1000-(pos.x>>8),dy=Math.floor(target/1000)-(pos.y>>8)
       const d=dx*dx+dy*dy
-      if(d>=49 && d<best){choice=target;best=d}
+      if(d>=minimum && d<best){choice=target;best=d}
     }
     assert(choice!==undefined,'No valid formation target for '+unit)
     reserved.set(choice,1+(reserved.get(choice)??0))
@@ -128,13 +156,15 @@ export function formationOrders({get},initial,units,ground){
 
 // Count live members by ID. At the first tick some troops may have died.
 // Allow the original mission's E2 reinforcements to fill vacancies.
-export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false,ground=false}={}){
+export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false,ground=false,near=false,windowSteps=110}={}){
+  assert(Number.isSafeInteger(windowSteps) && windowSteps>=110 && (burst || windowSteps===110),
+    "Extended observations require a burst of at least 110 steps")
   const {get}=host,q=0xa32338
   let last,initial,previous,orders,queue,start,startFrame,drained,drainTime,placedCount
   const moved=new Set(),enteredTarget=new Set()
   const destinations=new Map()
   const ring=0x866270
-  let expected,issued=0,copied=0,peak=0,peakFrame,firstWindow
+  let expected,initialCells,firstVisit,issued=0,copied=0,peak=0,peakFrame,firstWindow
   const dispatch=0xa35f30
   let entered=0,slot,head,next=0,buffer
   function step(frame){
@@ -155,9 +185,10 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
       initial=new Map(candidates.slice(0,count))
       previous=initial
       queue=missionQueue('ra2',host,get(get(0xa35db4)+0x30))
-      assert(!formation || (stream && !adjacent),'formation requires stream and distant orders')
+      assert(!formation || (stream && !adjacent),'formation requires stream and no fixed offset')
+      assert(!near || ground,'near control requires ground')
       assert(!ground || formation,'ground requires formation')
-      orders=formation?formationOrders(host,initial,units,ground?infantryGround(host):null):[...initial].map(([unit,{x,y}])=>{
+      orders=formation?formationOrders(host,initial,units,ground?infantryGround(host):null,near):[...initial].map(([unit,{x,y}])=>{
         if(adjacent)return {unit,op:'move',target:(y>>8)*1000+(x>>8)+1}
         const step=x+y>145*256?-6:6
         return {unit,op:'move',target:((y>>8)+step)*1000+(x>>8)+step}
@@ -176,20 +207,22 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         }
         expected=orders.slice()
         const occupied=new Set([...units.values()].map(({x,y})=>(y>>8)*1000+(x>>8)))
+        initialCells=occupied
         const targets=new Map()
-        let extended=0,maxDistance=0,remote=0,unmapped=0
+        let neighbors=0,extended=0,maxDistance=0,remote=0,unmapped=0
         const grid=formation && get(0x8324e0+0x138)
         for(const {unit,target} of orders){
           targets.set(target,1+(targets.get(target)??0))
           const {x,y}=initial.get(unit)
           const d=Math.hypot(target%1000-(x>>8),Math.floor(target/1000)-(y>>8))
           maxDistance=Math.max(maxDistance,d)
+          if(d<=Math.SQRT2)neighbors++
           if(d>10)extended++
           if(d>32)remote++
           const u=x>>8,v=y>>8
           if(grid && (u<0||v<0||u>=512||v>=512||!get(grid+4*(v*512+u))))unmapped++
         }
-        log('TARGETS',JSON.stringify({adjacent,formation,ground,extended,maxDistance,remote,unmapped,occupied:occupied.size,distinct:targets.size,
+        log('TARGETS',JSON.stringify({adjacent,formation,ground,...(near?{near,neighbors}:{}),extended,maxDistance,remote,unmapped,occupied:occupied.size,distinct:targets.size,
           crowded:orders.filter(o=>occupied.has(o.target)).length,
           excess:[...targets.values()].reduce((n,v)=>n+Math.max(0,v-3),0)}))
       }
@@ -224,6 +257,10 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
       // A transient visit is not necessarily a completed move. Count only
       // observed occupancy, and keep cumulative visits even after a unit dies.
       if(frame>startFrame && (current.y>>8)*1000+(current.x>>8)===destinations.get(id)){
+        if(firstVisit===undefined){
+          firstVisit=frame
+          log('FIRST_VISIT',frame,id,destinations.get(id))
+        }
         enteredTarget.add(id)
         atTarget++
       }
@@ -232,9 +269,10 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
         changed++
       }
     }
-    if(census && stream && [0,1,2,6,10,109].includes(frame-startFrame)){
+    if(census && stream && [0,1,2,6,10,31,60,109,windowSteps-1].includes(frame-startFrame)){
       const stats=targetCensus(host,expected,units,moved)
       log('CELLS',frame,JSON.stringify(stats))
+      log('DISTANCE',frame,JSON.stringify(distanceCensus(initial,units,expected,initialCells)))
       if(frame>startFrame)assert(stats.arrived===atTarget,'Target census mismatch')
       if(placed && formation && frame===startFrame+1)
         assert(stats.offsets.some(([offset,n])=>offset==='494' && n===count),
@@ -242,13 +280,13 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
     }
     if(changed>peak){peak=changed;peakFrame=frame}
     previous=units
-    const done=drained!==undefined && frame>=(burst?startFrame+109:drained+30)
+    const done=drained!==undefined && frame>=(burst?startFrame+windowSteps-1:drained+30)
     const now=performance.now()
     if(burst && drained && !firstWindow && frame>=drained+30){
       firstWindow=performance.now()
       log('WINDOW',frame,'steps/s',1000*(frame-drained)/(firstWindow-drainTime),'peak',peak)
     }
-    if(done || (frame-startFrame)%10===0)
+    if(done || frame===startFrame+109 || (frame-startFrame)%10===0)
       log('MOVE',JSON.stringify({frame,issued,changed,ever:moved.size,alive,atTarget,visited:enteredTarget.size,pending:burst?get(ring):undefined,ms:now-start}))
     if(done){
       assert(issued===count)
