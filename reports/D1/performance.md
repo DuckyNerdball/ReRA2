@@ -974,3 +974,23 @@ python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm \
 6,318 人，末步移动 2,606 人。与 Node 正式版日志对比，首个差异仍在第 25 步。
 本次并行回放期间还运行过其他本机测试，未用其耗时估算发布版性能。
 未替换发布模块，也未达到每秒 30 步。
+
+### 万人寻路分支采样
+
+仅在独立诊断模块中，在 0x427814 处按伪随机序列约每 2048 次采样一次。
+记录期间使用普通分派器，直至返回 0x427837。跨时间片、超过 256 个块的路径
+不计入结果，每次读取前最多保存 4096 个完整样本。短路径更容易被保留，
+不能用这些占比直接估算总耗时。按以下命令生成诊断模块和日志。
+
+```sh
+python3.11 -B tests/path-routes.py build build/standalone-src build/benchmarks/path-routes -j 8
+ARMY_CENSUS=1 ARMY_FORMATION=1 ARMY_GROUND=1 python3.11 -B tests/army-compare.py \
+  build/source-wasm/ra2.wasm build/benchmarks/path-routes/ra2.wasm \
+  --save build/benchmarks/sov01t-zone.r2save --node-logs build/benchmarks/route-logs
+python3.11 -B tests/path-routes.py summary build/benchmarks/route-logs/candidate.log
+```
+
+本次 Node 回放与已有 infantry-reg/base.log 的 110 步单位编号和位置摘要完全一致。
+59,863 条完整样本包含 205 种路径，出现最多的三条分别有 241、93、190 个块，
+各出现 22,129、9,756、7,286 次。第 18 步移动峰值 4,094 人。诊断模块
+排空后为 0.249 步/秒，包含记录开销，不能作为发布性能。未启用结果缓存。

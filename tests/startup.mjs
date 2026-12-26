@@ -499,6 +499,18 @@ async function execute(dir) {
           if(sampledFrame===sim)move.pump(sim,x)
           else{
             sampledFrame=sim
+            if(x.takeRoutes){
+              const count=x.takeRoutes()
+              const rows=new Uint32Array(x.memory.buffer,x.pathRoutes(),count*257)
+              const paths=new Map()
+              for(let offset=0;offset<rows.length;offset+=257){
+                const path=rows.subarray(offset+1,offset+1+rows[offset])
+                assert.equal(path[0],0x427814)
+                const key=Array.from(path,n=>n.toString(16)).join(',')
+                paths.set(key,(paths.get(key)??0)+1)
+              }
+              for(const [path,n] of paths)console.log('ROUTE',sim,n,path)
+            }
             if(x.pathStats){
               const fields=['searches','expanded','repeated','checks','revisits','disagreements',
                 'maxChecks','invalid','infantry','waiting','stored','repeatStored',

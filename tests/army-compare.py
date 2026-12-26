@@ -58,7 +58,7 @@ def post_rate(lines, last_step):
     return rate
 
 
-def replay(module, fixture, launcher, save):
+def replay(module, fixture, launcher, save, log=None):
     with TemporaryDirectory(dir=ROOT/'build') as tmp:
         root = Path(tmp)
         (root/'launcher').mkdir()
@@ -71,7 +71,12 @@ def replay(module, fixture, launcher, save):
         for key in ('PATH', 'HOME', 'TMPDIR', 'ARMY_CENSUS', 'ARMY_FORMATION', 'ARMY_GROUND'):
             if key in os.environ:
                 env[key] = os.environ[key]
-        run = subprocess.run(['node', ROOT/'tests/startup.mjs', '.'], cwd=root,
+        cmd = ['node', ROOT/'tests/startup.mjs', '.']
+        if log is not None:
+            with log.open('x') as output:
+                subprocess.run(cmd, cwd=root, env=env, stdout=output, check=True)
+            return log.read_text().splitlines()
+        run = subprocess.run(cmd, cwd=root,
                              env=env, stdout=subprocess.PIPE, text=True, check=True)
         return run.stdout.splitlines()
 
@@ -124,6 +129,8 @@ if __name__ == '__main__':
     parser.add_argument('candidate', type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--logs', action='store_true', help='compare existing Node or Chrome logs')
+    mode.add_argument('--node-logs', type=Path, metavar='NEW_DIR',
+                      help='retain both Node replays, including optional route samples')
     mode.add_argument('--chrome', type=Path, metavar='NEW_DIR',
                       help='run both modules concurrently in Chrome and retain logs here')
     parser.add_argument('--fixed-clock', action='store_true',
@@ -138,11 +145,15 @@ if __name__ == '__main__':
         fixture = 'zone' if args.chrome else 'placed'
         args.save = ROOT/f'build/benchmarks/sov01t-{fixture}.r2save'
 
-    def collect(path):
+    if args.node_logs:
+        args.node_logs.mkdir(parents=True)
+
+    def collect(path, name):
         if args.logs:
             return path.read_text().splitlines()
-        return replay(path, args.fixture, args.launcher, args.save)
+        return replay(path, args.fixture, args.launcher, args.save,
+                      args.node_logs/name if args.node_logs else None)
     if args.chrome:
         compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock))
     else:
-        compare(collect(args.baseline), collect(args.candidate))
+        compare(collect(args.baseline, 'base.log'), collect(args.candidate, 'candidate.log'))
