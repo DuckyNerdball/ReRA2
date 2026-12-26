@@ -800,3 +800,22 @@ Chrome 无头，1024×768，速度 4。每次进入战场后约 2.5 秒，启用
 8940 与 8943 的索引和 runtime.mjs 匹配新版。8940 根据 build/source-inventory.json
 校验 445 次分段请求，资源总计 1,269,770,537 字节。未上传。未验收前台 120 FPS，
 该显示改动不解决万人寻路吞吐问题。
+
+### 额外原生绘制的逐步对照
+
+使用独立源码构建的开发版主模块，分别运行同一任务两次，第二次在单人限速等待处
+每步最多追加三次原生绘制，间隔至少 8 个虚拟毫秒。进入模拟后只在等待点和
+调度器延时推进时钟，避免把 Wasm 切片数当作耗时。追加绘制期间冻结测试时钟和
+工作线程，遇到必须阻塞的导入就报错。每次返回检查栈、返回地址和抽样状态。
+
+```sh
+d=build/benchmarks/draw-state
+python3.11 -B build/standalone-src/tools/source_build.py "$d" --development --render-probe --target yuri --target ra2 -j 6
+python3.11 -B tests/compare-draw.py build/drag-ra2 "$d/ra2.wasm" --redraw sov05u.map
+python3.11 -B tests/compare-draw.py build/drag-yuri "$d/yuri.wasm" --redraw all07smd.map
+```
+
+两关各追加 357 次绘制、触发 714 次 present，逐次检查通过。每关第 1 至 121 步
+的时钟、下一对象编号、场景随机数表、步兵、车辆、建筑和工厂观察值均与基线一致。
+present 可重复，不用于计算可见 FPS。覆盖范围限于任务开场与上述字段，未覆盖
+浏览器实际线程交错、玩家操作或联机。正式构建仍未启用额外绘制。

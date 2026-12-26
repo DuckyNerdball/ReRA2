@@ -276,6 +276,8 @@ async function execute(dir) {
   if (tracePath) writeFileSync(tracePath, '', {flag:'wx'})
   const profile=stress && !meta.launcher && process.env.ARMY_PROFILE && stress.profile()
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick, move
+  const audit=mission && !meta.launcher && process.env.REDRAW_TRACE &&
+    (await import('./redraw-trace.mjs')).redrawTrace(game,host,x,meta.imports,process.env.REDRAW_TRACE==='extra')
   let sampledFrame
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const before=profile && move && performance.now()
@@ -291,7 +293,7 @@ async function execute(dir) {
       if (row) appendFileSync(tracePath, JSON.stringify(row)+'\n')
     }
     if (session.trace && ra2 && video && i%1000000===999999) console.log('movie progress',i+1,tick,frames,session.copied,hex(x.last()),meta.imports[pc])
-    if (pc===0x20504 || i%32===0) tick++
+    if (!(audit && firstTick) && (pc===0x20504 || i%32===0)) tick++
     const name = meta.imports[pc]
     if (session.trace && i%100000===99999) console.log(tick,host.pool.current.id,hex(x.last()),name,hex(host.arg(0)))
     if (host.pool.current.id>1 && name) workers.add(name)
@@ -385,7 +387,14 @@ async function execute(dir) {
         }
         assert(sim-firstTick<300,'orders did not drain')
       }
-      if (!move && sim>=firstTick+(pixels?120:10) && sim<100000) {
+      if(audit && firstTick!==undefined){
+        audit.sample(sim,tick)
+        if(name==='kernel32.dll!Sleep' && audit.pacer()){
+          await audit.inject(pc,tick,()=>frames)
+          tick++
+        }
+      }
+      if (!move && sim>=firstTick+(pixels || audit?120:10) && sim<100000) {
         lastTick=sim
         stopped=true
         break
@@ -477,6 +486,7 @@ async function execute(dir) {
       events.push('verified-difficulty:'+difficulty)
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
+    if(audit)audit.finish()
     if(pixels)console.log('PIXELS',JSON.stringify({game,mission,frames,firstTick,lastTick,digest:pixels.digest('hex')}))
     writeFileSync(root+'/events.json',JSON.stringify(events))
     console.log(direct?'Direct skirmish':mission??'Loaded save','guest ticks',firstTick,lastTick)

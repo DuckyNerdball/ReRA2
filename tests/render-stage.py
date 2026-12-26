@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
             raise ValueError('invalid redraw request')
         config['drawProbe'] = dict(dirty=flag, sample=os.environ.get('BLOCKS')=='1', audit=os.environ.get('AUDIT')=='1')
         path.write_text(json.dumps(config))
-        for item in ('tests/draw-state.mjs','tools/observe.mjs','tools/sim-rng.mjs'):
+        for item in ('tools/draw-state.mjs','tools/observe.mjs','tools/sim-rng.mjs'):
             dest = stage/Path(item).name
             dest.unlink(missing_ok=True)
             shutil.copyfile(item,dest)
