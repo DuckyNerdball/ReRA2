@@ -69,3 +69,7 @@ python3.11 -B tools/source_site.py build/omega-site build/omega-data --extract-d
 Chrome 首次观测到达到测试阈值时，盟军、苏军、厄普西隆和焚风分别为第 32、32、35、123 步，
 Action Reaction 为第 33 步。8940 站点返回相同摘要，焚风再次运行到第 126 步。
 这些数字是测试结束时的模拟步数，不代表帧率。
+
+浏览器回归测试还检查实际请求的资源。组装站点上的 FNOBODY 和 Action Reaction
+分别推进至第 125 和 31 步，均请求了 omega/debug.wasm、omega/meta.json 和
+omega/data.bin，另一个 Wasm 请求是尤里启动器。两次均未发现 DLL 请求。

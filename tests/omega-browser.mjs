@@ -12,6 +12,9 @@ async function play(mode,mission){
     }
   }
   await until(()=>q('#options')?.onclick)
+  // MO loads over a thousand resources. Keep the early module requests too.
+  performance.setResourceTimingBufferSize(4096)
+  performance.clearResourceTimings()
   q('button.poster[data-game="mental-omega"]').click()
   document.addEventListener('primary-update',({detail})=>{
     if(detail.tick<100000)tick=detail.tick
@@ -24,7 +27,12 @@ async function play(mode,mission){
   select.onchange()
   q('.missions[open] .launch').click()
   await until(()=>tick>=30)
-  return {mode,map:choice.text,tick}
+  const paths=performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname)
+  const modules=[...new Set(paths.filter(path=>path.endsWith('.wasm')))]
+  if(!modules.includes('/omega/debug.wasm') || !paths.includes('/omega/meta.json') ||
+     !paths.includes('/omega/data.bin') || paths.some(path=>/\.dll$/i.test(path)))
+    throw Error('Unexpected MO extension requests '+JSON.stringify(modules))
+  return {mode,map:choice.text,tick,modules}
 }
 const mode=process.argv[2]??'skirmish'
 console.log(await runChrome('('+play+')('+JSON.stringify(mode)+','+JSON.stringify(process.argv[3]??'AREDDAWN')+')',
