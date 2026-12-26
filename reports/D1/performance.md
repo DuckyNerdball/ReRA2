@@ -1883,3 +1883,30 @@ SOV01T 万人存档同机双 Chrome 固定时钟，4b89ba02 与 ad979b1d 连续 
 摘要相同，未观测到目标格抵达。移动窗口 202.883 和 203.521 秒，Wasm 172.651 和
 173.082 秒，最慢一步 6368 和 6391 毫秒。排空后 0.532 和 0.531 步/秒，单轮差异
 约 0.3%，未见提速，不启用。下一步优先检查周期慢步中相同路径搜索被重新发起的原因。
+
+### SOV01T 按调用位置和上次相同请求的间隔拆分
+
+```sh
+node tests/search-time-check.mjs
+python3.11 -B tests/search-time.py build/standalone-src build/benchmarks/search-origin --origins
+d=build/benchmarks/search-origin
+ARMY_SEARCH_TIME=1 ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_GROUND=1 ARMY_CENSUS=1 ARMY_ROSTER=1 ARMY_FIXED_CLOCK=1 ARMY_WINDOW=110 ARMY_SAVE=build/benchmarks/sov01t-zone.r2save TEST_STAGE=build/cloudflare/site MISSION=sov01t.map FOREGROUND=0 python3.11 -B tests/render-stage.py "$d/ra2.wasm" 1024x768 > "$d/run.log" 2>&1
+python3.11 -B tests/search-summary.py "$d/run.log"
+python3.11 -B tests/army-compare.py --logs build/benchmarks/mixed-occupants-pair/base.log "$d/run.log"
+```
+
+在 0x427370 按起终点坐标值、单位指针和其余三个栈参数分组，记录距上一次同组请求的步数。
+0x42a1d0 有 0x20 字节局部变量和四个保存寄存器，加六个参数和返回地址，
+因此 ESP+0x4c 是其调用方返回点，ESP+0x58 对应外层 ESP+0x3c 的重试计数。
+本次 184,157 次移动窗口搜索均来自 0x4bb3e6，只有 92 次外层重试计数非零。
+与 4b89ba02 对照，连续 110 步单位名单和位置摘要一致。时间只比较诊断版内部占比。
+
+| 区间 | 搜索总秒数 | 同一步重复秒数 | 上次相隔 8 步秒数 | 上次相隔 1 至 7 步秒数 | 其他秒数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 14 个周期步 | 37.085 | 4.929 | 27.551 | 1.303 | 3.303 |
+| 94 个普通步 | 49.440 | 28.630 | 7.608 | 9.847 | 3.356 |
+
+周期步中相隔 8 步的 52,508 次调用耗时占搜索时间 74.3%，其中 43,089 次的展开数量
+或成功状态不同。普通步中同一步重复的 37,687 次调用有 36,759 次发生上述变化。
+相同六参数不能推断计算等价。0x42a1f7 把外层最后一个参数写入搜索对象 +0x3c，
+后续应追踪 0x4c3521 上游调用点、该字段和单位路径状态，区分不同请求目的。

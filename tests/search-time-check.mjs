@@ -150,3 +150,29 @@ if(process.argv[2]){
   assert(total>0)
   console.log(total,'checks verified across',lines.length,'frames')
 }
+
+// A retry within a tick and another eight ticks later. An altered argument
+// must form a new group even when the unit and both coordinates match.
+{
+  let time=0
+  const t=searchTimer(()=>time)
+  t.begin(1,0)
+  function run(expanded,arg=2,retry=0){
+    t.event(0,100,1,12,13,200)
+    t.event(7,100,0x123,arg,4,retry)
+    time+=3
+    t.event(1,100,expanded,1)
+  }
+  run(5)
+  run(6,2,1)
+  const a=t.finish(0).origins['123']
+  assert.deepEqual(a.same,{calls:1,ms:3,expanded:6,success:1,changed:1,retry:1})
+  for(let i=1;i<8;i++)t.finish(i)
+  run(6)
+  run(6,5)
+  const b=t.finish(8).origins['123']
+  assert.equal(b.eight.calls,1)
+  assert.equal(b.eight.changed,0)
+  assert.equal(b.other.calls,1)
+  assert.throws(()=>t.event(7,100,5,2,3,4),/unmatched search origin/)
+}

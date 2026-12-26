@@ -3,6 +3,23 @@
 export function searchTimer(now=()=>performance.now(), outside=null){
   const active=new Map(), pairs=new Set(), owners=new Set()
   let thread, start, elapsed=0, rows=[], components={}
+  let origins={}, previousFrame=-1
+  const recent=new Map()
+  function origin(s,expanded,success){
+    const key=[s.unit,s.from,s.to,s.budget,s.arg4,s.arg6].join(',')
+    const prior=recent.get(key)
+    const age=previousFrame+1-prior?.frame
+    const label=age===0?'same':age===8?'eight':age>0&&age<8?'recent':'other'
+    const byCaller=origins[s.caller]??={}
+    const bucket=byCaller[label]??={calls:0,ms:0,expanded:0,success:0,changed:0,retry:0}
+    bucket.calls++
+    bucket.ms+=s.ms
+    bucket.expanded+=expanded
+    bucket.success+=Number(success)
+    if(label!=='other'&&(prior.success!==success||prior.expanded!==expanded))bucket.changed++
+    if(s.retry)bucket.retry++
+    recent.set(key,{frame:previousFrame+1,success,expanded})
+  }
   function group(i){
     return rows[i]??={calls:0,ms:0,expanded:0,duplicates:0,sameUnit:0,limit:0}
   }
@@ -27,6 +44,11 @@ export function searchTimer(now=()=>performance.now(), outside=null){
         return
       }
       const s=active.get(thread)
+      if(kind===7){
+        if(!s||s.stack!==stack||s.caller!==undefined)throw Error('unmatched search origin')
+        Object.assign(s,{caller:(a>>>0).toString(16),arg4:b,arg6:c,retry:d})
+        return
+      }
       if(kind===6){
         if(!s || s.stack!==stack || s.check)throw Error('unmatched search components')
         for(const [key,count] of [['cost',a],['insert',b]]){
@@ -56,6 +78,7 @@ export function searchTimer(now=()=>performance.now(), outside=null){
       if(s?.check)throw Error('unfinished check')
       if(!s||s.stack!==stack)throw Error('unmatched search return')
       active.delete(thread)
+      if(s.caller!==undefined)origin(s,a,kind===1&&b!==0)
       const row=group(kind===1&&b!==0?0:1)
       if(d || s.realCount || s.emptyCount){
         row.checks=(row.checks??0)+d
@@ -78,6 +101,12 @@ export function searchTimer(now=()=>performance.now(), outside=null){
     finish(frame){
       if(active.size)throw Error('search crossing tick boundary')
       const stats={frame,wasmMs:elapsed,success:group(0),failure:group(1)}
+      if(Object.keys(origins).length){
+        if(frame!==previousFrame+1)throw Error('nonconsecutive search frames')
+        stats.origins=origins
+        origins={}
+      }
+      previousFrame=frame
       if(components.cost)stats.components=components
       components={}
       if(outside)stats.outside=outside.finish(frame)

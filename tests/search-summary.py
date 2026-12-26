@@ -18,6 +18,27 @@ def check_cost(stats):
     return count*per_check,per_check*1e6,baseline*1e6
 
 
+def origin_summary(group):
+    totals={}
+    for row in group:
+        observed=Counter()
+        for caller,groups in row.get('origins',{}).items():
+            for age,stats in groups.items():
+                if age not in ('same','eight','recent','other') or not (
+                    0<=stats['changed']<=stats['calls'] and 0<=stats['retry']<=stats['calls']):
+                    raise ValueError('invalid origin counters')
+                observed.update(stats)
+                totals.setdefault((caller,age),Counter()).update(stats)
+        for name in ('ms','expanded','calls'):
+            expected=row['success'][name]+row['failure'][name]
+            if abs(observed[name]-expected)>0.01:
+                raise ValueError(f"origin {name} mismatch at {row['frame']}")
+        if observed['success']!=row['success']['calls']:
+            raise ValueError('origin result mismatch')
+    for key,stats in sorted(totals.items(),key=lambda item:-item[1]['ms']):
+        print(*key,{k:round(v,1) for k,v in stats.items()})
+
+
 def summarize(path):
     lines=path.read_text().splitlines()
     events=[json.loads(line[7:]) for line in lines if line.startswith('SEARCH ')]
@@ -44,6 +65,8 @@ def summarize(path):
             total+=stats['ms']
             pooled.update(stats)
             print(key,{k:round(v,1) for k,v in stats.items()})
+        if any('origins' in event for event in events):
+            origin_summary(group)
         if pooled['checks']:
             measured=0
             sections={'checks':pooled}

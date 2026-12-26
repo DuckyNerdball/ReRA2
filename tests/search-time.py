@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from unittest.mock import patch
 
 
-def build(kit, dest, jobs, queries=False, components=False):
+def build(kit, dest, jobs, queries=False, components=False, origins=False):
     sys.path.insert(0, str(kit/'tools'))
     import aot
     src = kit/'src/ra2/main'
@@ -62,6 +62,9 @@ inline unsigned querySeed[3]={1,1,1}, queryTotal[3], querySample;
         if text.count(signature)!=1:
             raise ValueError('unknown search boundary')
         code=args if pc not in (0x427370,0x427d0f,0x427d2e) else f'searchEvent({args});'
+        if origins and pc==0x427370:
+            # 6 arguments + return PC, then 0x20 locals and four saved registers.
+            code+=' searchEvent(7,sp,rd32(sp+0x4c),rd32(sp+16),rd32(sp+24),rd32(sp+0x58));'
         if (queries or components) and pc==0x427370:
             code='queryTotal[0]=queryTotal[1]=queryTotal[2]=0; '+code
         if components and pc in (0x427d0f,0x427d2e):
@@ -89,5 +92,6 @@ if __name__=='__main__':
     parser.add_argument('-j',type=int,default=8)
     parser.add_argument('--queries',action='store_true')
     parser.add_argument('--components',action='store_true')
+    parser.add_argument('--origins',action='store_true')
     args=parser.parse_args()
-    build(args.kit.resolve(),args.output.resolve(),args.j,args.queries,args.components)
+    build(args.kit.resolve(),args.output.resolve(),args.j,args.queries,args.components,args.origins)
