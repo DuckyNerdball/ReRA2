@@ -33,13 +33,17 @@ const disk = await openAsBlob(image)
 const sector=async n=>Buffer.from(await disk.slice(n*512,n*512+512).arrayBuffer())
 const boot=await sector((await sector(0)).readUInt32LE(454))
 const volume={serial:boot.readUInt32LE(39),label:boot.toString('ascii',43,54).trimEnd(),sectors:boot[13]}
-const mounts = Object.entries(entries).map(([name,ranges]) =>
+const staged=process.env.STAGED_TREE ?
+  await (await import('./staged-ranges.mjs')).stageFiles(process.env.STAGED_TREE,root,game) : null
+if (staged) assert.deepEqual(staged.volume,volume)
+const mounts = staged?.mounts ?? Object.entries(entries).map(([name,ranges]) =>
   [name,new Blob(ranges.map(([a,b])=>disk.slice(a,b)))])
 if (!video) for (const name of archives) mounts.push([name,new Blob([new Uint8Array(10)])])
 const files = new Files(game,mounts,await localStore(root+'/user'))
 // The local RA2 inventory has [Intro] Play=no. Select the diagnostic
 // path explicitly in its disposable overlay without transcoding the INI.
-if (ra2) {
+if (staged) await staged.prepare(files)
+else if (ra2) {
   const ini=await files.open('ra2.ini')
   const source=Buffer.from(await ini.read(await ini.size())).toString('latin1')
   const intro=/(\[Intro\]\r?\nPlay=)(?:yes|no)/i
