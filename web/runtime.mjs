@@ -242,7 +242,12 @@ async function execute({parent,child},session,files,signal) {
         if (!x.redraw) throw Error('需要 --render-probe 构建')
         const [entry,self]=meta.game==='ra2'?[0x4e0b30,0x8324e0]:[0x4f4480,0x87f7e8]
         const probe=window.redrawStats={calls:0,returns:0,changed:0,tiny:0,tickChanges:0,duration:0,unchanged:0,smallOnly:0,large:0,overBudget:0}
-        let next=0,sp=0,start,tick,damage
+        const audit=session.drawAudit
+        const force=session.drawRequest
+        probe.pending=[0,0,0,0]
+        probe.mutations={nextObject:0,random:0,objects:0}
+        probe.audited=0
+        let next=0,sp=0,start,tick,damage,before
         session.redraw=()=>{
           if (!returns.includes(host.get(x.stack()))) return false
           // The sentinel restores the original Sleep. Let it run exactly once.
@@ -253,14 +258,26 @@ async function execute({parent,child},session,files,signal) {
             if(elapsed>1000/120)probe.overBudget++
             probe[damage]++
             if (tick!==host.get(address)) probe.tickChanges++
+            if (audit) {
+              const after=audit(meta.game,host.get)
+              for(const k of Object.keys(probe.mutations))
+                if(before[k]!==after[k])probe.mutations[k]++
+              probe.audited++
+            }
             sp=0
             return false
           }
           const t=performance.now(),slot=x.stack()
           if (sp || t<next || !host.get(address) || !x.redraw(entry,self)) return false
+          // Both translated draw routines consume and clear this request.
+          // Preserve any stronger request already made by the simulation.
+          const pending=host.get(self+12)
+          probe.pending[Math.min(3,pending)]++
+          if(force && pending<force)host.put(self+12,force)
+          if(audit)before=audit(meta.game,host.get)
           tick=host.get(address)
           sp=slot
-          start=t
+          start=performance.now()
           damage='unchanged'
           next=t+1000/120
           probe.calls++
@@ -361,6 +378,10 @@ export async function run({id,config,audioContext,module,files,container,signal,
   }
   if (['#measure','#redraw'].includes(location.hash)) {
     session.report=detail=>container.dispatchEvent(new CustomEvent('primary-update',{detail,bubbles:true}))
+  }
+  if(location.hash==='#redraw' && config.drawProbe && !sync){
+    session.drawRequest=config.drawProbe.dirty
+    if(config.drawProbe.audit)session.drawAudit=(await import('./draw-state.mjs')).drawState
   }
   if (id==='yuri' && config.menuClip && !files.modPaths?.has('langmd.mix')) {
     session.decodeMenu=menuDecoder(config.menuClip,signal)

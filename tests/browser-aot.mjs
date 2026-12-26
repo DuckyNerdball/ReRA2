@@ -355,6 +355,10 @@ try {
       const stats=await evaluate('window.redrawStats')
       console.log('REDRAW',JSON.stringify(stats))
       if(stats.large!==undefined)assert.equal(stats.returns,stats.large+stats.smallOnly+stats.unchanged)
+      if(process.env.AUDIT==='1'){
+        assert.equal(stats.audited,stats.returns)
+        assert.deepEqual(stats.mutations,{nextObject:0,random:0,objects:0})
+      }
       assert(stats.returns>0 && stats.calls-stats.returns<=1 && stats.tickChanges===0)
     }
     if(process.env.EXPECT_MODULE){

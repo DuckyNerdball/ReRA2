@@ -37,6 +37,16 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('runtime.mjs','launcher.mjs'):
         (stage/name).unlink()
         shutil.copyfile(Path('web')/name,stage/name)
+    if os.environ.get('REDRAW')=='1':
+        flag = int(os.environ.get('DIRTY','0'))
+        if flag not in (0,1,2):
+            raise ValueError('invalid redraw request')
+        config['drawProbe'] = dict(dirty=flag, audit=os.environ.get('AUDIT')=='1')
+        path.write_text(json.dumps(config))
+        for item in ('tests/draw-state.mjs','tools/observe.mjs','tools/sim-rng.mjs'):
+            dest = stage/Path(item).name
+            dest.unlink(missing_ok=True)
+            shutil.copyfile(item,dest)
     handler = runpy.run_path('tools/serve-stage.py')['Handler']
     with ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
         server.root = stage.resolve()
