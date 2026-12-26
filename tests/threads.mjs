@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {scheduler} from '../web/threads.mjs'
+import {scheduler,launcherWait} from '../web/threads.mjs'
 
 let reads=0, clock=0, args=[], selected=0, heap=1024
 const mem=new Uint8Array(65536)
@@ -37,6 +37,13 @@ call('WaitForSingleObject',event,0xffffffff)
 await pool.schedule()
 await pool.schedule(true)
 assert.equal(reads,before)
+const blocked=pool.threads.filter(t=>t.poll)
+assert.equal(launcherWait(blocked,100),null)
+assert.equal(launcherWait(pool.threads,Infinity),null)
+const waiting=launcherWait(blocked,Infinity)
+assert(waiting.has(pool.lookup(event)))
+assert(!waiting.has(pool.lookup(h)))
+assert(!waiting.has({...pool.lookup(event)}))
 assert.equal(call('GetCurrentThreadId'),1)
 assert.equal(call('TlsGetValue',tls),88)
 call('SetEvent',event)
@@ -76,3 +83,35 @@ await waitMany(2,0,258)
 assert(pool.close(second))
 assert(pool.close(event))
 console.log('Thread scheduling, TLS, event reset, timeout, join OK')
+
+// Handle numbers are local. A private child event may have exactly the
+// same handle as the launcher's named event.
+const shared={named:new Map(),now:()=>0}
+function processPool(){
+  let handle=1024,values,result
+  const vm={selectThread(){},reply(v){result=v}}
+  const cpu=scheduler(vm,{session:shared,mem,get,put,mutexes:new Map(),str:()=>'ready',
+    alloc:()=>handle++,arg:i=>values[i]})
+  return {cpu,call(name,...args){values=args;cpu.dispatch(name);return result}}
+}
+const launcher=processPool(),game=processPool()
+const ready=launcher.call('CreateEventA',0,0,0,1)
+const local=game.call('CreateEventA',0,0,0,0)
+const other=game.call('OpenEventA',0,0,1)
+assert.equal(ready,local)
+assert.notEqual(ready,other)
+launcher.call('WaitForSingleObject',ready,0xffffffff)
+let wakes=0
+shared.idle=async (threads,deadline)=>{
+  assert.equal(++wakes,1)
+  const set=launcherWait(threads,deadline)
+  game.call('SetEvent',local)
+  assert(!set.has(game.cpu.lookup(local)))
+  assert(set.has(game.cpu.lookup(other)))
+  game.call('SetEvent',other)
+  return true
+}
+await launcher.cpu.schedule()
+assert.equal(wakes,1)
+assert.equal(game.cpu.lookup(other).signaled,false)
+console.log('Shared launcher event and private handle collision OK')

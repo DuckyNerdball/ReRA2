@@ -2,12 +2,18 @@ import {runChrome} from './rtc-chrome.mjs'
 
 async function play(mode,mission){
   const q=s=>document.querySelector(s)
-  let tick=0
+  let tick=0,updates=0,failure
+  document.addEventListener('gameexit',()=>{failure='Game exited before reaching test threshold'},true)
+  window.addEventListener('unhandledrejection',e=>{failure=String(e.reason)})
+  window.addEventListener('error',e=>{failure=e.message})
   const deadline=performance.now()+330000
   async function until(ready){
     while(!ready()){
-      const error=q('main p')?.textContent||q('[role=status]')?.textContent
-      if(error||performance.now()>deadline)throw Error(JSON.stringify([tick,q('main div')?.dataset.event,error]))
+      const error=failure||q('main p')?.textContent||q('[role=status]')?.textContent
+      if(error||performance.now()>deadline)throw Error(JSON.stringify({
+        mode,tick,updates,error,event:q('main div')?.dataset.event,hidden:document.hidden,
+        text:document.body.innerText.trim().slice(-90)
+      }))
       await new Promise(resolve=>setTimeout(resolve,100))
     }
   }
@@ -17,6 +23,7 @@ async function play(mode,mission){
   performance.clearResourceTimings()
   q('button.poster[data-game="mental-omega"]').click()
   document.addEventListener('primary-update',({detail})=>{
+    updates++
     if(detail.tick<100000)tick=detail.tick
   })
   q('section:not([hidden]) .'+mode).click()

@@ -1457,3 +1457,18 @@ python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/source-wasm
 同一 Wasm 并行运行一次，110 步的动员兵存活和位置摘要逐步一致，6318 名发生位移，
 尚无人到达目标格。导入处理合计 21.899 → 20.105 秒，移动窗口 230.931 → 228.473 秒，
 命令处理后 0.468 → 0.473 步/秒。单次计时受并发负载影响。新版本 Wasm 仍占 187.741 秒。
+
+### 启动器等待共享信号
+
+Chrome 版只给子进程注册一次完成通知。无限等待对象时，按事件或互斥量对象身份
+过滤无关信号，保留有限等待和其他条件的轮询。tests/threads.mjs 验证两个进程
+中编号相同的私有事件不会匹配，编号不同的共享事件能唤醒等待者。
+
+```sh
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/source-wasm/ra2.wasm --chrome build/benchmarks/launcher-wait-pair --fixed-clock --baseline-web OLD_SITE
+```
+
+两套独立 Chrome 回放 SOV01T 万人存档，110 步存活和位置摘要完全一致。
+移动窗口的启动器等待从 5.463 秒降至 0，窗口总时间从 224.833 秒降至 218.394 秒。
+排空后速度从 0.480 增至 0.495 步/秒。单次对照受其他测试负载影响。
+Wasm 占 184.019 秒，仍是主要开销。第 110 步前尚无人进入目标格。

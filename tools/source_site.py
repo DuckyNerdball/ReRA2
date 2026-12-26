@@ -170,9 +170,9 @@ def assemble(data, output, wasm=None, development=False, simd_display=False):
                     json.dumps(menu, sort_keys=True, ensure_ascii=False, separators=(',', ':')) + '\n',
                     encoding='utf-8')
             if simd_display:
-                # Verify all original inputs first. Only these two host files
-                # from the same private kit know the optional display ABI.
-                for name in ('runtime.mjs', 'rgb565.mjs'):
+                # Verify all original inputs first. These host files
+                # must use matching scheduler and display interfaces.
+                for name in ('runtime.mjs', 'threads.mjs', 'rgb565.mjs'):
                     shutil.copyfile(Path(__file__).resolve().parents[1]/'web'/name, site/name)
             if changed or simd_display:
                 for game in sorted(changed):

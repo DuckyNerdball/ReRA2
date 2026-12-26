@@ -67,7 +67,7 @@ class SourceKit(unittest.TestCase):
         kit = self.root / 'kit'
         export(kit, self.packages, self.data)
         self.assertEqual(set(json.loads((kit/'targets.json').read_text())), set(TARGETS))
-        for name in ('expand565.cpp', 'runtime.mjs', 'rgb565.mjs'):
+        for name in ('expand565.cpp', 'runtime.mjs', 'threads.mjs', 'rgb565.mjs'):
             self.assertTrue((kit/'web'/name).is_file())
         with self.assertRaisesRegex(ValueError, 'SIMD display'):
             assemble(self.data, self.site, self.wasm, simd_display=True)
@@ -267,7 +267,7 @@ class SourceKit(unittest.TestCase):
         assemble(self.data, display, self.wasm, development=True, simd_display=True)
         for game in ('ra2', 'yuri'):
             files=json.loads((display/f'offline-{game}.json').read_bytes())['files']
-            for name in ('runtime.mjs', 'rgb565.mjs'):
+            for name in ('runtime.mjs', 'threads.mjs', 'rgb565.mjs'):
                 self.assertEqual(files[name], sha256((display/name).read_bytes()).hexdigest())
         (self.data/before['ra2']['config']).write_bytes(b'{}')
         with self.assertRaises(ValueError):

@@ -5,6 +5,7 @@ import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates,simdSurface} from './rgb565.mjs'
 import {menuDecoder,campaignPlayer} from './bink.mjs'
 import {bindMedia} from './media.mjs'
+import {launcherWait} from './threads.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
 
@@ -283,14 +284,26 @@ async function execute({parent,child},session,files,signal) {
   const yieldTask=globalThis.scheduler?.yield
     ? ()=>globalThis.scheduler.yield()
     : ()=>new Promise(resolve=>setTimeout(resolve,0))
-  let parentThreads,wake,game
+  let parentThreads,wake,game,waiting,finished=false
   const done=Symbol()
-  session.idle=async threads=>{
+  function finishChild(){
+    finished=true
+    wake?.(false)
+  }
+  session.idle=async (threads,deadline)=>{
     if (threads!==parentThreads) return false
-    const resumed=new Promise(resolve=>{wake=resolve})
-    game??=processGuest(child)
-    if (!await Promise.race([resumed,game.then(()=>false)])) throw done
-    return true
+    if (!finished) {
+      waiting=launcherWait(threads,deadline)
+      const resumed=new Promise(resolve=>{wake=resolve})
+      // One completion listener per game, even after millions of signals.
+      if (!game) {
+        game=processGuest(child)
+        game.then(finishChild,finishChild)
+      }
+      if (await resumed) return true
+    }
+    await game
+    throw done
   }
   async function processGuest({meta,image,code}) {
     const invoke=(i,...args)=>x.__indirect_function_table.get(i)(...args)
@@ -429,6 +442,9 @@ async function execute({parent,child},session,files,signal) {
         session.waitSample?.()
       }
       if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
+      // Resolve before invoke pops the arguments and rotates guest threads.
+      const notify=!meta.launcher && wake && (name.endsWith('SetEvent') || name.endsWith('ReleaseMutex')) &&
+        (!waiting || waiting.has(host.pool.lookup(host.arg(0))))
       if (meta.launcher && name==='kernel32.dll!CreateProcessA') {
         if (host.str(host.arg(1)).toLowerCase()!==child.meta.executable.toLowerCase()) throw Error('启动目标不匹配')
         if (host.arg(4)) session.inherited=[...host.mappings].filter(([,m])=>m.inherit)
@@ -446,7 +462,7 @@ async function execute({parent,child},session,files,signal) {
         if (meta.launcher && parentThreads) return game??processGuest(child)
         return
       } else await host.invoke(name)
-      if (!meta.launcher && wake && (name.endsWith('SetEvent') || name.endsWith('ReleaseMutex'))) {
+      if (notify) {
         wake(true)
         wake=null
         await yieldTask()

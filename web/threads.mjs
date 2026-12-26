@@ -48,6 +48,7 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
       reply(index<0?258:index,n)
       return true
     }
+    t.poll.objects=objects
   }
   async function schedule(force=false) {
     if (!force && !current.poll && current.exit===undefined && ++current.ticks<32) return
@@ -222,5 +223,18 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     if (!--event.refs && event.label) session.named.delete(event.label)
     return events.delete(h)
   }
-  return {dispatch,schedule,close,handles,get current(){return current},threads}
+  return {dispatch,schedule,close,handles,lookup,get current(){return current},threads}
+}
+
+// A child can only signal an event or mutex shared by object identity.
+// Keep polling on any signal for timed waits and non-object predicates.
+export function launcherWait(threads,deadline){
+  if (deadline!==Infinity) return null
+  const objects=new Set()
+  for (const t of threads) {
+    if (t.exit!==undefined || t.suspended) continue
+    if (!t.poll?.objects) return null
+    for (const obj of t.poll.objects) objects.add(obj)
+  }
+  return objects
 }
