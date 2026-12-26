@@ -1,3 +1,4 @@
+import {mouseState,mouseMessage} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates} from './rgb565.mjs'
@@ -70,6 +71,9 @@ function display(container,session,signal,settings) {
   }
   function pointer(e) {
     if (!ui()) return
+    const flags=mouseState(session.keys,e)
+    const msg=mouseMessage(e)
+    if (msg===undefined) return
     const rect=canvas.getBoundingClientRect()
     const x=session.mouseX=Math.floor((e.clientX-rect.left)*canvas.width/rect.width)
     const y=session.mouseY=Math.floor((e.clientY-rect.top)*canvas.height/rect.height)
@@ -78,25 +82,25 @@ function display(container,session,signal,settings) {
     const dx=x-box.x,dy=y-box.y
     const control=box.items?.find(w=>w.visible && !(w.style&0x8000000) &&
       dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)
-    const msg=e.type==='pointermove'?0x200:(e.button===2?0x204:0x201)+(e.type==='pointerup'?1:0)
     if (e.type==='pointerdown') {
       canvas.focus()
       canvas.setPointerCapture(e.pointerId)
     }
-    if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,e.buttons,y<<16|x)
-    ui().post((control??box).hwnd,msg,e.buttons,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
+    if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,flags,y<<16|x)
+    ui().post((control??box).hwnd,msg,flags,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
   }
   for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
+  canvas.addEventListener('pointercancel',()=>mouseState(session.keys,{buttons:0}),{signal})
   canvas.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
   const held=new Map()
   canvas.addEventListener('blur',()=>{held.clear();session.keys.clear()},{signal})
   for (const type of ['keydown','keyup']) canvas.addEventListener(type,e=>{
-    if (!ui() || e.metaKey || e.ctrlKey) return
+    if (!ui() || e.metaKey) return
     const box=target()
     if (!box) return
     e.preventDefault()
     const down=type==='keydown'
-    const code=held.get(e.keyCode) ?? (!box.items && !e.altKey && !e.shiftKey ? remap.get(e.keyCode) : undefined) ?? e.keyCode
+    const code=held.get(e.keyCode) ?? (!box.items && !e.ctrlKey && !e.altKey && !e.shiftKey ? remap.get(e.keyCode) : undefined) ?? e.keyCode
     if(down) held.set(e.keyCode,code)
     else held.delete(e.keyCode)
     session.keys[down?'add':'delete'](code)
