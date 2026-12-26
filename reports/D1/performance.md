@@ -658,3 +658,44 @@ RGB 转换及绘制合计 0.12 秒。未达到万人同时移动或 30 步/秒�
 ARMY_CENSUS=1 ARMY_FORMATION=1 python3 -B tests/army-compare.py \
   build/source-wasm/ra2.wasm build/benchmarks/ref-pairs/ra2.wasm
 ```
+
+### SOV01T 可通行地形与区域内移动
+
+上一版预置只验证地图格存在。逐人检查发现其中 3,184 人所在格的步兵地形速度为零。
+增加可选的 `ARMY_GROUND=1`。先用单名 E2 在临时副本测绘，按引擎 0x5038ed
+读取步兵类型的速度索引，排除地形速度为零、桥面和已占用的起点。按 0x505dd9
+和 0x54fa01 读取普通地面移动区域。从最大的有效区域开始取，直到足以分配万人。
+区域内仍可能有动态障碍。只通过生成测试地图和移动命令布置队伍，不改引擎寻路。
+
+本机测试范围有 5,757 个非桥面且地形速度为正的格子，其中 4,291 个通过占用检查。
+取三个区域的 1,844、1,434 和 686 个空格，再按原测试排列选 3,334 个起点。
+先后验证新开局和读档第 1 步均有 10,000 名己方 E2 存活在图内。每人的目标与
+起点同区，相距至少 7 格，优先选择附近空位。因空间不足，8,116 条命令指向
+其他队伍出发时占用的格子。目标共 3,334 格，每格至多三人，57 人距离超过 32 格。
+
+```sh
+ARMY_GROUND=1 CONSCRIPTS=10000 ARMY_MODULE=build/source-wasm/ra2.wasm \
+  ARMY_LAUNCHER=build/source-wasm/ra2-launcher.wasm \
+  ARMY_EXPORT=build/benchmarks/sov01t-zone.r2save \
+  node tests/save-roundtrip.mjs build/drag-ra2 sov01t.map
+(
+  stage=$(mktemp -d build/benchmarks/ground.XXXXXX) || exit 1
+  trap 'rm -f "$stage/ra2.wasm" "$stage/meta.json" && rmdir "$stage"' EXIT
+  ln -s "$PWD/build/source-wasm/ra2.wasm" "$stage/ra2.wasm"
+  printf '{"game":"ra2"}' > "$stage/meta.json"
+  MISSION=sov01t.map ARMY_SAVE=build/benchmarks/sov01t-zone.r2save \
+    ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_CENSUS=1 \
+    ARMY_GROUND=1 python3 -B tests/render-stage.py "$stage/ra2.wasm" 1024x768
+)
+```
+
+正式独立模块，Chrome 无头，1024×768，速度 4。第 2 步 10,000 人目标均正确，
+第 3 步 9,448 人仍保留目标。第 18 步单步位移峰值 4,094 人。第 110 步 9,990 人
+存活，2,662 人移动，8,678 人的 +0x494 仍指向指定目标，累计 6,325 人有位移。
+第 110 步采样时没有人位于指定目标格。这不是到达人数的累计统计。
+
+排空后前 30 步 1.069 步/秒，108 步平均 0.612 步/秒。Wasm 164.73 秒，
+RGB 转换与绘制共 0.177 秒。耗时最高的第 2 步 Wasm 6.441 秒。
+第 66、74、82、90、98、106 步均为 4.9 秒以上，呈 8 步周期。全段 5,132,919 个
+切片样本中 0x594770 和 0x594781 共出现 554,038 次，切片次数不等于墙钟占比。
+上轮实验模块和起点、目标均不同，不用于计算加速比。万人同时移动和 30 步/秒未达标。

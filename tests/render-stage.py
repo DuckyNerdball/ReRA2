@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         shutil.copyfile('web/mission-queue.mjs',queue)
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
-        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed')}
+        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed','ground')}
         if os.environ.get('ARMY_STEPS'):
             army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:

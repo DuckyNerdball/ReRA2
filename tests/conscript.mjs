@@ -1,9 +1,26 @@
 // Private SOV01 stress fixture. Only the disposable VFS sees this loose map.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-export {roster,movement,onMap} from './conscript-move.mjs'
+export {roster,movement,onMap,infantryGround} from './conscript-move.mjs'
 
-export async function prepareConscripts(files,count,exact=false){
+// Reserve the largest ordinary movement zones first. Small disconnected
+// pockets cannot supply long-distance targets for a whole formation.
+export function surveyStarts(ground,count){
+  const groups=new Map()
+  for(const [key,{zone,free}] of ground){
+    if(!free || zone===0xffff)continue
+    if(!groups.has(zone))groups.set(zone,[])
+    groups.get(zone).push(key)
+  }
+  const result=[]
+  for(const cells of [...groups.values()].sort((a,b)=>b.length-a.length)){
+    result.push(...cells)
+    if(result.length*3>=count)return result
+  }
+  throw Error('Insufficient free ground for '+count+' conscripts')
+}
+
+export async function prepareConscripts(files,count,exact=false,ground){
   assert(Number.isInteger(count) && count>0 && count<=10000)
   const bytes=Buffer.from(await files.base.get('maps02.mix').arrayBuffer())
   assert.equal(createHash('sha256').update(bytes).digest('hex'),'8ff61284f726a67760563c7a278c9034ff44baa5ca86a6790eddeb273301b11f')
@@ -18,9 +35,14 @@ export async function prepareConscripts(files,count,exact=false){
     cells.push([1+(u+v)/2,55+(v-u)/2])
   // Alternate rows to leave room for movement between triples.
   cells.sort(([x,y],[a,b])=>((x+y)%2)-((a+b)%2)||Math.abs(x+y-145)-Math.abs(a+b-145))
-  // On this exact SOV01 snapshot four triples disappear before tick one.
-  // The adjacent row is vacant. Preserve the other placements and map entry order.
-  if(exact){
+  if(ground){
+    const free=new Set(ground)
+    const selected=cells.filter(([x,y])=>free.has(y*1000+x))
+    assert(selected.length>=Math.ceil(count/3),'Insufficient free ground')
+    cells.splice(0,cells.length,...selected)
+  }else if(exact){
+    // On this exact SOV01 snapshot four triples disappear before tick one.
+    // The adjacent row is vacant. Preserve other placements and map order.
     assert.equal(count,10000)
     const holes=new Set([85045,83045,84088,86088])
     for(const cell of cells.slice(0,Math.ceil(count/3))){

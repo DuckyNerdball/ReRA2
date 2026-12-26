@@ -41,7 +41,13 @@ function run(env) {
 }
 
 try {
-  const {dir,log}=run({PROBE_SAVE:'portable',...(mission?{MISSION:mission}:{SKIRMISH:'1'})})
+  const terrain=process.env.ARMY_GROUND==='1'
+  const survey=join(scratch,'ground.json')
+  if(terrain){
+    assert(output)
+    run({MISSION:mission,CONSCRIPTS:'1',ARMY_EXACT:'0',ARMY_SURVEY:survey})
+  }
+  const {dir,log}=run({PROBE_SAVE:'portable',...(terrain?{ARMY_GROUND_FILE:survey}:{}),...(mission?{MISSION:mission}:{SKIRMISH:'1'})})
   const boundary=mission?log.match(/guest ticks (\d+) (\d+)/):log.match(/Paused frame range (\d+) (\d+)/)
   assert(boundary && Number(boundary[1])>0,'missing simulation frame')
   if (!mission) assert.equal(boundary[1],boundary[2],'simulation advanced while paused')

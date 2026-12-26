@@ -66,7 +66,7 @@ export function targetCensus({get},orders,units,moved){
 // Secondary formation experiment, on the same unmodified save. Adjacent
 // rows in this fixture alternate between occupied and vacant. Aim between
 // the rows and spread overflow without changing any engine path decisions.
-export function formationOrders({get},initial,units){
+export function formationOrders({get},initial,units,ground){
   const cells=get(0x8324e0+0x138)
   assert(cells,'missing map')
   const occupied=new Set([...units.values()].map(({x,y})=>(y>>8)*1000+(x>>8)))
@@ -78,28 +78,44 @@ export function formationOrders({get},initial,units){
   }
   const cost=([dx,dy])=>(dx*dx+dy*dy>100?2000:0)+(dx-6)**2+(dy-5)**2
   candidates.sort((a,b)=>cost(a)-cost(b))
+  const acceptable=(key,zone)=>{
+    if(!ground)return !occupied.has(key)
+    const cell=ground.get(key)
+    return cell?.zone===zone && (cell.free || occupied.has(key))
+  }
   let remote
   return Array.from(initial,([unit,pos])=>{
+    const zone=ground?.get((pos.y>>8)*1000+(pos.x>>8))?.zone
+    assert(!ground || (zone!==undefined && zone!==0xffff),'Unit started off ground')
+    let fallback
     for(const [dx,dy] of candidates){
       const x=(pos.x>>8)+dx,y=(pos.y>>8)+dy
       if(x<0||x>=512||y<0||y>=512)continue
       const target=y*1000+x,n=reserved.get(target)??0
-      if(n>=3||occupied.has(target)||!get(cells+4*(y*512+x)))continue
+      if(n>=3||!acceptable(target,zone)||!get(cells+4*(y*512+x)))continue
+      if(ground && occupied.has(target)){
+        fallback??=target
+        if(dx*dx+dy*dy>100)break
+        continue
+      }
       reserved.set(target,n+1)
       return {unit,op:'move',target}
+    }
+    if(fallback!==undefined){
+      reserved.set(fallback,1+(reserved.get(fallback)??0))
+      return {unit,op:'move',target:fallback}
     }
     // Units outside the map (including pending reinforcements) still
     // receive orders. Record very long distances separately in TARGETS.
     if(!remote){
-      remote=[]
-      for(let y=0;y<512;y++)for(let x=0;x<512;x++){
-        const cell=y*1000+x
-        if(!occupied.has(cell) && get(cells+4*(y*512+x)))remote.push(cell)
+      remote=ground?[...ground.keys()].sort((a,b)=>a-b):[]
+      if(!ground)for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+        if(get(cells+4*(y*512+x)))remote.push(y*1000+x)
       }
     }
     let best=Infinity,choice
     for(const target of remote){
-      if(reserved.get(target)>=3)continue
+      if(reserved.get(target)>=3 || !acceptable(target,zone))continue
       const dx=target%1000-(pos.x>>8),dy=Math.floor(target/1000)-(pos.y>>8)
       const d=dx*dx+dy*dy
       if(d>=49 && d<best){choice=target;best=d}
@@ -112,7 +128,7 @@ export function formationOrders({get},initial,units){
 
 // Count live members by ID. At the first tick some troops may have died.
 // Allow the original mission's E2 reinforcements to fill vacancies.
-export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false}={}){
+export function movement(host,sim,count,log=console.log,{burst=false,adjacent=false,stream=false,census=false,formation=false,placed=false,ground=false}={}){
   const {get}=host,q=0xa32338
   let last,initial,previous,orders,queue,start,startFrame,drained,drainTime,placedCount
   const moved=new Set()
@@ -139,7 +155,8 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
       previous=initial
       queue=missionQueue('ra2',host,get(get(0xa35db4)+0x30))
       assert(!formation || (stream && !adjacent),'formation requires stream and distant orders')
-      orders=formation?formationOrders(host,initial,units):[...initial].map(([unit,{x,y}])=>{
+      assert(!ground || formation,'ground requires formation')
+      orders=formation?formationOrders(host,initial,units,ground?infantryGround(host):null):[...initial].map(([unit,{x,y}])=>{
         if(adjacent)return {unit,op:'move',target:(y>>8)*1000+(x>>8)+1}
         const step=x+y>145*256?-6:6
         return {unit,op:'move',target:((y>>8)+step)*1000+(x>>8)+step}
@@ -169,7 +186,7 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
           const u=x>>8,v=y>>8
           if(grid && (u<0||v<0||u>=512||v>=512||!get(grid+4*(v*512+u))))unmapped++
         }
-        log('TARGETS',JSON.stringify({adjacent,formation,extended,maxDistance,remote,unmapped,occupied:occupied.size,distinct:targets.size,
+        log('TARGETS',JSON.stringify({adjacent,formation,ground,extended,maxDistance,remote,unmapped,occupied:occupied.size,distinct:targets.size,
           crowded:orders.filter(o=>occupied.has(o.target)).length,
           excess:[...targets.values()].reduce((n,v)=>n+Math.max(0,v-3),0)}))
       }
@@ -281,4 +298,35 @@ export function movement(host,sim,count,log=console.log,{burst=false,adjacent=fa
     }
   }
   return step
+}
+
+// SOV01T, ordinary ground only. Use the E2 type's speed index (0x5038ed)
+// and movement zone (0x505dd9) with the engine's region lookup (0x54fa01).
+export function infantryGround({get,mem}){
+  const map=0x8324e0,grid=get(map+0x138)
+  const view=new DataView(mem.buffer,mem.byteOffset,mem.byteLength)
+  let type
+  for(let i=0;i<get(0xa35e58);i++){
+    const p=get(get(0xa35e4c)+4*i),t=get(p+0x5a8)
+    if(get(p+0x1b4)===get(0xa35db4) && mem[t+36]===69 && mem[t+37]===50 && !mem[t+38]){
+      type=t
+      break
+    }
+  }
+  assert(type,'No player E2 type')
+  const speed=get(type+0x5a4),zones=get(map+0x18+4*get(type+0x500))
+  const regions=get(map+0x64),stride=1+get(map+0xf0)+get(map+0xf4)
+  assert(speed<9 && grid && regions && zones,'Missing E2 ground data')
+  const ground=new Map()
+  for(let v=12;v<186;v++)for(let u=6+v%2;u<104;u+=2){
+    const x=1+(u+v)/2,y=55+(v-u)/2,cell=get(grid+4*(512*y+x))
+    if(!cell || (get(cell+0x140)&256))continue
+    const land=get(cell+0xec),index=x+y*stride
+    if(land>=16 || !(view.getFloat32(0x850ea0+36*land+4*speed,true)>0))continue
+    assert(index<get(map+0x68),'Cell outside region table')
+    const region=get(regions+4*index)>>>16
+    const zone=view.getUint16(zones+2*region,true)
+    ground.set(y*1000+x,{zone,free:!mem[cell+0x124]})
+  }
+  return ground
 }

@@ -41,7 +41,7 @@ def replay(module, fixture, launcher, save):
         (root/'debug.wasm').symlink_to(module.resolve(strict=True))
         (root/'launcher/debug.wasm').symlink_to(launcher.resolve(strict=True))
         env = dict(CONSCRIPTS='10000', ARMY_STREAM='1', LOAD_SAVE=str(save.resolve(strict=True)))
-        for key in ('PATH', 'HOME', 'TMPDIR', 'ARMY_CENSUS', 'ARMY_FORMATION'):
+        for key in ('PATH', 'HOME', 'TMPDIR', 'ARMY_CENSUS', 'ARMY_FORMATION', 'ARMY_GROUND'):
             if key in os.environ:
                 env[key] = os.environ[key]
         run = subprocess.run(['node', ROOT/'tests/startup.mjs', '.'], cwd=root,

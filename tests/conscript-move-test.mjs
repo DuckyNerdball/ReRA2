@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {movement,roster,targetCensus,formationOrders} from './conscript-move.mjs'
+import {movement,roster,targetCensus,formationOrders,infantryGround} from './conscript-move.mjs'
 
 const mem=new Uint8Array(0xa40000),view=new DataView(mem.buffer)
 const get=p=>view.getUint32(p,true),put=(p,v)=>view.setUint32(p,v,true)
@@ -188,4 +188,57 @@ assert.equal(moves.at(-1).issued,129)
   assert.equal(get(q),2)
   assert.equal(get(q+12+111*first+7),701)
   assert.equal(get(q+12+111*((first+1)%128)+7),702)
+}
+
+// Ground routing rejects occupied scenery and zones isolated from the start.
+// A departing group may share its start as a destination on a crowded map.
+{
+  const cells=0x120000,unit={x:50*256,y:50*256}
+  put(0x8324e0+0x138,cells)
+  const selected=new Map([[1,unit]])
+  const units=new Map([...selected,[2,{x:56*256,y:55*256}]])
+  const ground=new Map([[50050,{zone:1,free:false}],[55056,{zone:1,free:false}],
+    [56055,{zone:2,free:true}],[55055,{zone:1,free:false}]])
+  for(const key of ground.keys())put(cells+4*(Math.floor(key/1000)*512+key%1000),0x740000)
+  assert.equal(formationOrders(host,selected,units,ground)[0].target,55056)
+  ground.get(55055).free=true
+  assert.equal(formationOrders(host,selected,units,ground)[0].target,55055)
+  ground.delete(50050)
+  assert.throws(()=>formationOrders(host,selected,units,ground),/off ground/)
+}
+
+{
+  const map=0x8324e0,grid=0x120000,zones=0x600000,regions=0x610000
+  const x=48,y=96,cell=0x740000
+  add(0)
+  put(map+0x138,grid)
+  put(grid+4*(512*y+x),cell)
+  put(map+0xf0,55)
+  put(map+0xf4,100)
+  put(map+0x64,regions)
+  put(map+0x68,156*156)
+  put(type+0x500,2)
+  put(map+0x18+8,zones)
+  put(regions+4*(x+156*y),3<<16)
+  view.setUint16(zones+6,73,true)
+  put(type+0x5a4,1)
+  put(cell+0xec,7)
+  const speed=0x850ea0+36*7+4
+  const inspect=()=>infantryGround(host).get(96048)
+  assert.equal(inspect(),undefined)
+  view.setFloat32(speed,0.9,true)
+  assert.deepEqual(inspect(),{zone:73,free:true})
+  mem[cell+0x124]=1
+  assert.deepEqual(inspect(),{zone:73,free:false})
+  put(cell+0x140,256)
+  assert.equal(inspect(),undefined)
+}
+
+{
+  const {surveyStarts}=await import('./conscript.mjs')
+  const ground=new Map([1,2,3,4,5,6,7].map((key,i)=>[key,{
+    zone:[0xffff,1,2,3,3,3,2][i],free:i!==4
+  }]))
+  assert.deepEqual(surveyStarts(ground,10),[3,7,4,6])
+  assert.throws(()=>surveyStarts(ground,16),/Insufficient/)
 }
