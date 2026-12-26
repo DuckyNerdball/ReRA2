@@ -28,7 +28,22 @@ window.fetch=async url=>{
 """
 test = """
 const one=s=>document.querySelector(s)
-const buttons=document.querySelectorAll('nav section > button:first-of-type')
+check(document.documentElement.lang==='en')
+check(document.querySelectorAll('nav > button.poster').length===3 && !one('nav section:not([hidden])'))
+one('nav > button[data-game=ra2]').click()
+check(one('section:not([hidden]) .campaign').textContent==='Campaign')
+check(one('section:not([hidden]) .skirmish').textContent==='Skirmish')
+one('section:not([hidden]) .lan').click()
+check(one('section:not([hidden]) .lan').getAttribute('aria-expanded')==='true')
+one('#back').click()
+check(!one('nav section:not([hidden])'))
+one('#options').click()
+one('[data-lang=zh-CN]').click()
+one('form').requestSubmit()
+await until(()=>!one('dialog').open)
+one('nav > button[data-game=ra2]').click()
+one('section:not([hidden]) .campaign').click()
+const buttons=document.querySelectorAll('nav section .play')
 const form=one('form')
 async function until(f){
   for(let i=0;i<100;i++){
@@ -123,7 +138,7 @@ one('#defaults').click()
 form.requestSubmit()
 await until(()=>sessions.at(-1).current.music===70)
 const saved=JSON.parse(await (await (await browserStore()).get('settings.json')).text())
-check(saved.music===70 && saved.language==='zh-CN')
+check(saved.music===70 && saved.language==='en')
 const english=one('[data-lang=en]'),chinese=one('[data-lang=zh-CN]')
 one('#options').click()
 form.scroll.value='2'
@@ -132,19 +147,19 @@ check(english.getAttribute('aria-pressed')==='true' && one('form h2').textConten
 check(form.scroll.value==='2' && one('#cancel').textContent==='Cancel')
 one('#cancel').click()
 one('#options').click()
-check(chinese.getAttribute('aria-pressed')==='true' && one('#cancel').textContent==='取消')
+check(english.getAttribute('aria-pressed')==='true' && one('#cancel').textContent==='Cancel')
 one('nav select').value='all02s.map'
 english.click()
 form.requestSubmit()
 await until(()=>document.documentElement.lang==='en' && !one('dialog').open)
-check(one('#options').textContent==='Options (F10)' && one('nav select').value==='all02s.map')
-check(button(one('nav'),'Saved games') && button(one('nav'),'Start campaign') && button(one('header'),'Custom maps'))
+check(one('#options').textContent==='Options' && one('nav select').value==='all02s.map')
+check(button(one('nav'),'Saved games') && button(one('nav'),'Start campaign') && button(one('nav'),'Custom maps'))
 check(JSON.parse(await (await (await browserStore()).get('settings.json')).text()).language==='en')
 one('#options').click()
 chinese.click()
 form.requestSubmit()
 await until(()=>document.documentElement.lang==='zh-CN' && !one('dialog').open)
-check(button(one('nav'),'开始游戏') && button(one('header'),'自制地图'))
+check(button(one('nav'),'原版菜单') && button(one('nav'),'自制地图'))
 await report("OK")
 """.encode()
 page = (web/'index.html').read_bytes().split(b'try {')[0] + b"""
@@ -160,6 +175,8 @@ try {
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
                       ['home.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
+files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.result=self.rfile.read(int(self.headers['Content-Length']))
@@ -170,7 +187,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path not in files:
             return self.send_error(404)
         self.send_response(200)
-        self.send_header('Content-Type','text/html' if self.path=='/' else 'text/javascript')
+        self.send_header('Content-Type','text/html' if self.path=='/' else 'image/png' if self.path.endswith('.png') else 'text/javascript')
         self.end_headers()
         self.wfile.write(files[self.path])
 

@@ -33,7 +33,7 @@ function display(container,session,signal,settings) {
   const context=canvas.getContext('2d',{alpha:false})
   let frame,update,remap=keyMap(settings.keys)
   function resize() {
-    const width=container.clientWidth,height=window.innerHeight
+    const width=container.clientWidth,height=container.clientHeight || window.innerHeight
     if (!width || !height) return
     const fit=settings.scale==='stretch'?{width,height}:viewport(width,height,canvas.width,canvas.height,settings.scale==='integer')
     canvas.style.width=fit.width+'px'
@@ -244,7 +244,9 @@ export async function run({id,config,audioContext,module,files,container,signal,
   const close=bindMedia(session,audioContext.take())
   session.setVolumes(settings)
   signal.addEventListener('abort',close,{once:true})
-  execute(programs,session,files,signal).finally(close).catch(e=>{
+  execute(programs,session,files,signal).finally(close).then(()=>{
+    if (!signal.aborted) container.dispatchEvent(new Event('gameexit'))
+  }).catch(e=>{
     if (signal.aborted) return
     console.error(e)
     const message=document.createElement('p')

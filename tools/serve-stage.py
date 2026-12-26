@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from time import monotonic
 
-TYPES = {'.json':'application/json','.html':'text/html','.mjs':'text/javascript',
+TYPES = {'.png':'image/png','.json':'application/json','.html':'text/html','.mjs':'text/javascript',
          '.wasm':'application/wasm','.bin':'application/octet-stream'}
 
 

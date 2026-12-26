@@ -1,38 +1,71 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ReRA2</title>
 <style>
-:root{color-scheme:dark;background:#101818;color:#ebefe6;font:16px/1.6 system-ui}
-body{max-width:64rem;margin:8vh auto;padding:1rem}
-html:is(:fullscreen,.window-fill) body:has(canvas){margin:0;max-width:none;padding:0;overflow:hidden}
-html:is(:fullscreen,.window-fill) main>div:has(canvas){min-width:0}
-html:is(:fullscreen,.window-fill) body:has(canvas) :is(header,nav){display:none}
-html:is(:fullscreen,.window-fill) main:has(canvas){display:grid;align-items:center;height:100vh}
-html:is(:fullscreen,.window-fill) body:has(canvas)>p{position:fixed;top:0;pointer-events:none}
-header,footer,label{display:flex;align-items:center;justify-content:space-between;gap:1rem}
-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}
-section,dialog{padding:1.25rem;background:#1d2929;border:1px solid #48605b;border-radius:.5rem}
-dialog{width:min(24rem,82vw)}
-dialog::backdrop{background:#061010bb}
-h2{margin:0}
-p,output{display:block;color:#efc182;overflow-wrap:anywhere}
-button,input,select{font:inherit;padding:.3rem;accent-color:#efc182}
-button{padding:.35rem .85rem;cursor:pointer}
-button:disabled{cursor:default}
-label{margin:.4rem 0}
-summary{cursor:pointer}
-footer{margin-top:1rem}
-header,footer{flex-wrap:wrap}
-.language{display:flex;align-items:center;justify-content:space-between;margin:.7rem 0;gap:.5rem}
-.language button{border:1px solid #718a84;background:#111b1b;color:inherit}
-.language button[aria-pressed=true]{color:#17211f;background:#efc182;border-color:#efc182;font-weight:600}
-.language button:first-child{border-radius:.4rem 0 0 .4rem}
-.language button:last-child{border-radius:0 .4rem .4rem 0}
-button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+:root{color-scheme:dark;background:#080a0e;color:#f0f3f6;font:16px/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at 32% 45%,#5a201e42,transparent 55%),radial-gradient(ellipse at 78% 45%,#4225594d,transparent 46%),linear-gradient(180deg,#15171c,#08090d);isolation:isolate}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(90deg,#ffffff06 1px,transparent 1px),linear-gradient(#ffffff06 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(#000,transparent 95%)}
+header{position:absolute;top:0;right:0;left:0;padding:clamp(16px,3vh,40px) 3vw;display:flex;justify-content:flex-end;align-items:center;gap:1rem;z-index:1}
+#back{margin-right:auto}
+#back::before{content:"←";margin-right:.6rem}
+#options::before{content:"";display:inline-block;width:1.12em;height:1.12em;vertical-align:-.17em;margin-right:.55rem;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M10 2h4l.7 2.6 2.2 1.3 2.6-.6 2 3.4-1.9 2v2.6l1.9 2-2 3.4-2.6-.6-2.2 1.3L14 22h-4l-.7-2.6-2.2-1.3-2.6.6-2-3.4 1.9-2v-2.6l-1.9-2 2-3.4 2.6.6 2.2-1.3z'/%3E%3Ccircle cx='12' cy='12' r='3.4'/%3E%3C/svg%3E")}
+nav{min-height:100dvh;display:flex;align-items:center;justify-content:center;gap:clamp(14px,2.2vw,46px);padding:90px 4vw 60px}
+button,input,select{font:inherit;color:inherit;background:#191d24;border:1px solid #ffffff30;padding:.52rem .9rem;border-radius:5px;accent-color:#e69251}
+button,summary{cursor:pointer}
+button{transition:background .18s,border-color .18s,transform .22s,box-shadow .22s}
+button:disabled{opacity:.48;cursor:default}
+button:enabled:hover{background-color:#2c323c;border-color:#ffffff85}
+button:focus-visible,select:focus-visible{outline:2px solid #fff;outline-offset:4px}
+[data-game=ra2]{--accent:#ff5033}
+[data-game=yuri]{--accent:#ffac3d}
+[data-game=mental-omega]{--accent:#cd70ff}
+.poster{display:block;position:relative;isolation:isolate;overflow:hidden;height:min(37.8vw,74dvh,720px);width:auto;padding:0;border-radius:6px;border:1px solid #ffffff45;box-shadow:0 25px 55px #000b,0 0 56px color-mix(in srgb,var(--accent) 8%,transparent)}
+.poster img{display:block;width:auto;height:100%}
+.poster::after{position:absolute;content:"";inset:0;box-shadow:inset 0 0 0 1px #ffffff18;pointer-events:none}
+button.poster:is(:hover,:focus-visible){transform:translateY(-7px) scale(1.018);border-color:var(--accent);box-shadow:0 24px 64px #000c,0 0 40px color-mix(in srgb,var(--accent) 29%,transparent)}
+nav section{display:flex;align-items:center;justify-content:center;gap:clamp(32px,6vw,100px);width:100%}
+.panel{width:min(440px,44vw);display:grid;gap:12px}
+h2{font-size:clamp(1.65rem,3.2vw,3.5rem);letter-spacing:-.045em;line-height:1.08;margin:0 0 1.2rem}
+.mode{font-size:1.22rem;display:flex;align-items:center;justify-content:space-between;padding:1rem 1.25rem;text-align:left;font-weight:600;border-left:3px solid var(--accent);background:linear-gradient(110deg,#ffffff0c,transparent),#181b22}
+.mode::after{content:"›";font:1.55rem/1 system-ui;color:var(--accent)}
+.mode[aria-expanded=true]::after{transform:rotate(90deg)}
+.missions{padding:.75rem 1rem 1rem;background:#080b10a6;display:flex;gap:10px;flex-wrap:wrap}
+.missions label,.missions label+button,.missions output{width:100%}
+.missions label+button{background:#e3e7ec;color:#11161d;font-weight:650}
+.missions select{min-width:0}
+.extras,footer,label,.language{display:flex;gap:.7rem;align-items:center;justify-content:space-between}
+.extras{justify-content:flex-start;flex-wrap:wrap}
+.extras button{font-size:.9rem}
+dialog{background:#161a21;color:inherit;padding:1.5rem;border:1px solid #ffffff30;border-radius:9px;width:min(29rem,94vw);box-shadow:0 20px 80px #000b;max-height:92dvh}
+dialog::backdrop{background:#04060bba;backdrop-filter:blur(6px)}
+dialog h2{font-size:1.6rem}
+dialog section{padding:.5rem;border:1px solid #ffffff29}
+.language button[aria-pressed=true]{background:#e3e7ec;color:#171920;font-weight:600}
+label,.language,details{margin:.6rem 0}
+footer{margin-top:1rem;flex-wrap:wrap}
+p,output{color:#f7c890;overflow-wrap:anywhere;margin:0}
+[role=status]:not(:empty),main p{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:#0d1017ed;padding:.65rem 1.1rem;z-index:3;max-width:92vw}
+body.playing{background:#000;overflow:hidden}
+body.playing :is(header,nav),body.playing::before{display:none}
+body.playing main{position:fixed;inset:0;background:#000}
+body.playing main>div{display:grid;place-items:center;width:100%;height:100%;min-width:0}
+main canvas{outline:none}
+#leave{width:100%;margin-top:1rem;color:#ffbfa9}
+@media(max-width:700px){
+ nav{flex-direction:column;padding:84px 18px 28px}
+ .poster{height:min(99vw,420px)}
+ nav section{flex-direction:column;gap:1.5rem}
+ section .poster{height:min(46vw,180px)}
+ .panel{width:min(100%,425px)}
+ header{padding:16px}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}button.poster:is(:hover,:focus-visible){transform:none}}
 </style>
-<header><h1>ReRA2</h1><button id="options">全局设置 (F10)</button></header>
+<header><button id="back" hidden>Back</button><button id="options" title="F10">Options</button></header>
 <nav></nav>
 <p role="status"></p>
 <main></main>
@@ -54,6 +87,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 <details><summary data-en="Customize hotkeys">自定义快捷键</summary></details>
 <output></output>
 <footer><button type="button" id="defaults" data-en="Reset defaults">恢复默认</button><button type="button" id="cancel" data-en="Cancel">取消</button><button data-en="Apply">应用</button></footer>
+<button type="button" id="leave" hidden data-en="Return to launcher">返回启动页</button>
 </form>
 </dialog>
 <script type="module">

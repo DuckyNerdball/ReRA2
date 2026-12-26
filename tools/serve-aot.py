@@ -62,7 +62,7 @@ def serve(out, mount, fd, port):
     manifests = {'/versions.json': {game: dict(release='dev', config='./config.json')},
                  '/config.json': config}
     static = {'/': WEB/'index.html', '/server.bin': out/'server.bin'}
-    static.update({'/'+p.name: p for p in WEB.glob('*.mjs')})
+    static.update({'/'+p.name: p for p in [*WEB.glob('*.mjs'), *WEB.glob('cover-*.png')]})
     for prefix in ('', 'launcher/'):
         for name in ('debug.wasm', 'pe.bin', 'meta.json'):
             static['/'+prefix+name] = out/prefix/name
@@ -94,7 +94,7 @@ def serve(out, mount, fd, port):
                 data = read_ranges(fd, ranges, a, b - a + 1)
             elif path in static:
                 file = static[path]
-                content_type = {'.mjs': 'text/javascript', '.html': 'text/html',
+                content_type = {'.png':'image/png', '.mjs': 'text/javascript', '.html': 'text/html',
                                 '.wasm': 'application/wasm'}.get(file.suffix, content_type)
                 data = file.read_bytes()
             else:

@@ -9,7 +9,7 @@ export async function home({index,store,run,chooseDirectory}) {
   const get = selector=>document.querySelector(selector)
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
-  let maps,selectedLanguage
+  let selectedLanguage
   const text=(zh,en)=>settings.language==='en'?en:zh
   let settings = validate(await preferences(store))
   let active,screenWarning=''
@@ -64,6 +64,7 @@ export async function home({index,store,run,chooseDirectory}) {
     }
   }
   function options() {
+    get("#leave").hidden=!active
     fill(settings)
     dialog.showModal()
   }
@@ -118,6 +119,8 @@ export async function home({index,store,run,chooseDirectory}) {
     session.container.addEventListener('saveerror',e=>{
       status.textContent=text('存档写入失败，已保留原档。','Save failed. The previous save was preserved. ')+e.detail
     },{signal})
+    document.body.classList.add('playing')
+    session.container.addEventListener('gameexit',leave,{signal})
     get('main').replaceChildren(session.container)
     status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
@@ -127,55 +130,122 @@ export async function home({index,store,run,chooseDirectory}) {
       if (!signal.aborted) apply(session)
     } catch(e) {
       if (!signal.aborted) {
+        leave()
         status.textContent = e.message
-        session.controller.abort()
-        session.container.remove()
       }
     }
   }
+  function leave() {
+    active?.controller.abort()
+    active=undefined
+    get('main').replaceChildren()
+    document.body.classList.remove('playing')
+    status.textContent=''
+    fullscreen(false)
+  }
+  get('#leave').onclick=()=>{
+    if (confirm(text('返回启动页？未保存的进度将丢失。','Return to the launcher? Unsaved progress will be lost.'))) {
+      dialog.close()
+      leave()
+    }
+  }
+  const names={ra2:'Red Alert 2',yuri:"Yuri’s Revenge",'mental-omega':'Mental Omega'}
+  let selectedGame
+  function showGame(id) {
+    selectedGame=id
+    get('#back').hidden=!id
+    for (const el of get('nav').children)
+      el.hidden=el.matches('section') ? el.dataset.game!==id : !!id
+    status.textContent=''
+    window.scrollTo(0,0)
+  }
+  get('#back').onclick=()=>showGame()
   function render() {
     document.documentElement.lang=settings.language
-    get('#options').textContent=text('全局设置 (F10)','Options (F10)')
-    const nextMaps=mapButton(store,settings.language)
-    if (maps) maps.replaceWith(nextMaps)
-    else get('header').append(nextMaps)
-    maps=nextMaps
-    const selected=new Map([...get('nav').children].map(card=>[card.dataset.game,card.querySelector('label select')?.value]))
-    get('nav').replaceChildren()
-    for (const [id,title] of Object.entries(titles)) {
-      const card = document.createElement('section')
-      const heading = document.createElement('h2'), info = document.createElement('p')
-      card.dataset.game=id
-      heading.textContent = title
-      const missing = local?.missing(id)
-      const error = index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
-        missing?.length?text('缺少 ','Missing ')+missing.join(text('、',', ')):!run?text('缺少启动模块','Launch module unavailable'):'')
-      info.textContent = error || (local?text('启动时校验版本','Verified at launch'):text('可用','Ready'))
-      const button = document.createElement('button')
-      button.textContent = text('开始游戏','Play')
-      button.disabled = !!error
-      button.onclick = ()=>start(id)
-      card.append(heading,info,button)
-      if (!error) {
-        const {campaign=[],previousOpenings}=index[id]
-        campaignUI(card,id,[...campaign,...(previousOpenings?.missions??[])],start,settings.language)
-      }
-      const select=card.querySelector('label select')
-      if(select && selected.get(id)) select.value=selected.get(id)
-      if (!error && index[id].saves) saveUI(card,id,index[id],store,start,settings.language)
-      if (local) {
-        const pick = document.createElement('button')
-        pick.textContent = text('选择安装目录','Select installation folder')
-        pick.onclick = async ()=>{
-          try {
-            await local.select(id,await chooseDirectory(id))
-            render()
-          } catch(e) { if (e.name!=='AbortError') info.textContent = e.message }
-        }
-        card.append(pick)
-      }
-      get('nav').append(card)
+    get('#options').textContent=text('选项','Options')
+    get('#back').textContent=text('返回','Back')
+    const nav=get('nav')
+    const selected=new Map([...nav.querySelectorAll('section')].map(card=>[card.dataset.game,card.querySelector('label select')?.value]))
+    const expanded=nav.querySelector('.missions:not([hidden])')?.closest('section').dataset.game
+    nav.replaceChildren()
+    function element(tag,cls,caption) {
+      const el=document.createElement(tag)
+      el.className=cls
+      if(caption) el.textContent=caption
+      return el
     }
+    for (const id of Object.keys(titles)) {
+      const title=names[id]
+      const cover=element('button','poster')
+      cover.dataset.game=id
+      const img=document.createElement('img')
+      img.src='./cover-'+id+'.png'
+      img.alt=title
+      cover.append(img)
+      cover.onclick=()=>showGame(id)
+      const card=element('section','game')
+      card.dataset.game=id
+      const art=element('div','poster')
+      art.append(img.cloneNode())
+      const panel=element('div','panel')
+      panel.append(element('h2','',title))
+      const missing=local?.missing(id)
+      const error=index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
+        missing?.length?text('缺少 ','Missing ')+missing.join(text('、',', ')):!run?text('缺少启动模块','Launch module unavailable'):'')
+      const info=element('p','',error)
+      if(error) panel.append(info)
+      function action(parent,cls,caption,onclick,disabled=!!error) {
+        const button=element('button',cls,caption)
+        button.disabled=disabled
+        button.onclick=onclick
+        parent.append(button)
+        return button
+      }
+      const missions=element('div','missions')
+      const {campaign=[],previousOpenings}=index[id]??{}
+      const available=[...campaign,...(previousOpenings?.missions??[])]
+      if (!error) {
+        campaignUI(missions,id,available,start,settings.language)
+        if(index[id].saves) saveUI(missions,id,index[id],store,start,settings.language)
+      }
+      const select=missions.querySelector('select')
+      if(select && selected.get(id)) select.value=selected.get(id)
+      missions.hidden=expanded!==id
+      const campaignButton=action(panel,'mode campaign',text('战役','Campaign'),()=>{
+        missions.hidden=!missions.hidden
+        campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
+      },!!error || !select)
+      campaignButton.setAttribute('aria-expanded',String(!missions.hidden))
+      panel.append(missions)
+      action(panel,'mode skirmish',text('遭遇战','Skirmish'),()=>start(id,{game:id,kind:'skirmish'}),!!error || id==='mental-omega')
+      const lanInfo=element('p','',text('当前浏览器版本尚未接入局域网服务。','LAN multiplayer is unavailable in this browser build.'))
+      lanInfo.hidden=true
+      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>{
+        lanInfo.hidden=!lanInfo.hidden
+        lan.setAttribute('aria-expanded',String(!lanInfo.hidden))
+      })
+      lan.setAttribute('aria-expanded','false')
+      panel.append(lanInfo)
+      const extras=element('div','extras')
+      if(!error) {
+        action(extras,'play',text('原版菜单','Game menu'),()=>start(id))
+        if(id!=='mental-omega') {
+          const maps=mapButton(store,settings.language)
+          if(id!=='ra2') maps.id='maps-'+id
+          extras.append(maps)
+        }
+      }
+      if(local) action(extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
+        try {
+          await local.select(id,await chooseDirectory(id))
+          render()
+        } catch(e) { if(e.name!=='AbortError') status.textContent=e.message }
+      },false)
+      panel.append(extras)
+      card.append(art,panel)
+      nav.append(cover,card)
+    }
+    showGame(selectedGame)
   }
   render()
 }

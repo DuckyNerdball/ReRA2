@@ -5,7 +5,7 @@ import {rangeMounts,warmCampaign} from './ranges.mjs'
 export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
 export const resolutions = ['800x600','1024x768','1280x720','1920x1080']
 export const defaults = {
-  language:'zh-CN',resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
+  language:'en',resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
   speed:3, scroll:3, keys:{stop:'S', guard:'G', deploy:'D', selectType:'T', home:'H'}
 }
 

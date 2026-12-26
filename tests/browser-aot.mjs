@@ -79,10 +79,18 @@ try {
       document.querySelector('form').requestSubmit()`)
     await until(()=>evaluate("!document.querySelector('dialog').open"))
   }
+  async function openGame() {
+    const card='nav > button[data-game="'+profile+'"]'
+    await click(await until(()=>evaluate(`(()=>{
+      const r=document.querySelector('${card}')?.getBoundingClientRect()
+      return r?.width && [r.left+r.width/2,r.top+r.height/2]
+    })()`)))
+  }
   async function roundTrip() {
+    await openGame()
     const start=Date.now()
     await click(await until(()=>evaluate(`(()=>{
-      const button=document.querySelectorAll('section button:first-of-type')[${profile==='yuri'?1:0}]
+      const button=document.querySelector('section:not([hidden]) .play')
       if(!button || button.disabled)return
       const r=button.getBoundingClientRect()
       return [r.left+r.width/2,r.top+r.height/2]
@@ -112,6 +120,8 @@ try {
     console.log('roundTripMs',Date.now()-start)
   }
   async function campaign() {
+    await openGame()
+    await evaluate("document.querySelector('section:not([hidden]) .campaign').click()")
     await until(()=>evaluate("!!document.querySelector('section label select')"))
     if (foreground) {
       await call('Page.bringToFront')
@@ -265,8 +275,29 @@ try {
     console.log({profile,mission,first:frames[0][0],last:frames.at(-1)[0],updates:frames.length,
       elapsed,updatesPerSecond:1000*(frames.length-1)/elapsed})
   }
-  if (mission) await campaign()
+  if (process.env.SKIRMISH==='1') {
+    await openGame()
+    await click(await evaluate(`(()=>{
+      const r=document.querySelector('section:not([hidden]) .skirmish').getBoundingClientRect()
+      return [r.left+r.width/2,r.top+r.height/2]
+    })()`))
+    await until(async()=>{
+      const [state,error]=await evaluate("[document.querySelector('main div')?.dataset.event,document.querySelector('main p')?.textContent]")
+      if(error) throw Error(error)
+      return state==='dialog:258'
+    },120)
+    console.log('Skirmish setup OK')
+  } else if (mission) await campaign()
   else await roundTrip()
+  const fit=await evaluate(`(()=>{
+    const c=document.querySelector('canvas'),r=c.getBoundingClientRect()
+    return [c.width,c.height,r.x,r.y,r.width,r.height,innerWidth,innerHeight]
+  })()`)
+  const [w,h,x,y,dw,dh,vw,vh]=fit
+  const scale=Math.min(vw/w,vh/h)
+  assert(Math.abs(dw-w*scale)<=1 && Math.abs(dh-h*scale)<=1 &&
+    Math.abs(x-(vw-dw)/2)<=1 && Math.abs(y-(vh-dh)/2)<=1,JSON.stringify(fit))
+  console.log('Viewport',fit.join(' '))
   if (process.env.REVISIT==='1') {
     await evaluate("window.firstVisit=true")
     await call('Page.reload',{ignoreCache:true})

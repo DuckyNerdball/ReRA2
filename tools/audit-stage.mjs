@@ -13,6 +13,12 @@ const versions=json('versions.json')
 const allowed=new Set(['env.invoke_viij','env.invoke_ii','env.invoke_vi','env.invoke_vii',
   'env._emscripten_throw_longjmp','wasi_snapshot_preview1.fd_close','wasi_snapshot_preview1.fd_write',
   'wasi_snapshot_preview1.fd_seek'])
+for (const game of ['ra2','yuri','mental-omega']) {
+  const name='cover-'+game+'.png'
+  const cover=read(name)
+  assert.equal(cover.subarray(0,8).toString('hex'),'89504e470d0a1a0a',name)
+  assert(cover.readUInt32BE(16)>0 && cover.readUInt32BE(20)>0,name)
+}
 const objects=new Set()
 let total=0,logical=0
 for (const game of ['ra2','yuri']) {
@@ -57,6 +63,11 @@ for (const game of ['ra2','yuri']) {
   assert.equal(new Set(campaign).size,campaign.length)
   assert(campaign.every(m=>campaigns[game].includes(m)))
   if (process.argv.includes('--all-openings')) assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())
+  if (process.argv.includes('--all-choices')) {
+    const prior=versions[game].previousOpenings
+    if(prior) assert(/^[a-f0-9]{64}$/.test(prior.wasm) && prior.wasm!==checks[game+'.wasm'])
+    assert.deepEqual([...campaign,...(prior?.missions??[])].sort(),[...campaigns[game]].sort())
+  }
   console.log(game,checks[game+'.wasm'],menu.mounts.length,'mounts',campaign.length,'openings')
 }
 for (const name of readdirSync(join(root,'objects'),{recursive:true})) {

@@ -165,7 +165,7 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
             build_profile(p,output,release,catalogue,index,include_video,evidence,traces,callback_base)
         if not index:
             raise ValueError('empty release')
-        for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs'))]:
+        for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
         write(output/'versions.json',index)
