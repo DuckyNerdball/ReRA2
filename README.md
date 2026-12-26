@@ -57,7 +57,7 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 
 在 Chrome 打开 [本机入口](http://127.0.0.1:8940/)，选择版本和战役。无需原版安装目录或运行时编译器。浏览器需要支持 WebAssembly 和 OPFS。停止服务可按 Ctrl+C。
 
-首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。本机已检测到 Mental Omega 3.3.0 和 3.3.6 补丁，当前运行时尚不支持 Ares。运行时默认等比铺满浏览器，F10 中可返回启动页。
+首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。本机扩展版通过编译进 Wasm 的 Ares 支持 [Mental Omega 3.3.6 战役和单电脑遭遇战](docs/omega-local.md)。未组装扩展的版本仅可浏览 MO 任务和地图。运行时默认等比铺满浏览器，F10 中可返回启动页。
 
 战役页通过 **Saved games（存档管理）** 选择存档并读取。战斗中按 **Esc** 释放鼠标并打开原版暂停菜单。点击 **Resume Mission** 会请求重新锁定鼠标。若浏览器拒绝锁定，可继续使用普通鼠标操作。**F10** 打开网页版设置。
 

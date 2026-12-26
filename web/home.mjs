@@ -257,8 +257,8 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       const playable=id==='mental-omega' && index[id]?.omega && !local
       const mo=id==='mental-omega' && !playable && index[id]?.inspection
       const diagnosis=mo && text(
-        `心灵终结 ${mo.version} 仅供浏览。网页版暂不支持 Ares，无法运行战役或遭遇战。重新导入地图无法解决。`,
-        `Mental Omega ${mo.version} is available for preview only. Campaign and skirmish require Ares support in the web player. Importing maps cannot enable it.`)
+        `心灵终结 ${mo.version} 仅供浏览。此版本未包含 Ares 扩展，无法运行战役或遭遇战。重新导入地图无法解决。`,
+        `Mental Omega ${mo.version} is available for preview only. This build does not include the Ares extension required for campaign and skirmish. Importing maps cannot enable it.`)
       const error=playable?'':diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
         missing?.length?(!local.roots.has(id)?text('请选择游戏的安装目录。','Select your game installation folder.'):
         text('缺少 '+missing.length+' 个文件','Missing '+missing.length+' files')):!run?text('缺少启动模块','Launch module unavailable'):'')
