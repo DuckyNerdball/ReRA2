@@ -112,10 +112,11 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const prefetch=!installations && profile.workingSet && campaign?.kind==='new' && campaign.game===id &&
       profile.campaign?.includes(campaign.mission) && !navigator.connection?.saveData &&
       !(navigator.deviceMemory<8)
+  const readRange=(url,start,size)=>fetch(url,{
+    signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
+  })
   const resources = installations ? installations.mount(id,signal) :
-    rangeMounts(config.menu,store,(url,start,size)=>fetch(url,{
-      signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
-    }),prefetch)
+    rangeMounts(config.menu,store,readRange,prefetch)
   if (prefetch) {
     const url=new URL('campaign/'+campaign.mission+'.json',new URL(profile.config,document.baseURI))
     request(url,signal).then(r=>r.json()).then(scene=>{
@@ -124,14 +125,20 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }).catch(()=>{}) // Optional hints. Normal demand reads report errors.
   }
   const game=id==='mental-omega'?'mo':id
+  const opening=!mods?.packs.some(p=>p.enabled) && !installations && campaign?.kind==='new' && campaign.game===id
+  const wasm=opening && config.campaignModules?.[campaign.mission] || config.wasm
   const [module,entries,overlay,settings] = await Promise.all([
-    request(config.wasm,signal).then(async response=>{
+    request(wasm,signal).then(async response=>{
       const mime=response.headers.get('Content-Type')?.split(';')[0].trim()
       return mime==='application/wasm' && WebAssembly.compileStreaming ?
         WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer())
     }),
     resources,sessionFiles(store,game),preferences(store)
   ])
+  if(opening && config.briefingMedia?.mission===campaign.mission) {
+    const {archive}=config.briefingMedia
+    entries.push(...rangeMounts(archive,store,readRange))
+  } else delete config.briefingMedia
   const files = new Files(game,entries,overlay)
   if (mods) await mountMods(files,store,id,mods)
   if (profile.saves) {

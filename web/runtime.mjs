@@ -3,7 +3,7 @@ import {mouseState,mouseMessage,mousePoint} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates} from './rgb565.mjs'
-import {menuDecoder} from './bink.mjs'
+import {menuDecoder,campaignPlayer} from './bink.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
@@ -302,6 +302,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   await prepareEngine(files,settings,signal)
   signal.throwIfAborted()
   display(container,session,signal,settings)
+  if(config.briefingMedia)session.decodeMenu=campaignPlayer(config.briefingMedia,container,signal,settings)
   const stopAudio=bindMedia(session,audioContext.take())
   const close=()=>{
     for (const clip of session.movies) clip.close()

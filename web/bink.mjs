@@ -158,3 +158,92 @@ export function menuDecoder(path,signal) {
     }
   }
 }
+
+// Play local conversions at the guest's BinkOpen, without entering its
+// uncompiled video drawing routines. Only full-screen clips block execution.
+export function campaignPlayer({size,clips},container,signal,settings) {
+  const canvas=container.querySelector('canvas')
+  let active
+  return async file=>{
+    if(await file.size()!==size)return
+    const path=clips[file.tell()]
+    if(!path)return
+    const url=new URL(path,document.baseURI)
+    if(url.origin!==location.origin)return
+    active?.()
+    const video=document.createElement('video')
+    video.playsInline=true
+    video.volume=settings.effects/100
+    const events=new AbortController()
+    const opts={signal:events.signal}
+    let resolve
+    const done=new Promise(r=>{resolve=r})
+    const observer=new ResizeObserver(place)
+    const close=active=()=>{
+      events.abort()
+      observer.disconnect()
+      video.pause()
+      video.remove()
+      video.removeAttribute('src')
+      video.load()
+      active=null
+      resolve()
+    }
+    function place(){
+      const r=canvas.getBoundingClientRect()
+      Object.assign(video.style,{width:140*r.width/canvas.width+'px',height:110*r.height/canvas.height+'px',
+        left:r.right-150*r.width/canvas.width+'px',top:r.top+26*r.height/canvas.height+'px'})
+    }
+    signal.throwIfAborted()
+    signal.addEventListener('abort',close,opts)
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)video.pause()
+      else if(video.isConnected)video.play().catch(close)
+    },opts)
+    video.addEventListener('ended',close,opts)
+    video.addEventListener('error',close,opts)
+    container.addEventListener('settings',e=>{video.volume=e.detail.effects/100},opts)
+    try {
+      const response=await fetch(url,{signal})
+      if(!response.ok)throw Error('Missing campaign clip')
+      const src=URL.createObjectURL(new Blob([await response.arrayBuffer()],{type:'video/mp4'}))
+      events.signal.addEventListener('abort',()=>URL.revokeObjectURL(src),{once:true})
+      video.src=src
+      const timer=setTimeout(close,10000)
+      events.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true})
+      const ready=new Promise(r=>video.addEventListener('loadedmetadata',r,opts))
+      await Promise.race([ready,done])
+      clearTimeout(timer)
+      if(events.signal.aborted)return
+      const radar=video.videoWidth===140 && video.videoHeight===110
+      video.dataset.clip=radar?'radar':'briefing'
+      video.style.cssText='position:fixed;z-index:4;background:black;inset:0;width:100%;height:100%;object-fit:contain'
+      if(radar){
+        video.style.pointerEvents='none'
+        observer.observe(canvas)
+        place()
+      }else{
+        video.addEventListener('click',close,opts)
+        window.addEventListener('keydown',e=>{
+          if(['Escape','Enter','Space'].includes(e.code)){
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            close()
+          }
+        },{...opts,capture:true})
+      }
+      container.append(video)
+      try {await video.play()} catch(e) {
+        if(e.name!=='NotAllowedError')throw e
+        video.muted=true
+        await video.play()
+        window.addEventListener('pointerdown',()=>{video.muted=false},{...opts,once:true})
+      }
+      if(!radar)await done
+    }catch(e){
+      if(!events.signal.aborted)close()
+      signal.throwIfAborted()
+      if(e.name!=='AbortError')console.warn('Campaign video skipped',e)
+    }
+  }
+}
