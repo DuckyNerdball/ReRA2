@@ -61,7 +61,19 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
         shutil.copyfile('web/mission-queue.mjs',queue)
         runtime=stage/'runtime.mjs'
         text=runtime.read_text()
-        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed','ground')}
+        army={key:os.environ.get('ARMY_'+key.upper())=='1' for key in ('burst','stream','adjacent','census','formation','placed','ground','roster')}
+        if os.environ.get('ARMY_FIXED_CLOCK')=='1':
+            # Match tests/startup.mjs. Use the same guest clock for both
+            # processes but independent dispatch counts. Leave wall time alone.
+            army['fixedClock']=True
+            for marker, extra in (
+                ('  async function processGuest({meta,image,code}) {', '    let dispatchIndex=0'),
+                ('      if (stats) stats.wasmMs+=performance.now()-begin',
+                 '      if(dispatchIndex++%32===0 || pc===0x20504)session.advanceClock()'),
+            ):
+                if text.count(marker)!=1:
+                    raise ValueError('unrecognized guest dispatch')
+                text=text.replace(marker,marker+'\n'+extra)
         if os.environ.get('ARMY_STEPS'):
             army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:

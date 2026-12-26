@@ -1,10 +1,12 @@
-"""Compare two fixed-clock SOV01T movement replays without touching live saves."""
+"""Compare two SOV01T movement replays without touching live saves."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -74,10 +76,40 @@ def replay(module, fixture, launcher, save):
         return run.stdout.splitlines()
 
 
+def chrome_pair(baseline, candidate, save, output, fixed_clock):
+    """Measure concurrent, isolated Chrome profiles on the same local site."""
+    output.mkdir(parents=True, exist_ok=False)
+    env = {k:v for k,v in os.environ.items() if not k.startswith(('ARMY_', 'OFFLINE_'))}
+    env.update(MISSION='sov01t.map', ARMY_SAVE=str(save.resolve(strict=True)), FOREGROUND='0')
+    if fixed_clock:
+        env['ARMY_FIXED_CLOCK'] = '1'
+    env.setdefault('TEST_STAGE', 'build/cloudflare/site')
+    for key in ('BURST', 'STREAM', 'FORMATION', 'PLACED', 'CENSUS', 'GROUND', 'ROSTER'):
+        env['ARMY_'+key] = '1'
+
+    def measure(item):
+        name, module = item
+        log = output/(name+'.log')
+        with TemporaryDirectory(dir=output) as tmp, log.open('x') as f:
+            root = Path(tmp).resolve()
+            (root/'meta.json').write_text('{"game":"ra2"}')
+            (root/'ra2.wasm').symlink_to(module.resolve(strict=True))
+            subprocess.run([sys.executable, '-B', 'tests/render-stage.py', root/'ra2.wasm', '1024x768'],
+                           cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, check=True)
+        return log.read_text().splitlines()
+
+    with ThreadPoolExecutor(2) as pool:
+        return list(pool.map(measure, [('base', baseline), ('candidate', candidate)]))
+
+
 def compare(left, right):
     a, b = snapshot(left), snapshot(right)
     if len(a) != len(b):
         raise ValueError("replays started orders at different steps")
+    for prefix in ('CLOCK ', 'START ', 'TARGETS ', 'CELLS 2 '):
+        recorded = [[row for row in lines if row.startswith(prefix)] for lines in (left, right)]
+        if recorded[0] != recorded[1]:
+            raise ValueError(f'different initial orders or unit counts: {recorded}')
     for step, (before, after) in enumerate(zip(a, b), 1):
         if before != after:
             raise ValueError(f'first roster mismatch at step {step}: {before} != {after}')
@@ -90,13 +122,27 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
-    parser.add_argument('--logs', action='store_true', help='compare existing startup logs')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--logs', action='store_true', help='compare existing Node or Chrome logs')
+    mode.add_argument('--chrome', type=Path, metavar='NEW_DIR',
+                      help='run both modules concurrently in Chrome and retain logs here')
+    parser.add_argument('--fixed-clock', action='store_true',
+                        help='use Node guest timing for Chrome determinism checks only')
     parser.add_argument('--fixture', type=Path, default=ROOT/'build/drag-ra2')
     parser.add_argument('--launcher', type=Path, default=ROOT/'build/source-wasm/ra2-launcher.wasm')
-    parser.add_argument('--save', type=Path, default=ROOT/'build/benchmarks/sov01t-placed.r2save')
+    parser.add_argument('--save', type=Path)
     args = parser.parse_args()
+    if args.fixed_clock and not args.chrome:
+        parser.error('--fixed-clock requires --chrome')
+    if not args.save:
+        fixture = 'zone' if args.chrome else 'placed'
+        args.save = ROOT/f'build/benchmarks/sov01t-{fixture}.r2save'
+
     def collect(path):
         if args.logs:
             return path.read_text().splitlines()
         return replay(path, args.fixture, args.launcher, args.save)
-    compare(collect(args.baseline), collect(args.candidate))
+    if args.chrome:
+        compare(*chrome_pair(args.baseline, args.candidate, args.save, args.chrome, args.fixed_clock))
+    else:
+        compare(collect(args.baseline), collect(args.candidate))

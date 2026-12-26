@@ -1,7 +1,7 @@
 // Only included in a disposable browser benchmark. Keep probe and launcher saves separate.
 import {Saves} from './saves.mjs'
 import {campaignRequest} from './campaign.mjs'
-import {movement} from './conscript-move.mjs'
+import {movement,roster} from './conscript-move.mjs'
 
 export async function restoreArmy(files,session,options) {
   const saved=new Saves(files.store,'ra2',{release:'probe',saves:{
@@ -14,8 +14,25 @@ export async function restoreArmy(files,session,options) {
   if(save!=='sov01t.sav')throw Error('Expected isolated SOV01 test save')
   files.saves=saved
   const results=window.army={lines:[],phases:{},slices:{},frame:0}
+  if(options.fixedClock){
+    let clock=0
+    session.now=()=>clock
+    session.delay=async ms=>{clock+=ms}
+    session.advanceClock=()=>{clock++}
+    results.lines.push(['CLOCK','fixed'])
+  }
   let move,start,edges={},prior={}
-  const loading={},steps=[]
+  const loading={},steps=[],snapshots=[]
+  // Match startup.mjs at the first observation of each tick. Hash immutable
+  // copies asynchronously so the guest never waits on Web Crypto.
+  function snapshot(host,frame){
+    const units=Array.from(roster(host),([id,{x,y}])=>[id,x,y])
+    const bytes=new TextEncoder().encode(JSON.stringify(units))
+    const count=units.length
+    return crypto.subtle.digest('SHA-256',bytes).then(hash=>[
+      'ROSTER',frame,count,Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+    ])
+  }
   let lastMs
   const sampled=new Set(options?.sampleSteps)
   let exits={},callers={}
@@ -55,7 +72,7 @@ export async function restoreArmy(files,session,options) {
     }
   }
   session.measureArmy=(host,x,pc,frame)=>{
-    if(results.done)return
+    if(results.done || results.timings)return
     if(!frame || frame>=100000){
       if(!results.frame && pc===0x20504){
         const key=x.last().toString(16)
@@ -97,10 +114,15 @@ export async function restoreArmy(files,session,options) {
     }
     results.frame=frame
     move??=movement(host,frame,10000,record,options)
+    if(options?.roster)snapshots.push(snapshot(host,frame))
     if(move(frame)){
       if(steps.length)record('SLOWEST_WASM_MS',JSON.stringify(steps.sort((a,b)=>b[1]-a[1]).slice(0,8)))
-      results.done=true
       results.timings={...session.timings}
+      if(!snapshots.length)results.done=true
+      else Promise.all(snapshots).then(rows=>{
+        results.lines.push(...rows)
+        results.done=true
+      }).catch(error=>{results.error=String(error);results.done=true})
     }
   }
   return campaignRequest('ra2',{save})

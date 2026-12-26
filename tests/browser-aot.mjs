@@ -341,7 +341,7 @@ try {
     if(process.env.ARMY_SAVE){
       let seen=0
       const result=await until(async()=>{
-        const [error,lines,done]=await evaluate(`[document.querySelector('main p')?.textContent ||
+        const [error,lines,done]=await evaluate(`[window.army?.error || document.querySelector('main p')?.textContent ||
           (!document.body.classList.contains('playing') && document.querySelector('[role=status]')?.textContent),
           window.army?.lines.slice(${seen})??[],window.army?.done]`)
         if(error && !error.startsWith('Loading '))throw Error(error)
