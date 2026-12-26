@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import (HOT, PATH_TRACES, army_blocks, trace_cases, region_cases,
-                        INFANTRY_PREFIX, INFANTRY_OCCUPANT, register_trace)
+                        INFANTRY_PREFIX, INFANTRY_OCCUPANT, INFANTRY_CELL,
+                        INFANTRY_NEXT, INFANTRY_END, register_trace)
 
 parts = {'path.cpp':sorted({pc for trace in PATH_TRACES for pc in trace})}
 hot = HOT | army_blocks(parts)
@@ -84,8 +85,13 @@ void test(){
 # Force a deviation at every position, including each distinct occurrence
 # of a repeated helper. Model stores outside the local register file too.
 source.append('#include <cstdint>')
-for index, trace in enumerate((INFANTRY_PREFIX, INFANTRY_OCCUPANT)):
-    function, case = register_trace(trace)
+routes = [(INFANTRY_PREFIX,), (INFANTRY_OCCUPANT,)]
+for n in (1, 3, 5):
+    routes.append((INFANTRY_PREFIX,) + (INFANTRY_CELL, INFANTRY_NEXT)*(n-1)
+                  + (INFANTRY_CELL, INFANTRY_END))
+for index, segments in enumerate(routes):
+    trace = sum(segments, ())
+    function, case = register_trace(segments[0], occupants=len(segments)>1)
     source.append(f'namespace infantry{index} {{')
     source.append('constexpr uint32_t path[]={' + ','.join(map(str,trace)) + ',0};')
     source.append("""
@@ -99,9 +105,11 @@ for index, trace in enumerate((INFANTRY_PREFIX, INFANTRY_OCCUPANT)):
         c->eip=calls==stop ? 1 : path[calls];
     }
     """)
-    for pc in sorted(set(trace)):
+    for pc in sorted(set(trace + INFANTRY_NEXT)):
         source.append(f'void hot_{pc:08x}(X86 *c) {{run(c,{pc});}}')
     source.append(function)
+    sizes = ','.join(str(len(segment)) for segment in segments)
+    source.append('constexpr unsigned sizes[]={' + sizes + '};')
     source.append(f'constexpr unsigned n={len(trace)};')
     source.append("""
     void test(){
@@ -118,7 +126,13 @@ for index, trace in enumerate((INFANTRY_PREFIX, INFANTRY_OCCUPANT)):
                 previous=cpu.eip;
                 run(&cpu,previous);
             }
-            const unsigned count=budget<n ? 1 : stop>n ? n : stop;
+            unsigned count=0;
+            for(unsigned size:sizes){
+                if(count+size>budget)break;
+                count+=size;
+            }
+            if(!count)count=1;
+            if(count>stop)count=stop;
             assert(calls==count && i==8192-budget+count);
             assert(previous==path[count-1] && cpu.eip==(count==stop?1:path[count]));
             assert(memory==count*(count+1)/2);
@@ -129,7 +143,7 @@ for index, trace in enumerate((INFANTRY_PREFIX, INFANTRY_OCCUPANT)):
         }
     }
     }""")
-source.append('int main(){region::test();infantry0::test();infantry1::test();'+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+source.append('int main(){region::test();'+''.join(f'infantry{i}::test();' for i in range(len(routes)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))

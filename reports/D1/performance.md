@@ -994,3 +994,27 @@ python3.11 -B tests/path-routes.py summary build/benchmarks/route-logs/candidate
 59,863 条完整样本包含 205 种路径，出现最多的三条分别有 241、93、190 个块，
 各出现 22,129、9,756、7,286 次。第 18 步移动峰值 4,094 人。诊断模块
 排空后为 0.249 步/秒，包含记录开销，不能作为发布性能。未启用结果缓存。
+
+### 跨占位单位的连续执行实验
+
+开发开关 `--path-queries` 现在从 0x503190 连续执行到占位单位循环。
+每段开始前检查时间片余量，每个块检查实际入口，保留所有写入。
+由 0x5038d2 返回循环，离开循环后在浮点比较 0x503959 前交还普通分派器。
+单测覆盖一、三、五个占位单位的所有中途退出和预算边界。
+
+```sh
+python3.11 -B tests/path-traces.py
+python3.11 -B tests/hot_blocks.py
+python3.11 -B tests/detach-miss.py
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/route-opt \
+  --target ra2 --development --path-queries -j 8
+python3.11 -B tests/army-compare.py build/benchmarks/infantry-reg/ra2.wasm \
+  build/benchmarks/route-opt/ra2.wasm --chrome build/benchmarks/route-fixed --fixed-clock
+```
+
+基准为之前保留的 infantry-reg 开发模块（SHA-256 前缀 b4272674），候选为
+673ecb47。两个独立 Chrome 实例并行回放，使用固定游戏时钟。110 步存活单位
+编号和位置摘要一致，单步移动峰值均为 4,094 人，累计均有 6,318 人移动。
+排空后 108 步墙钟分别为 907.79 和 903.51 秒（0.1190 和 0.1195 步/秒），
+Wasm 计时为 234.23 和 229.54 秒。补充计时前，无法归因剩余约 670 秒。
+单次差异不足以证明稳定收益，保持为开发选项。没有达到 30 步/秒。

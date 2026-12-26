@@ -390,23 +390,38 @@ INFANTRY_OCCUPANT = ARMY_TRACES[0] + (
 
 # These translations use only GPRs, EIP and arithmetic flags. Recheck the
 # bodies before using a partial register file. Guest stores remain immediate.
-INFANTRY_PCS = set(INFANTRY_PREFIX + INFANTRY_OCCUPANT)
-INFANTRY_DIGEST = '638aa257d06a9c2d1792e17cd446ed775aeceb2de681e684d0099c17eaeddc88'
+INFANTRY_CELL = INFANTRY_OCCUPANT + (0x5038cb,)
+INFANTRY_NEXT = (0x5038d2,)
+# Stop before the floating-point comparison at 0x503959.
+INFANTRY_END = (0x503947, 0x503951)
+INFANTRY_PCS = set(INFANTRY_PREFIX + INFANTRY_CELL + INFANTRY_NEXT + INFANTRY_END)
+INFANTRY_DIGEST = '9ef2b4033fb735fe281ff731a04408ceb0e637edeb76e5990ec5d710420b4317'
 
 
-def register_trace(trace):
-    # A separate function gives LLVM a non-escaping local register file
-    # and a single exit. Never reuse state from a previous cell or call.
+def register_trace(trace, occupants=False):
+    # Keep registers live through the occupant list. Every segment has
+    # a fixed upper bound, including when a guest list contains a cycle.
     name = f'infantry_{trace[0]:08x}'
-    lines = [f'static __attribute__((noinline)) int {name}(X86 *state, uint32_t &last) {{',
+    lines = [f'static __attribute__((noinline)) int {name}(X86 *state, uint32_t &last, int budget) {{',
              'X86 local;', 'constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
-             '__builtin_memcpy(&local,state,bytes);', 'int count;']
-    for i, pc in enumerate(trace):
-        lines.append(f'hot_{pc:08x}(&local); last={pc}; count={i+1};')
-        if i+1 < len(trace):
-            lines.append(f'if(local.eip!={trace[i+1]}) goto done;')
+             '__builtin_memcpy(&local,state,bytes);', 'int count=0;']
+
+    def segment(pcs):
+        lines.append(f'if(count+{len(pcs)}>budget) goto done;')
+        for pc in pcs:
+            lines.append(f'if(local.eip!={pc}) goto done;')
+            lines.append(f'hot_{pc:08x}(&local); last={pc}; ++count;')
+
+    segment(trace)
+    if occupants:
+        lines.append('for(;;) {')
+        segment(INFANTRY_CELL)
+        lines.append(f'if(local.eip!={INFANTRY_NEXT[0]}) break;')
+        segment(INFANTRY_NEXT)
+        lines.append('}')
+        segment(INFANTRY_END)
     lines.extend(['done:', '__builtin_memcpy(state,&local,bytes);', 'return count;', '}'])
-    case = f'if(i<={8192-len(trace)}) {{i+={name}(&cpu,previous)-1; continue;}}'
+    case = f'if(i<={8192-len(trace)}) {{i+={name}(&cpu,previous,8192-i)-1; continue;}}'
     return '\n'.join(lines), case
 
 
@@ -544,7 +559,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if sha256(source.encode()).hexdigest() != INFANTRY_DIGEST:
             raise ValueError('changed infantry register trace')
         for trace in (INFANTRY_PREFIX, INFANTRY_OCCUPANT):
-            function, case = register_trace(trace)
+            function, case = register_trace(trace, occupants=trace == INFANTRY_PREFIX)
             functions.append(function)
             cases.insert(cases.index(f'case {trace[0]}: L{trace[0]}:')+1, case)
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
