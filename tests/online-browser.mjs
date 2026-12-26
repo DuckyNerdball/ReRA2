@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {runChrome} from './rtc-chrome.mjs'
 const {Miniflare}=createRequire(import.meta.url)('miniflare')
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
-const modules=Object.fromEntries(['online-room','online-link','data-channel','protocol'].map(
+const modules=Object.fromEntries(['online-room','online-link','match-session','data-channel','protocol'].map(
   name=>['/'+name+'.mjs',read('web/'+name+'.mjs')]))
 const mf=new Miniflare({
   cf:false,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
@@ -20,9 +20,10 @@ const mf=new Miniflare({
 })
 async function run() {
   const {onlineRoom,listRooms}=await import('/online-room.mjs')
-  const {encode,decode}=await import('/protocol.mjs')
+  const {matchSession}=await import('/match-session.mjs')
   const build='b'.repeat(64),map='a'.repeat(64),game='yuri'
-  const states=[],clients=[],messages=[],opened=new Set()
+  const states=[],clients=[],sessions=[],history=[[],[],[]],opened=new Set()
+  const config={game,build,map,rules:map,mods:[],players:['p0','p1','p2'],seed:9,first:1,delay:1}
   let failure
   async function until(check,phase) {
     for(let i=0;i<300;i++) {
@@ -35,13 +36,18 @@ async function run() {
   function join(i,session) {
     clients.push(onlineRoom({game,build,name:'p'+i,map,session,
       openPeer:()=>new RTCPeerConnection({iceServers:[]}),
-      onRoom:m=>states[i]=m,onEnd:r=>{failure=r},
-      onState:(state,seat)=>{if(state==='open')opened.add(i+'-'+seat);else if(state!=='connecting')failure=state},
-      receive:(bytes,from)=>{
-        const m=decode(bytes)
-        if(from!==m.seat||m.scope.session!==states[i].scope.session)failure='wrong route'
-        messages.push([i,from,m.body.frame])
-      }
+      onRoom:m=>{
+        states[i]=m
+        if(m.op==='start')sessions[i]=matchSession(m,config,{
+          send:(to,bytes)=>clients[i].send(to,bytes),
+          onStart:()=>{},onError:e=>{failure=e.message},apply:body=>history[i].push(body)
+        })
+      },onEnd:r=>{failure=r},
+      onState:(state,seat)=>{
+        if(state==='open')opened.add(i+'-'+seat)
+        sessions[i]?.state(state,seat)
+      },
+      receive:(bytes,from)=>sessions[i].receive(bytes,from)
     }))
   }
   try {
@@ -55,18 +61,22 @@ async function run() {
     await until(()=>states.every(m=>m.players.every(p=>p.ready)),'ready')
     clients[0].start()
     await until(()=>opened.size===4,'open')
-    for(let frame=0;frame<32;frame++)for(const [seat,to] of [[0,1],[0,2],[1,0],[2,0]]) {
-      const bytes=encode({v:1,type:'digest',scope:states[seat].scope,seat,body:{frame,hash:map}})
-      if(!clients[seat].send(to,bytes))throw Error('send')
+    await until(()=>sessions.every(s=>s.phase==='playing'),'agreement')
+    for(let frame=1;frame<=32;frame++) {
+      if(!sessions[1].submit(frame,[])||!sessions[0].submit(frame,[]))throw Error('submit')
+      if(sessions[0].submit(frame,[]))throw Error('duplicate')
+      if(frame===1) {
+        await new Promise(r=>setTimeout(r,50))
+        if(sessions.some(s=>s.frame!==1))throw Error('missing input')
+      }
+      if(!sessions[2].submit(frame,[{op:'move',unit:3,target:frame}]))throw Error('guest')
+      await until(()=>sessions.every(s=>s.frame===frame+1),'advance')
     }
-    await until(()=>messages.length===128,'receive')
-    for(const key of opened) {
-      const frames=messages.filter(([i,from])=>key===i+'-'+from).map(m=>m[2])
-      if(frames.length!==32||frames.some((frame,i)=>frame!==i))throw Error('ordering')
-    }
+    if(history.some(h=>h.length!==32||JSON.stringify(h)!==JSON.stringify(history[0])||
+      h.some((b,i)=>b.frame!==i+1||b.inputs[2].commands[0].target!==i+1)))throw Error('replay')
     const stats=(await Promise.all(clients.map(c=>c.stats()))).flat()
     if(!stats.every(s=>s.localType==='host'&&s.remoteType==='host'))throw Error('path')
-    return {peers:clients.length,endpoints:stats.length,ordered:messages.length}
+    return {peers:clients.length,endpoints:stats.length,batches:history.map(h=>h.length)}
   } finally {clients.forEach(c=>c.close())}
 }
 try {console.log(await runChrome('('+run+')()',(await mf.ready).href))}
