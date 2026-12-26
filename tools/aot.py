@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -165,6 +165,12 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
                 hot = hot | army_blocks(parts)
             specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot)
             src = Path(tmp)
+        if profile_edges:
+            if not fast_army:
+                raise ValueError('edge profiling requires --fast-army')
+            exports = exports + ['nextPC']
+            with main.open('a') as output:
+                output.write('\nextern "C" uint32_t nextPC() { return cpu.eip; }\n')
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         if peer:
             meta = json.loads((dest/'meta.json').read_bytes())
@@ -272,6 +278,7 @@ def main():
     parser.add_argument('--merge',type=Path,action='append',default=[],
                         help='additional matching trusted main-program trace or cache directory')
     parser.add_argument('--fast-ra2',action='store_true',help='inline frequently executed RA2 guest blocks')
+    parser.add_argument('--profile-edges', action='store_true', help='export nextPC for army slice sampling')
     parser.add_argument('--fast-army',action='store_true',help='RA2 static arena with SOV01T crowd and draw loops')
     parser.add_argument('--fast-yuri',action='store_true',help='inline Yuri pixel loops with a static guest arena')
     parser.add_argument('--static-arena',action='store_true',help='experiment with a fixed main guest arena and direct code lookup')
@@ -279,6 +286,8 @@ def main():
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
     args = parser.parse_args()
+    if args.profile_edges and not args.fast_army:
+        parser.error('--profile-edges requires --fast-army')
     out = args.output.resolve()
     if args.trace_only and (args.rebuild or args.merge):
         parser.error('--trace-only needs a single --capture or --cache source')
@@ -302,7 +311,7 @@ def main():
     for sub in ('launcher',''):
         compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub,args.fast_ra2 and not sub,
                       static_arena=(args.static_arena or args.fast_yuri) and not sub,fast_yuri=args.fast_yuri and not sub,
-                      fast_army=args.fast_army and not sub)
+                      fast_army=args.fast_army and not sub, profile_edges=args.profile_edges and not sub)
 
 
 def prepare(cache,out,extra=()):
