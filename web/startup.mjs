@@ -121,15 +121,6 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   // saved defaults and the newly inserted player before scenario setup.
   let localPlayer
   async function invoke(name) {
-    if(localPlayer && get(0xa8da84)===1) {
-      const player=get(get(0xa8da78))
-      if(!player || get(player+0x53)!==localPlayer.country) throw Error('Unexpected player registration')
-      put(0xa8b39c,localPlayer.position)
-      put(0xa8b3a4,localPlayer.team)
-      put(player+0x5b,localPlayer.position)
-      put(player+0x63,localPlayer.team)
-      localPlayer=null
-    }
     const t=pool.current
     switch (name) {
     // No import to execute. The wrapper still forces a thread switch.
@@ -759,10 +750,6 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       if (arg(0)===0x20600) return x.reply(1,1)
       if (arg(0)!==server?.base) throw Error('module handle')
       return x.reply(1,1)
-    case 'kernel32.dll!InterlockedIncrement':
-    case 'kernel32.dll!InterlockedDecrement':
-      put(arg(0),get(arg(0))+(name.endsWith('Increment')?1:-1))
-      return x.reply(get(arg(0)),1)
     case 'ole32.dll!OleRun': {
       const iid = alloc(20)
       mem.set([0x26,1,0,0,0,0,0,0,192,0,0,0,0,0,0,70],iid)
@@ -889,7 +876,25 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   }
   async function dispatch(name) {
     while (session.foreground) await session.foreground
-    await invoke(name)
+    if(localPlayer && get(0xa8da84)===1) {
+      const player=get(get(0xa8da78))
+      if(!player || get(player+0x53)!==localPlayer.country) throw Error('Unexpected player registration')
+      put(0xa8b39c,localPlayer.position)
+      put(0xa8b3a4,localPlayer.team)
+      put(player+0x5b,localPlayer.position)
+      put(player+0x63,localPlayer.team)
+      localPlayer=null
+    }
+    // These synchronous imports dominate surface polling. Keep the same
+    // validation, stdcall reply and thread quantum without nested promises.
+    if (name==='DDS!24') {
+      if (!dd.surfaces.has(arg(0))) throw Error('invalid IDirectDrawSurface')
+      x.reply(0,1)
+    } else if (name==='kernel32.dll!InterlockedIncrement' || name==='kernel32.dll!InterlockedDecrement') {
+      const address=arg(0)
+      put(address,get(address)+(name.endsWith('Increment')?1:-1))
+      x.reply(get(address),1)
+    } else await invoke(name)
     await pool.schedule(name==='host!slice')
   }
   return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {

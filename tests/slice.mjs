@@ -31,3 +31,47 @@ await pending
 await host.invoke(slice)
 assert.deepEqual(selected,[0,1,0,1])
 assert.equal(replies.length,1)
+
+// Frequent synchronous imports still honor suspension and the 32-call quantum.
+const address=0x4000
+host.put(x.stack()+4,address)
+await assert.rejects(host.invoke('DDS!24'),/invalid IDirectDrawSurface/)
+host.dd.surfaces.set(address,{})
+session.foreground=new Promise(resolve=>{resume=resolve})
+const query=host.invoke('DDS!24')
+await Promise.resolve()
+assert.equal(replies.length,1)
+session.foreground=null
+resume()
+await query
+assert.deepEqual(replies.at(-1),[0,1])
+host.put(address,0xffffffff)
+await host.invoke('kernel32.dll!InterlockedIncrement')
+assert.equal(host.get(address),0)
+assert.deepEqual(replies.at(-1),[0,1])
+await host.invoke('kernel32.dll!InterlockedDecrement')
+assert.equal(host.get(address),0xffffffff)
+assert.deepEqual(replies.at(-1),[0xffffffff,1])
+for (let i=3;i<31;i++) await host.invoke('DDS!24')
+assert.deepEqual(selected,[0,1,0,1])
+await host.invoke('DDS!24')
+assert.deepEqual(selected,[0,1,0,1,0])
+assert.equal(replies.length,33)
+
+// Optional import-only measurement. Exclude thread setup and array growth.
+if (process.env.MEASURE_SURFACE) {
+  let calls=0,rotations=0
+  x.selectThread=()=>{rotations++}
+  x.reply=()=>{calls++}
+  const start=performance.now()
+  for (let i=0;i<50000;i++) {
+    for (let j=0;j<7;j++) await host.invoke('DDS!24')
+    await host.invoke('kernel32.dll!InterlockedIncrement')
+    await host.invoke('kernel32.dll!InterlockedDecrement')
+  }
+  const ms=performance.now()-start
+  assert.equal(calls,450000)
+  assert.equal(rotations,14062)
+  assert.equal(host.get(address),0xffffffff)
+  console.log({calls,rotations,ms})
+}
