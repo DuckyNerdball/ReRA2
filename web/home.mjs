@@ -1,3 +1,5 @@
+import {openMods} from './mod-ui.mjs'
+import {applyMods,readMods,modProfile} from './mods.mjs'
 import {openSkirmish} from './skirmish-ui.mjs'
 import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
@@ -14,6 +16,16 @@ export async function home({index,store,run,chooseDirectory}) {
   let selectedLanguage
   const text=(zh,en)=>settings.language==='en'?en:zh
   let settings = validate(await preferences(store))
+  const mods={},profiles={},modErrors={}
+  async function refreshMods(id,state) {
+    mods[id]=state
+    try {
+      profiles[id]=await modProfile(index[id],state)
+      delete modErrors[id]
+    } catch(e) {modErrors[id]=e.message}
+  }
+  for(const id of ['ra2','yuri']) if(index[id]?.config && index[id].saves)
+    await refreshMods(id,await readMods(store,id))
   let active,screenWarning=''
   async function fullscreen(enabled,language=settings.language) {
     screenWarning=''
@@ -116,6 +128,7 @@ export async function home({index,store,run,chooseDirectory}) {
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
   async function start(id,campaign) {
+    if(modErrors[id]) {status.textContent=modErrors[id];return}
     const screen=fullscreen(settings.fullscreen)
     active?.controller.abort()
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
@@ -131,7 +144,7 @@ export async function home({index,store,run,chooseDirectory}) {
       session.container.dataset.loading=text('正在载入战场','Loading battlefield')+' · '+names[id]
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
-      session.config = await launch({id,campaign,index,store,installations:local,signal,run,
+      session.config = await launch({id,campaign,index,store,mods:mods[id],installations:local,signal,run,
         options:()=>{if (!signal.aborted) options()},container:session.container})
       await screen
       if (!signal.aborted) apply(session)
@@ -218,7 +231,7 @@ export async function home({index,store,run,chooseDirectory}) {
       const available=[...campaign,...(previousOpenings?.missions??[])]
       if (!error) {
         campaignUI(missions,id,available,start,settings.language)
-        if(index[id].saves) saveUI(missions,id,index[id],store,start,settings.language)
+        if(profiles[id]?.saves && !modErrors[id]) saveUI(missions,id,profiles[id],store,start,settings.language)
       }
       const select=missions.querySelector('select')
       if(select && selected.get(id)) select.value=selected.get(id)
@@ -236,6 +249,16 @@ export async function home({index,store,run,chooseDirectory}) {
       if(!error) {
         action(extras,'play',text('原版菜单','Game menu'),()=>start(id))
         if(id!=='mental-omega') {
+          if(mods[id]) {
+            const count=mods[id].packs.filter(p=>p.enabled).length
+            action(extras,'mods',text('模组','Mods')+(count?' · '+count:''),()=>{
+              openMods(id,settings.language,mods[id],async(next,blobs)=>{
+                await refreshMods(id,await applyMods(store,id,index[id],next,blobs))
+                render()
+              })
+            })
+            if(modErrors[id]) panel.append(element('p','',modErrors[id]))
+          }
           const maps=mapButton(store,settings.language)
           if(id!=='ra2') maps.id='maps-'+id
           extras.append(maps)

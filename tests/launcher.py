@@ -169,6 +169,25 @@ chinese.click()
 form.requestSubmit()
 await until(()=>document.documentElement.lang==='zh-CN' && !one('dialog').open)
 check(button(one('nav'),'原版菜单') && button(one('nav'),'自制地图'))
+one('nav .mods').click()
+const modDialog=one('dialog.resource-mods')
+for(const name of ['First','Second']) {
+  const data=new DataTransfer()
+  data.items.add(new File([JSON.stringify({name,version:'1',game:'ra2'})],'mod.json'))
+  data.items.add(new File([name],'RULES.INI'))
+  const input=modDialog.querySelector('input[type=file]')
+  input.files=data.files
+  await input.onchange()
+}
+check(modDialog.querySelector('.warning').textContent.includes('rules.ini'))
+modDialog.querySelector('button[title="上移"]:enabled').click()
+modDialog.querySelector('.apply').click()
+await until(()=>!modDialog.open)
+check(one('nav .mods').textContent.endsWith('2'))
+one('nav .play').click()
+await until(()=>sessions.at(-1)?.files?.modPaths?.has('rules.ini'))
+check(await sessions.at(-1).files.base.get('rules.ini').text()==='First')
+check(sessions.at(-1).files.saves.info.mod==='Second 1 + First 1')
 await report("OK")
 """.encode()
 page = (web/'index.html').read_bytes().split(b'try {')[0] + b"""
@@ -182,7 +201,7 @@ try {
 </script></html>
 """
 files = {'/':page, **{'/'+f:(web/f).read_bytes() for f in
-                      ['home.mjs','lobby.mjs','skirmish-ui.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
+                      ['home.mjs','mod-ui.mjs','mods.mjs','lobby.mjs','skirmish-ui.mjs','skirmish.mjs','battle-maps.mjs','save-ui.mjs','saves.mjs','compound.mjs','campaign-ui.mjs','campaign.mjs','map-dialog.mjs','maps.mjs','launcher.mjs','files.mjs','ranges.mjs']}}
 
 files.update({'/'+p.name:p.read_bytes() for p in web.glob('cover-*.png')})
 

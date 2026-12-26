@@ -52,6 +52,7 @@ else if (ra2) {
   const updated=source.replace(intro,video?'$1yes':'$1no')
   await (await files.open('ra2.ini','w')).write(Buffer.from(updated,'latin1'))
 }
+const modCheck=process.env.MOD_TEST && await (await import('./mod-fixture.mjs')).installFixture(game,files,process.env.MOD_TEST)
 let tick = 0
 const events = [], screens=new Set()
 let frames = 0, nonzero = false, action=0, pendingClick
@@ -74,6 +75,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
     }
   },
   onDialog(box,post) {
+    if (box.resourceId===258) modCheck?.(box)
     if (scripted) {
       if (box.resourceId===226) session.menu=true
       return

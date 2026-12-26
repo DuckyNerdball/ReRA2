@@ -67,12 +67,13 @@ export class Files {
     const id = this.prefix + k
     if (!['r','r+','w'].includes(mode)) throw Error('invalid mode')
     if (mode !== 'r' && !/\.(ini|sav)$/.test(k)) throw Error('read only')
+    if(this.modPaths?.has(k) && mode!=='r') throw Error('read only')
     const managed=this.saves && k.endsWith('.sav')
     if (managed && mode!=='r') throw Error('read only')
     const snapshot=managed ? (await this.saves.read(k)).raw : null
     if (mode === 'w') await this.store.put(id, new Blob())
     const store = this.store
-    const current = async () => snapshot ?? (await store.get(id)) ?? this.base.get(k)
+    const current = async () => this.modPaths?.has(k) ? this.base.get(k) : snapshot ?? (await store.get(id)) ?? this.base.get(k)
     const initial = await current()
     if (!initial) throw Error('file missing')
     const stable = !/\.(ini|sav)$/.test(k)

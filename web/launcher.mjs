@@ -1,3 +1,4 @@
+import {mountMods,modProfile} from './mods.mjs'
 import {Files, key, preferences, sessionFiles} from './files.mjs'
 import {Saves} from './saves.mjs'
 import {rangeMounts,warmCampaign} from './ranges.mjs'
@@ -99,7 +100,7 @@ async function request(url,signal) {
   return response
 }
 
-export async function launch({id,index,store,installations,signal,run,options,container,campaign}) {
+export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods}) {
   const profile = index[id]
   if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
   const audioContext = run.prepareAudio?.(signal)
@@ -130,11 +131,12 @@ export async function launch({id,index,store,installations,signal,run,options,co
     resources,sessionFiles(store,game),preferences(store)
   ])
   const files = new Files(game,entries,overlay)
+  if (mods) await mountMods(files,store,id,mods)
   if (profile.saves) {
     if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
         config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
       throw Error('存档版本索引不匹配')
-    files.saves=new Saves(store,id,profile)
+    files.saves=new Saves(store,id,mods?await modProfile(profile,mods):profile)
     files.onSaveError=e=>{
       if (!signal.aborted) container.dispatchEvent(new CustomEvent('saveerror',{detail:e.message}))
     }

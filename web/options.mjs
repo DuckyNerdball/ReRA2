@@ -38,8 +38,8 @@ export async function prepareEngine(files,settings,signal) {
   // Only the per-launch mount changes. The pinned loose strings are English,
   // and the retail language archives contain the Traditional Chinese tables.
   if (settings.language==='zh-CN') {
-    if (files.prefix==='ra2/' && files.base.has('language.mix')) files.base.delete('ra2.csf')
-    if (files.prefix==='yuri/' && files.base.has('langmd.mix')) files.base.delete('ra2md.csf')
+    if (files.prefix==='ra2/' && !files.modPaths?.has('ra2.csf') && files.base.has('language.mix')) files.base.delete('ra2.csf')
+    if (files.prefix==='yuri/' && !files.modPaths?.has('ra2md.csf') && files.base.has('langmd.mix')) files.base.delete('ra2md.csf')
   }
   const path=files.prefix==='ra2/'?'ra2.ini':'ra2md.ini'
   const key=files.prefix+path
