@@ -819,3 +819,25 @@ python3.11 -B tests/compare-draw.py build/drag-yuri "$d/yuri.wasm" --redraw all0
 的时钟、下一对象编号、场景随机数表、步兵、车辆、建筑和工厂观察值均与基线一致。
 present 可重复，不用于计算可见 FPS。覆盖范围限于任务开场与上述字段，未覆盖
 浏览器实际线程交错、玩家操作或联机。正式构建仍未启用额外绘制。
+
+### 在浏览器刷新回调逐像素比较最终画面
+
+`node tests/paint-diff-test.mjs` 覆盖帧间还原、分离脏区、重复采样和分辨率切换。
+在上一节的开发版 yuri.wasm 旁写入测试用 meta.json（游戏标识 yuri），设置
+`PIXEL_RAF=1 GAME=yuri REDRAW=0 DIRTY=0 python3.11 -B tests/render-stage.py build/benchmarks/draw-state/yuri.wasm 1920x1080`，
+再以 REDRAW=1 对照。测试代码合并 putImageData 的更新区域，逐像素比较刷新
+回调时的 RGBA 缓冲与上次采样。每个像素只计一次。首样本不计，未读取 GPU。
+该开关有额外 CPU 开销。以下用 PIXEL_RAF 的 distinctPerSecond，旧 TIMING 字段
+只反映两次回调之间提交过更新，不保证最终画面不同。
+
+ALL07SMD，速度 4，无头 Chrome 约 60 Hz，每组约 12 秒，单次采样。
+
+| 额外绘制 | 模拟步/秒 | 有像素变化/秒 | 变化超过 4096 像素/秒 | 帧间完全还原次数 |
+| --- | ---: | ---: | ---: | ---: |
+| 关 | 31.06 | 31.96 | 19.53 | 0 |
+| 开 | 31.12 | 55.17 | 19.99 | 0 |
+
+4096 取自 64×64 的面积，仅用来区分变化规模。不能识别单位、动画或光标。
+新增变化主要集中在小面积，原来的脏矩形跨度不代表变化像素数。额外绘制中
+248/655 次返回用时超过 8.33 ms。此测试没有测量显示器实际扫描输出，未验收
+前台 120 FPS，未更改正式模块。

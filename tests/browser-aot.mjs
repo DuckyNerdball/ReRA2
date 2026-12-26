@@ -1,5 +1,6 @@
 // Start tools/serve-aot.py separately. The temporary browser never uses a personal profile.
 import assert from 'node:assert/strict'
+import {paintDiff} from './paint-diff.mjs'
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -255,6 +256,7 @@ try {
     }
     const duration=Number(process.env.SAMPLE_MS??0)
     assert(Number.isSafeInteger(duration) && duration>=0 && duration<=240000)
+    const exact=Boolean(duration && process.env.PIXEL_RAF==='1')
     const profiling=duration && process.env.PROFILE==='1'
     if(profiling) await call('Profiler.enable')
     await evaluate(`window.framesSeen=[]
@@ -263,8 +265,20 @@ try {
       for(const evt of ['blur','visibilitychange']) window.addEventListener(evt,()=>{
         if(framesSeen.length && (!document.hasFocus() || document.hidden)) window.focusLost=true
       })
+      const diff=${exact} && (${paintDiff})()
+      if(diff){
+        const proto=CanvasRenderingContext2D.prototype,put=proto.putImageData
+        proto.putImageData=function(...args){
+          const result=put.apply(this,args)
+          if(this.canvas.tabIndex===0 && this.canvas.isConnected && args.length===7){
+            const [image,,,x,y,w,h]=args
+            diff.update(image,x,y,w,h)
+          }
+          return result
+        }
+      }
       function observePaint(t) {
-        if(framesSeen.length) paintSamples.push([framesSeen.length,t])
+        if(framesSeen.length) paintSamples.push([framesSeen.length,t,diff && diff.sample()])
         requestAnimationFrame(observePaint)
       }
       if(${duration}) requestAnimationFrame(observePaint)
@@ -467,6 +481,14 @@ try {
       const visible=await evaluate('[!document.hidden && document.hasFocus() && !window.focusLost,screen.width,screen.height,devicePixelRatio]')
       if(foreground) assert(visible[0],'lost foreground focus, discard timing')
       const sampled=paints.filter(([i,t])=>i>start && t>=frames[0][1] && t<=frames.at(-1)[1])
+      if(exact){
+        const counts=sampled.slice(1).map(row=>row[2])
+        assert(counts.some(n=>n>0),'No distinct primary pixels at rAF')
+        const distinct=counts.filter(n=>n>0).length
+        const reverted=sampled.slice(1).filter(([i,,n],j)=>i!==sampled[j][0] && n===0).length
+        console.log('PIXEL_RAF',JSON.stringify({distinct,reverted,elapsed,
+          distinctPerSecond:distinct*1000/elapsed,over4096PerSecond:counts.filter(n=>n>4096).length*1000/elapsed}))
+      }
       const changes=new Set(sampled.map(([i])=>i))
       const intervals=sampled.slice(1).map(([,t],i)=>t-sampled[i][1]).sort((a,b)=>a-b)
       const median=intervals[Math.floor(intervals.length/2)]
