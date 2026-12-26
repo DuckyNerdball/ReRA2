@@ -294,7 +294,11 @@ async function execute({parent,child},session,files,signal) {
     const x=(await WebAssembly.instantiate(code,{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}})).exports
     x._initialize?.()
     if(x.rgbaBuffer)session.displayModule=x
-    const host=startup(x,meta,image,files,session)
+    const host=startup(x,meta,image,meta.launcher && session.omega?session.omega.launcher:files,session)
+    if(session.omega && !meta.launcher){
+      const {attachOmega}=await import('./omega-runtime.mjs')
+      await attachOmega(x,host,meta,session.omega,session.now)
+    }
     session.desktops.set(meta.launcher?1:2,host.ui)
     const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
     if(!meta.launcher)session.inBattle=()=>{
@@ -470,7 +474,13 @@ export async function run({id,config,audioContext,module,files,container,signal,
   if (id==='yuri' && config.menuClip && !files.modPaths?.has('langmd.mix')) {
     session.decodeMenu=menuDecoder(config.menuClip,signal)
   }
-  if (campaign) await installCampaign(files,session,campaign)
+  if(config.omega){
+    session.omega=config.omega
+    if(campaign.kind==='new')session.battle={slot:'ALL1',difficulty:campaign.difficulty}
+    else session.match={game:'yuri',kind:'skirmish',omega:true,map:campaign.map,mode:1,
+      speed:settings.speed,credits:10000,units:5,shortGame:true,crates:false,superWeapons:false,redeploy:true,
+      players:session.omega.players}
+  }else if(campaign)await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)
   signal.throwIfAborted()
   display(container,session,signal,settings)

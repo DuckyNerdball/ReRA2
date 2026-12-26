@@ -254,11 +254,12 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       const panel=element('div','panel')
       panel.append(element('h2','',title))
       const missing=local?.missing(id)
-      const mo=id==='mental-omega' && index[id]?.inspection
+      const playable=id==='mental-omega' && index[id]?.omega && !local
+      const mo=id==='mental-omega' && !playable && index[id]?.inspection
       const diagnosis=mo && text(
         `心灵终结 ${mo.version} 仅供浏览。网页版暂不支持 Ares，无法运行战役或遭遇战。重新导入地图无法解决。`,
         `Mental Omega ${mo.version} is available for preview only. Campaign and skirmish require Ares support in the web player. Importing maps cannot enable it.`)
-      const error=diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
+      const error=playable?'':diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
         missing?.length?(!local.roots.has(id)?text('请选择游戏的安装目录。','Select your game installation folder.'):
         text('缺少 '+missing.length+' 个文件','Missing '+missing.length+' files')):!run?text('缺少启动模块','Launch module unavailable'):'')
       const info=element('p','',error)
@@ -290,7 +291,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         screen.list.focus()
       },!screen)
       action(panel,'mode skirmish',mo?text('遭遇战地图','Skirmish maps'):text('遭遇战','Skirmish'),()=>{
-        if(id==='mental-omega')omegaMaps(catalog,settings.language,error)
+        if(id==='mental-omega')omegaMaps(catalog,settings.language,error,playable?start:null)
         else openSkirmish(id,settings.language,settings.speed,start)
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const startMatch=(campaign,bind)=>{

@@ -21,7 +21,7 @@ export function campaignUI(game,title,profile,available,start,language,reason) {
   if(!entries.length)return
   const dialog=el('dialog','missions')
   dialog.dataset.game=game
-  const preview=game==='mental-omega'
+  const preview=game==='mental-omega' && !!reason
   const heading=preview?t('Mission briefings','战役简报'):t('Campaign','战役')
   dialog.setAttribute('aria-label',heading)
   const sheet=el('div','dossier'),head=el('div','match-head'),brand=el('div')
@@ -50,7 +50,9 @@ export function campaignUI(game,title,profile,available,start,language,reason) {
     level.append(difficulty)
     const launch=el('button','launch',t('Start mission','开始任务'))
     launch.disabled=difficulty.disabled=!!reason
-    launch.onclick=()=>start(game,campaignRequest(game,{mission:list.value,difficulty:Number(difficulty.value)}))
+    launch.onclick=()=>start(game,game==='mental-omega'
+      ? {game,kind:'new',mission:list.value,difficulty:Number(difficulty.value)}
+      : campaignRequest(game,{mission:list.value,difficulty:Number(difficulty.value)}))
     tools.append(level,launch)
   }
   if(reason)tools.append(el('small','notice',reason))
@@ -72,7 +74,7 @@ export function campaignUI(game,title,profile,available,start,language,reason) {
 }
 
 // The local MO catalog can be browsed even when the extension runtime is unavailable.
-export function omegaMaps(catalog,language,reason) {
+export function omegaMaps(catalog,language,reason,start) {
   const t=(a,b)=>language==='en'?a:b
   const page=el('dialog','missions'),sheet=el('div','dossier')
   page.dataset.game='mental-omega'
@@ -85,7 +87,8 @@ export function omegaMaps(catalog,language,reason) {
   const right=el('div','dispatch'),paper=el('div','paper'),level=el('label','level',t('Game type','游戏类型'))
   level.append(mode)
   const maps=catalog.maps
-  for(const name of new Set(maps.flatMap(m=>m.modes)))mode.add(new Option(name))
+  for(const name of new Set(maps.flatMap(m=>m.modes)))
+    if(!start || name==='Standard')mode.add(new Option(name))
   mode.value=maps.some(m=>m.modes.includes('Standard'))?'Standard':mode.options[0].value
   list.onchange=()=>{
     const m=maps[Number(list.value)]
@@ -99,7 +102,13 @@ export function omegaMaps(catalog,language,reason) {
     list.onchange()
   }
   mode.onchange()
-  right.append(level,paper,el('small','notice',reason))
+  right.append(level,paper)
+  if(start){
+    const launch=el('button','launch',t('Start game','开始游戏'))
+    launch.onclick=()=>start('mental-omega',{game:'mental-omega',kind:'skirmish',
+      map:Number(list.value),mode:mode.value,name:maps[Number(list.value)].name})
+    right.append(el('small','notice',t('Standard · 1 AI opponent','标准模式 · 1 名电脑对手')),launch)
+  }else right.append(el('small','notice',reason))
   sheet.append(head,left,right)
   page.append(sheet)
   document.body.append(page)

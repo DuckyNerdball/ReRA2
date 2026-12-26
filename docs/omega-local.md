@@ -1,0 +1,44 @@
+# 本机 Mental Omega 3.3.6 扩展
+
+This product includes software developed by the Ares Contributors.
+
+扩展仅在另行组装的本地版本中启用。保留生成目录的 license_ares.txt。
+不要把下面的目录作为 Cloudflare 发布输入。未启用扩展的站点保留任务和地图浏览功能。
+
+## 生成私有源码
+
+在工程根目录运行。此步骤需要本机 3.3.6 补丁、固定版本的尤里程序和已有的尤里翻译源码。
+输出目录应当不存在。工具将 Ares 回调和尤里控制流合并为一套 C++，不运行 Windows 安装器或注入器。
+
+```sh
+../RecompCore/build/venv/bin/python -B tools/omega_export.py ~/Downloads/MentalOmega336Patch build/omega-ares
+../RecompCore/build/venv/bin/python -B tools/omega_link.py build/standalone-src/src/yuri/main build/omega-ares build/omega
+```
+
+## 编译和组装
+
+下列编译使用工程的 AOT 工具、运行库、Emscripten 和上一步的源码，不再读取游戏程序或 DLL。
+MO 的任务和遭遇战共享一个扩展版尤里模块，复用原来的尤里启动器。
+编译后在已有的本机站点副本中组装资源。例如将包含尤里和 MO 目录索引的站点复制到 build/omega-site。
+使用当前 web 下的网页模块，并将 omega-content.mjs 和 omega-runtime.mjs 一并放入站点根目录。
+
+```sh
+PYTHONPATH=tools python3.11 -B -c "from aot import compile_guest, Path; d=Path('build/omega').resolve(); compile_guest(d/'src',d,8,1)"
+node tests/omega-extension.mjs build/omega --attach
+node tools/omega_stage.mjs build/omega ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch build/omega-site
+PYTHONPATH=tools python3.11 -B -c "from site_index import refresh_offline, Path; refresh_offline(Path('build/omega-site'))"
+python3.11 tools/serve-stage.py build/omega-site --port 8993
+```
+
+在另一终端执行以下浏览器测试。
+
+```sh
+PORT=8993 node tests/omega-browser.mjs campaign
+PORT=8993 node tests/omega-browser.mjs skirmish
+```
+
+## 验证范围
+
+浏览器检查盟军第一关和标准地图 Action Reaction 是否能推进到第 30 步。
+当前遭遇战使用固定的单个电脑对手。该测试不覆盖完整通关、联机、存读档或其他模式。
+meta.json 中的 unsupported 记录仍未翻译的指令入口。若遇到未覆盖的调用，运行时仍报告地址。

@@ -104,6 +104,8 @@ async function request(url,signal) {
 }
 
 export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods}) {
+  const omega=id==='mental-omega' && index[id]?.omega && !installations
+  if(omega)id='yuri'
   const profile = index[id]
   if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
   const audioContext = run.prepareAudio?.(signal)
@@ -127,7 +129,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
   }
   const game=id==='mental-omega'?'mo':id
   let library
-  if (profile.saves) {
+  if (profile.saves && !omega) {
     if (config.saves?.build!==profile.saves.build || config.saves.content!==profile.saves.content ||
         config.saves.engine!==profile.saves.engine || config.saves.mod!==profile.saves.mod)
       throw Error('存档版本索引不匹配')
@@ -135,7 +137,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
   }
   const baseGame=!mods?.packs.some(p=>p.enabled)
   const story=baseGame && campaign?.game===id && ['new','load','continuous'].includes(campaign.kind)
-  const wasm=config.wasm
+  const wasm=omega?'./omega/debug.wasm':config.wasm
   signal.throwIfAborted()
   const [module,entries,overlay,settings] = await Promise.all([
     request(wasm,signal).then(async response=>{
@@ -154,7 +156,14 @@ export async function launch({id,index,store,installations,signal,run,options,co
       else delete config.briefingMedia
     }
   } else delete config.briefingMedia
-  const files = new Files(game,entries,overlay)
+  const current = runtimeOptions(settings,config)
+  let files = new Files(game,entries,overlay)
+  if(omega){
+    const {prepareOmega}=await import('./omega-runtime.mjs')
+    config.omega=await prepareOmega(files,{...campaign,speed:current.settings.speed},store,signal)
+    files=config.omega.files
+    delete config.menuClip
+  }
   if (mods) await mountMods(files,store,id,mods)
   if (library) {
     files.saves=library
@@ -162,7 +171,6 @@ export async function launch({id,index,store,installations,signal,run,options,co
       if (!signal.aborted) container.dispatchEvent(new CustomEvent('saveerror',{detail:e.message}))
     }
   }
-  const current = runtimeOptions(settings,config)
   signal.throwIfAborted()
   await run({id,config,audioContext,module,files,signal,container,options,campaign,...current})
   return config
