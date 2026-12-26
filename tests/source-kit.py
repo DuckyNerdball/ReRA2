@@ -102,17 +102,22 @@ class SourceKit(unittest.TestCase):
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
             build(self.root/'compiled', ['ra2'], 1, development=True, profile_names=True)
 
-    def test_audio_loops(self):
-        for names, dev in ((['ra2'], False), (['yuri'], True), (['ra2-launcher'], True)):
-            with self.assertRaisesRegex(ValueError, 'development build of ra2'):
-                build(self.root/'invalid', names, 1, development=dev, audio=True)
+    def test_ra2_loop_overrides(self):
+        for key in ('path_queries', 'audio'):
+            for value in (True, False):
+                for names, dev in ((['ra2'], False), (['yuri'], True), (['ra2-launcher'], True)):
+                    with self.assertRaisesRegex(ValueError, 'development build of ra2'):
+                        build(self.root/'invalid', names, 1, development=dev, **{key: value})
         kit = self.root/'kit'
         export(kit, self.packages, self.data)
         def compile_guest(src, dest, jobs, optimize, **kwargs):
-            self.assertEqual(kwargs['audio'], src == kit/'src/ra2/main')
+            ra2 = src == kit/'src/ra2/main'
+            self.assertEqual(kwargs['audio'], ra2 and audio)
+            self.assertEqual(kwargs['path_queries'], ra2 and paths)
             (dest/'debug.wasm').write_bytes(b'dev')
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
-            build(self.root/'compiled', TARGETS, 1, development=True, audio=True)
+            for audio, paths in ((False, True), (True, False), (False, False)):
+                build(self.root/'compiled', TARGETS, 1, development=True, audio=audio, path_queries=paths)
 
     def test_bulk_strings(self):
         for names, dev in ((['yuri'], False), (['ra2-launcher'], True)):
@@ -152,7 +157,8 @@ class SourceKit(unittest.TestCase):
             self.assertEqual(kwargs['simd_display'], not launcher)
             self.assertEqual(kwargs['bulk'], not launcher)
             self.assertFalse(kwargs['render_probe'])
-            self.assertFalse(kwargs['audio'])
+            self.assertEqual(kwargs['audio'], game == 'ra2' and not launcher)
+            self.assertEqual(kwargs['path_queries'], game == 'ra2' and not launcher)
             self.assertFalse(kwargs['profile_names'])
             self.assertFalse(kwargs['limit_inlining'])
             name = game + ('-launcher' if launcher else '') + '.wasm'

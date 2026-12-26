@@ -16,7 +16,7 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=None):
+def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=False, bulk=None):
     if bulk is not None and (not development or not set(names).intersection({'ra2','yuri','omega'})):
         raise ValueError('bulk strings require a development build with a main module')
     if pixels and (not development or 'yuri' not in names):
@@ -25,7 +25,7 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
         raise ValueError('Wasm function names require a development build')
     if render_probe and (not development or not set(names).intersection({"ra2","yuri"})):
         raise ValueError("display experiments require a development build with a main module")
-    if (path_queries or scans or audio or limit_inlining) and (not development or 'ra2' not in names):
+    if (path_queries is not None or scans or audio is not None or limit_inlining) and (not development or 'ra2' not in names):
         raise ValueError('experimental optimizations require a development build of ra2')
     if jobs < 1:
         raise ValueError('jobs must be positive')
@@ -44,8 +44,8 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
             (tmp / 'meta.json').write_text(json.dumps(dict(game=game, launcher=launcher)))
             aot.compile_guest(src, tmp, jobs, 1 if omega else 2, core=ROOT / 'core',
                               render_probe=render_probe and not launcher, simd_display=not launcher and not omega,
-                              path_queries=path_queries and name=='ra2', scans=scans and name=='ra2',
-                              audio=audio and name=='ra2', profile_names=profile_names,
+                              path_queries=path_queries is not False and name=='ra2', scans=scans and name=='ra2',
+                              audio=audio is not False and name=='ra2', profile_names=profile_names,
                               limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri',
                               bulk=bulk_enabled, **flags)
             wasm = tmp / 'debug.wasm'
@@ -63,8 +63,8 @@ if __name__ == '__main__':
     parser.add_argument('-j', type=int, default=5)
     parser.add_argument('--development', action='store_true',
                         help='allow changed source to produce non-release modules')
-    parser.add_argument('--path-queries', action='store_true',
-                        help='try the guarded infantry getter and neighbor lookup optimizations in a development build')
+    parser.add_argument('--path-queries', action=argparse.BooleanOptionalAction, default=None,
+                        help='toggle guarded infantry getters and neighbor lookups in a development build')
     parser.add_argument('--limit-inlining', action='store_true',
                         help='limit Binaryen single-caller inlining in RA2 development builds')
     parser.add_argument('--profile-names', action='store_true',
@@ -76,8 +76,8 @@ if __name__ == '__main__':
                          help='use scalar guest string operations for development comparisons')
     parser.add_argument('--pixel-loops', action='store_true',
                         help='keep Yuri pixel-loop registers local in a development build')
-    parser.add_argument('--audio-loops', action='store_true',
-                        help='fuse RA2 sample decoding loops in a development build')
+    parser.add_argument('--audio-loops', action=argparse.BooleanOptionalAction, default=None,
+                        help='toggle fused RA2 sample decoding loops in a development build')
     parser.add_argument('--reference-scans', action='store_true',
                         help='batch RA2 reference scans in a development build')
     parser.add_argument('--render-probe', action='store_true',
