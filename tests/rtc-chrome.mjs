@@ -1,0 +1,55 @@
+import {spawn} from 'node:child_process'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+export async function runChrome(expression,url) {
+const profile=await mkdtemp(join(tmpdir(),'w1-'))
+const chrome=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ['--headless=new','--disable-background-networking','--no-first-run','--remote-debugging-pipe',
+   '--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']})
+const done=new Promise(resolve=>chrome.once('close',resolve))
+chrome.on('error',error=>console.error(error.message))
+const timer=setTimeout(()=>chrome.kill(),45000)
+const stream=chrome.stdio[4].setEncoding('utf8')[Symbol.asyncIterator]()
+let id=0,buffer=''
+async function call(method,params={},sessionId) {
+  chrome.stdio[3].write(JSON.stringify({id:++id,method,params,sessionId})+'\0')
+  for (;;) {
+    while (!buffer.includes('\0')) {
+      const chunk=await stream.next()
+      if (chunk.done) throw Error('Chrome exited')
+      buffer+=chunk.value
+    }
+    const end=buffer.indexOf('\0')
+    const reply=JSON.parse(buffer.slice(0,end))
+    buffer=buffer.slice(end+1)
+    if (reply.id!==id) continue
+    if (reply.error) throw Error(reply.error.message)
+    return reply.result
+  }
+}
+try {
+  const {targetId}=await call('Target.createTarget',{url:'about:blank'})
+  const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true})
+  if(url) {
+    await call('Page.navigate',{url},sessionId)
+    for(let i=0;i<100;i++) {
+      await new Promise(resolve=>setTimeout(resolve,25))
+      const page=await call('Runtime.evaluate',{expression:'location.href'},sessionId)
+      if(page.result.value===url)break
+    }
+  }
+  const {result,exceptionDetails}=await call('Runtime.evaluate',{
+    expression,awaitPromise:true,returnByValue:true
+  },sessionId)
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description?.slice(0,220) ?? exceptionDetails.text)
+  return result.value
+} finally {
+  clearTimeout(timer)
+  chrome.kill()
+  chrome.stdio[4].destroy()
+  await done
+  await rm(profile,{recursive:true,force:true,maxRetries:3})
+}
+}
