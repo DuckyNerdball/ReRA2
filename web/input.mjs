@@ -13,3 +13,16 @@ export function mouseMessage({type,button}) {
   if (button<0 || button>2) return
   return [0x201,0x207,0x204][button]+Number(type==='pointerup')
 }
+
+// Scaling can make the last guest pixel unreachable. Treat a narrow band
+// around the battlefield as the edge for hover only, never for clicks.
+export function mousePoint(e,rect,width,height,battlefield) {
+  const hover=battlefield && e.type==='pointermove' && !e.buttons && e.pointerType!=='touch'
+  function axis(pos,size,pixels) {
+    const band=Math.min(10,size/32)
+    if(hover && pos<band)return 0
+    if(hover && pos>=size-band)return pixels-1
+    return Math.max(0,Math.min(pixels-1,Math.floor(pos*pixels/size)))
+  }
+  return [axis(e.clientX-rect.left,rect.width,width),axis(e.clientY-rect.top,rect.height,height)]
+}

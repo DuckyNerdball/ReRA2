@@ -1,5 +1,5 @@
 import {translate} from './hotkeys.mjs'
-import {mouseState,mouseMessage} from './input.mjs'
+import {mouseState,mouseMessage,mousePoint} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates} from './rgb565.mjs'
@@ -87,11 +87,13 @@ function display(container,session,signal,settings) {
     const flags=mouseState(session.keys,e)
     const msg=mouseMessage(e)
     if (msg===undefined) return
-    const rect=canvas.getBoundingClientRect()
-    const x=session.mouseX=Math.floor((e.clientX-rect.left)*canvas.width/rect.width)
-    const y=session.mouseY=Math.floor((e.clientY-rect.top)*canvas.height/rect.height)
     const box=target()
     if (!box) return
+    const rect=canvas.getBoundingClientRect()
+    if(!rect.width || !rect.height)return
+    const [x,y]=mousePoint(e,rect,canvas.width,canvas.height,!box.items)
+    session.mouseX=x
+    session.mouseY=y
     const dx=x-box.x,dy=y-box.y
     const control=box.items?.find(w=>w.visible && !(w.style&0x8000000) &&
       dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)
@@ -103,6 +105,24 @@ function display(container,session,signal,settings) {
     ui().post((control??box).hwnd,msg,flags,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
   }
   for (const type of ['pointerdown','pointermove','pointerup']) canvas.addEventListener(type,pointer,{signal})
+  // Letterbox bars belong to this instance too. A fast movement can
+  // cross the edge without delivering a move on the last canvas row.
+  container.addEventListener('pointermove',e=>{
+    if(e.target===container && !e.buttons && ui() && !target()?.items)pointer(e)
+  },{signal})
+  function stopScroll(){
+    const box=ui() && target()
+    if(!box || box.items)return
+    if(session.mouseX===0 || session.mouseX===canvas.width-1 ||
+       session.mouseY===0 || session.mouseY===canvas.height-1) {
+      session.mouseX=canvas.width>>1
+      session.mouseY=canvas.height>>1
+      ui().post(box.hwnd,0x200,0,(session.mouseY-box.y)<<16|(session.mouseX-box.x)&65535)
+    }
+  }
+  container.addEventListener('pointerleave',stopScroll,{signal})
+  window.addEventListener('blur',stopScroll,{signal})
+  canvas.addEventListener('blur',stopScroll,{signal})
   canvas.addEventListener('pointercancel',()=>mouseState(session.keys,{buttons:0}),{signal})
   canvas.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
   const held=new Map()
