@@ -154,6 +154,20 @@ def chained_targets(body, pc, army):
 # Common straight-line portions of the SOV01 infantry removal path.
 # Keep the variable-length reference scan between them in the dispatcher.
 ARMY_TRACES = (
+    # Infantry path checks frequently call the same virtual getter in
+    # succession. Check the actual callee and return PC at each call.
+    (
+        0x503453,0x50345b,
+        0x5034a0,0x594770,0x594781,0x5034ab,
+        0x5034b4,0x594770,0x594781,0x5034bf,
+        0x5034c4,0x594770,0x594781,0x5034cf,
+        0x5034d4,0x594770,0x594781,0x5034df,
+        0x5034f4,0x594770,0x594781,0x5034ff,
+        0x503504,0x594770,0x594781,0x50350f,
+        0x503514,0x594770,0x594781,0x50351f,
+        0x5035db,0x594770,0x594781,0x5035e6,0x503603,
+    ),
+    (0x50370f,0x594770,0x594781,0x50371a,0x503735),
     # The sort calls a comparator indirectly. Guard its identity before
     # entering it, and its return address before resuming either scan.
     (0x781ddc,0x781de9,0x41ba10,0x41ba23,0x781dee),
