@@ -132,6 +132,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     }
     const t=pool.current
     switch (name) {
+    // No import to execute. The wrapper still forces a thread switch.
+    case 'host!slice': return
     case 'host!match': return configureMatch(x,mem,get,put,session.match)
     case 'host!register': {
       const ra2=session.match.game==='ra2'
