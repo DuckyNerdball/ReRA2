@@ -509,6 +509,19 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       mem.fill(0,arg(0),arg(0)+172)
       put(arg(0),new Date().getTimezoneOffset())
       return x.reply(0,1)
+    case 'user32.dll!CharToOemBuffA': {
+      // GetACP and GetOEMCP expose Windows-1252 and OEM US respectively.
+      const high='ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ '
+      const src=arg(0),dst=arg(1),length=arg(2)
+      if(!src || !dst || src+length>mem.length || dst+length>mem.length)return x.reply(0,3)
+      mem.copyWithin(dst,src,src+length)
+      for(let i=dst;i<dst+length;i++){
+        if(mem[i]<128)continue
+        const code=high.indexOf(chars[mem[i]])
+        mem[i]=code<0?63:128+code
+      }
+      return x.reply(1,3)
+    }
     case 'kernel32.dll!WideCharToMultiByte':
     case 'kernel32.dll!MultiByteToWideChar': {
       if (![0,1252].includes(arg(0))) throw Error('codepage')

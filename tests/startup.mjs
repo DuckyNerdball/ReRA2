@@ -61,6 +61,19 @@ else if (ra2) {
 const modCheck=process.env.MOD_TEST && await (await import('./mod-fixture.mjs')).installFixture(game,files,process.env.MOD_TEST)
 let tick = 0
 const events = [], screens=new Set()
+const campaignScore=process.env.CAMPAIGN_SCORE==='1'
+let scoreFrame,scoreClicked,nextMission
+if(campaignScore){
+  assert(ra2 && mission==='sov01t.map')
+  // Enable the existing VICTORY! trigger on a timer in the disposable VFS.
+  const archive=Buffer.from(await files.base.get('maps02.mix').arrayBuffer())
+  const map=archive.subarray(249956,434174).toString('latin1')
+  assert(map.includes('0A301C50=1,1,0,13,0,0,0,0,A'))
+  const updated=map.replace('VICTORY!,1,','VICTORY!,0,')
+    .replace(/(\[Events\][^[]*?\n0A301C50=)[^\r\n]+/,'$1'+'1,13,0,2')
+  assert(updated.includes('VICTORY!,0,') && updated.includes('0A301C50=1,13,0,2'))
+  files.base.set(mission,new Blob([Buffer.from(updated,'latin1')]))
+}
 let frames = 0, nonzero = false, action=0, pendingClick
 const skirmish=!scripted && process.env.SKIRMISH==='1'
 const portable=skirmish && process.env.PROBE_SAVE==='portable'
@@ -96,6 +109,23 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
     }
   },
   onDialog(box,post) {
+    if(campaignScore && box.resourceId===259){
+      scoreFrame=frames
+      const button=box.items.find(w=>w.id===1059)
+      assert(button)
+      const ready=tick+6000
+      pendingClick=()=>{
+        if(tick<ready || frames<scoreFrame+3)return
+        assert(button.visible && !(button.style&0x8000000))
+        session.mouseX=box.x+button.x+(button.w>>1)
+        session.mouseY=box.y+button.y+(button.h>>1)
+        for(const msg of [0x200,0x201,0x202])
+          post(button.hwnd,msg,Number(msg===0x201),(button.h>>1)<<16|(button.w>>1))
+        console.log('Score button',button.title)
+        scoreClicked=true
+        pendingClick=null
+      }
+    }
     if (box.resourceId===258) modCheck?.(box)
     if(sidebar && sidebarSteps.some(([dialog])=>dialog===box.resourceId)){
       const [expected,id]=sidebarSteps[sidebarDialogs.length]??[]
@@ -393,6 +423,11 @@ async function execute(dir) {
       if (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA') {
         const path=host.str(host.arg(0)).split(/[\\/]/).at(-1).toLowerCase()
         if (direct && path===testFile && events.includes('skirmish:'+session.match.map)) scenarioProbe=true
+        if(scoreClicked && path==='sov02t.map'){
+          nextMission=path
+          stopped=true
+          break
+        }
         if (path===mission && !scenarioProbe) {
           console.log('Guest requested',mission)
           scenarioProbe=true
@@ -474,7 +509,8 @@ async function execute(dir) {
           tick++
         }
       }
-      if (!move && sim>=firstTick+(pixels || audit?120:sidebar?60:10) && sim<100000) {
+      if(campaignScore && !scoreClicked && sim>0 && sim<100000)lastTick=sim
+      if (!campaignScore && !move && sim>=firstTick+(pixels || audit?120:sidebar?60:10) && sim<100000) {
         lastTick=sim
         stopped=true
         break
@@ -564,6 +600,11 @@ async function execute(dir) {
       const difficulty=session.battle.difficulty
       assert.deepEqual([host.get(scenario+0x610),host.get(scenario+0x60c)],[2-difficulty,difficulty])
       events.push('verified-difficulty:'+difficulty)
+    }
+    if(campaignScore){
+      assert(frames>=scoreFrame+3,'campaign score dialog did not render')
+      assert.equal(nextMission,'sov02t.map')
+      console.log('Campaign score dialog 259 displayed',scoreFrame,frames,nextMission)
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
     if(sidebar){

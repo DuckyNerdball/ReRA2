@@ -19,10 +19,11 @@ VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604,
 # The remaining dialog procedures for Delete Game, Game Controls and confirmation
 # are passed via EDX, outside the direct call graph.
 # Game Controls writes floating-point options through the CRT dispatch table.
+# Campaign score dialog 259 loads EDX at 0x69a6ae / 0x6c8ed7.
 SIDEBAR_CALLBACKS = {
-    'ra2': (0x63b270, 0x53c650, 0x53b650, 0x4cfc00, 0x5b48c0,
+    'ra2': (0x69a7d0, 0x63b270, 0x53c650, 0x53b650, 0x4cfc00, 0x5b48c0,
             0x787168, 0x786e12, 0x786e78, 0x786db8, 0x786e60),
-    'yuri': (0x65f710, 0x559d30, 0x558cb0, 0x4e1fe0, 0x5d36a0,
+    'yuri': (0x6c8ff0, 0x65f710, 0x559d30, 0x558cb0, 0x4e1fe0, 0x5d36a0,
              0x7ceed8, 0x7ceb82, 0x7cebe8, 0x7ceb28, 0x7cebd0),
 }
 # Guest-side callbacks must also appear as code literals in translated blocks.

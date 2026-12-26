@@ -85,3 +85,16 @@ RA2 指定 `PAUSE_EXPORT` 导出新档至不存在的 .r2save 路径，
 第二个进程以 `LOAD_SAVE` 读取该文件，恢复第 47 步并推进到第 57 步。
 另在本地预览运行 `SIDEBAR_CURSOR=save MISSION=all02s.map SPEED=4 node tests/browser-aot.mjs ra2 8940 1024x768`，
 无头 Chrome 模拟指针锁定，验证第二个按钮、Save Game、Back、Resume Mission 和恢复推进。
+
+### 战役胜利计分页
+
+RA2 在 0x69a6ae 将窗口 259 的过程 0x69a7d0 写入 EDX，旧版经
+0x5ff63f 间接调用时中断。将该入口加入导出列表后增加 72 个翻译块。
+Yuri 的对应过程 0x6c8ff0 已在本机源码包内。新增窗口标识和计分页继续时
+需要的 CharToOemBuffA，沿用宿主的 1252 和 437 代码页，无法映射时写问号。
+
+运行 `MISSION=sov01t.map CAMPAIGN_SCORE=1 node /项目路径/tests/startup.mjs .`。
+在带有 RA2 挂载清单、资源、元数据、主模块及启动器的隔离测试目录执行，
+模块按测试约定命名为 debug.wasm 和 launcher/debug.wasm。仅在该进程内存中
+提前启用苏军第一关原有胜利触发器。旧版复现上述地址，新版第 120 步结束任务，
+显示 259，点击 GUI:Continue 后请求 sov02t.map。未验证第二关后续剧情。

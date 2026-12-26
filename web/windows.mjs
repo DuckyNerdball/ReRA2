@@ -150,7 +150,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
     const p=indirect?id:resource(view,instance,5,id)
     if (!p) return x.reply(modal?-1:0,5)
     const box=template(view,p), hwnd=alloc(16)
-    const resourceId=indirect?[107,226,256,258,264,268,148,181,182,183,184,206,240,288,289,692,693,3003].find(n=>resource(view,instance,5,n)===p):id
+    const resourceId=indirect?[107,226,256,258,259,264,268,148,181,182,183,184,206,240,288,289,692,693,3003].find(n=>resource(view,instance,5,n)===p):id
     box.resourceId=resourceId
     if (session.trace) console.log(api,id,arg(3).toString(16),box.items.length)
     Object.assign(box,{hwnd,instance,parent:arg(2),proc:dialogProc,4:arg(3),visible:true,children:box.items})
