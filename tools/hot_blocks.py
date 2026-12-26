@@ -480,6 +480,58 @@ def audio_loop(loop):
     return '\n'.join(lines), case
 
 
+# RA2 movement cost uses x87 and the integer register file. Verify every
+# translated block before keeping this prefix of X86 local across calls.
+COST_DIGEST='39c88eb3fe69672afa6ba431563cf29f6365f4c2e68c9aec710d359797a66f7f'
+COST_HEAD=0x427837
+COST_RETURN={0x41b320:0x4271ce,0x5480a5:0x427210,0x548098:0x427210}
+COST_VIRTUAL={0x4271b4:0x41b320,0x4271bf:0x41b320}
+
+
+def cost_blocks(parts):
+    return {pc for pcs in parts.values() for pc in pcs if
+            0x427110<=pc<=0x42735f or 0x427837<=pc<=0x42786c or
+            0x4b8be0<=pc<=0x4b8c6a or 0x548070<=pc<=0x5480a5 or
+            pc in (0x41b320,0x4278c7)}
+
+
+def movement_cost(bodies):
+    edges={}
+    for pc,body in bodies.items():
+        targets={int(x,16) for x in re.findall(r'recomp_(?:call|jump)\(c, 0x([\da-f]+)u\)',body)}
+        if pc in COST_VIRTUAL:
+            targets.add(COST_VIRTUAL[pc])
+        if 'recomp_return(c)' in body:
+            targets.add(COST_RETURN.get(pc,0x4271b4 if pc>=0x4b8be0 else 0x42786c))
+        edges[pc]=sorted(targets & bodies.keys())
+    # Reserve only until the next loop iteration. All edges still check
+    # actual EIP, in particular the vtable target and every stack return.
+    lengths={}
+    def depth(pc):
+        if pc not in lengths:
+            lengths[pc]=None
+            lengths[pc]=1+max((depth(t) for t in edges[pc] if t!=0x427166),default=0)
+        if lengths[pc] is None:
+            raise ValueError('unexpected cycle')
+        return lengths[pc]
+    first=depth(COST_HEAD)
+    loop=depth(0x427166)
+    lines=['static __attribute__((noinline)) int movement_cost(X86 *state,uint32_t &last,int budget){',
+           'X86 local; constexpr auto size=__builtin_offsetof(X86,fs_base);',
+           '__builtin_memcpy(&local,state,size); int n=0;',f'goto M{COST_HEAD};']
+    for pc in lengths:
+        body=bodies[pc]
+        if 'RECOMP_BACKEDGE' in body or 'fs_base' in body:
+            raise ValueError(hex(pc))
+        lines.append(f'M{pc}: hot_{pc:08x}(&local); ++n;')
+        for target in edges[pc]:
+            condition=f' && n+{loop}<=budget' if target==0x427166 else ''
+            lines.append(f'if(local.eip=={target}{condition})goto M{target};')
+        lines.append(f'last={pc};goto done;')
+    lines.append('done: __builtin_memcpy(state,&local,size);return n;}')
+    return '\n'.join(lines),first,loop
+
+
 def region_cases(region, outgoing):
     # Reserve the longest reachable path once. Even for an unexpected
     # callee, an omitted branch or a backedge, charge only executed blocks.
@@ -592,6 +644,8 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         rows = tuple(loop for loop in RA2_PIXEL_LOOPS if available.issuperset(loop))
         loops += rows
         hot = hot.union(*rows)
+    cost = cost_blocks(parts) if path_queries and hot.issuperset(HOT | ARMY_HOT) else set()
+    hot = hot | cost
     use_region = path_queries and hot.issuperset(NEIGHBOR)
     traces = ARMY_TRACES
     if path_queries:
@@ -605,7 +659,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
+            if (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -681,6 +735,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             function, case = audio_loop(loop)
             functions.append(function)
             cases.insert(cases.index(f'case {loop[0]}: L{loop[0]}:')+1, case)
+    if cost:
+        bodies = {pc: guarded[pc] for pc in sorted(cost)}
+        # Incomplete translations and instrumented tests keep ordinary dispatch.
+        if sha256(''.join(bodies.values()).encode()).hexdigest() == COST_DIGEST:
+            function, first, _ = movement_cost(bodies)
+            functions.append(function)
+            case = f'if(i<=8192-{first}){{i+=movement_cost(&cpu,previous,8192-i)-1;continue;}}'
+            cases.insert(cases.index(f'case {COST_HEAD}: L{COST_HEAD}:')+1, case)
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',
                         '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')
