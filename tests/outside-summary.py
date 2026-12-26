@@ -35,6 +35,10 @@ def summarize(path, kit):
             b=profile.get(thread,{'samples':0,'exits':[],'callers':[]})
             print('thread',thread,round(ms,1),'ms',round(ms/len(group),2),'ms/step',b['samples'],'samples')
             print('exits',b['exits'][:8])
+            if b.get('cellReturns'):
+                hits=[(addr,n,*by_address[int(addr,16)]) for addr,n in b['cellReturns']
+                      if int(addr,16) in by_address and by_address[int(addr,16)][1]=='0x548070']
+                print('cell lookup direct returns',hits[:10])
             verified=[(addr,n,*by_address[int(addr,16)]) for addr,n in b['callers'] if int(addr,16) in by_address]
             for caller in verified[:12]:
                 print(' ',*caller)

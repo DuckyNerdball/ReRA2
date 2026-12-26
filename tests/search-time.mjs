@@ -60,7 +60,7 @@ export function outsideProfile(){
   let threads={}, seed=1
   const buckets=[{},{}]
   function bucket(table,id){
-    return table[id]??={samples:0,exits:new Map(),callers:new Map()}
+    return table[id]??={samples:0,exits:new Map(),callers:new Map(),cellReturns:new Map()}
   }
   function top(map){
     return [...map].sort((a,b)=>b[1]-a[1]).slice(0,60).map(([addr,n])=>[addr.toString(16),n])
@@ -80,21 +80,33 @@ export function outsideProfile(){
         const value=host.get(p)
         if(value>=0x401000&&value<0x7a0000)words.add(value)
       }
-      samples.push([thread.id,x.last(),words])
+      const exit=x.last()
+      // The lookup balances PUSH/POP ESI in its first block. Its RET 4
+      // already consumed the return address and one argument at yield.
+      let ret
+      if(exit===0x548070 || exit===0x548084 || exit===0x54808b || exit===0x5480a5){
+        const slot=exit===0x5480a5?sp-8:sp
+        if(slot>=0 && slot+4<=host.mem.length){
+          const pc=host.get(slot)
+          if(pc>=0x401000 && pc<0x7a0000)ret=pc
+        }
+      }
+      samples.push([thread.id,exit,words,ret])
     },
     finish(frame){
       if(frame>=2){
         const table=buckets[Number(frame%8===2)]
-        for(const [id,exit,words] of samples){
+        for(const [id,exit,words,ret] of samples){
           const b=bucket(table,id)
           b.samples++
           hit(b.exits,exit)
+          if(ret)hit(b.cellReturns,ret)
           for(const addr of words)hit(b.callers,addr)
         }
       }
       const result={threads}
       if(frame===109)result.profiles=buckets.map(table=>Object.fromEntries(
-        Object.entries(table).map(([id,b])=>[id,{samples:b.samples,exits:top(b.exits),callers:top(b.callers)}])))
+        Object.entries(table).map(([id,b])=>[id,{samples:b.samples,exits:top(b.exits),callers:top(b.callers),cellReturns:top(b.cellReturns)}])))
       threads={}
       samples=[]
       return result

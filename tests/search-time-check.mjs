@@ -63,3 +63,13 @@ const b=final.profiles[1][1]
 assert(b.samples>0)
 assert.deepEqual(b.exits,[['427831',b.samples]])
 assert.deepEqual(b.callers,[['427837',b.samples]])
+
+for(const exit of [0x548070,0x548084,0x54808b,0x5480a5]){
+  const probe=outsideProfile()
+  const guest={stack:()=>exit===0x5480a5?16:8,last:()=>exit}
+  const memory={mem:host.mem,get:p=>p===8?0x476b12:0x427837}
+  for(let i=0;i<1024;i++)probe.sample(main,memory,guest)
+  const stats=probe.finish(109).profiles[0][1]
+  assert(stats.samples>0)
+  assert.deepEqual(stats.cellReturns,[['476b12',stats.samples]])
+}
