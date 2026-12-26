@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import (HOT, PATH_TRACES, army_blocks, trace_cases, region_cases,
                         INFANTRY_PREFIX, INFANTRY_OCCUPANT, INFANTRY_CELL,
-                        INFANTRY_NEXT, INFANTRY_END, register_trace)
+                        INFANTRY_NEXT, INFANTRY_END, register_trace, LOOKAHEAD, repeat_trace)
 
 parts = {'path.cpp':sorted({pc for trace in PATH_TRACES for pc in trace})}
 hot = HOT | army_blocks(parts)
@@ -143,7 +143,36 @@ for index, segments in enumerate(routes):
         }
     }
     }""")
-source.append('int main(){region::test();'+''.join(f'infantry{i}::test();' for i in range(len(routes)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
+# Exercise all exits over three successive iterations of the movement cost loop.
+function, case = repeat_trace(LOOKAHEAD)
+source.append('namespace follow { using X86=CPU; using uint32_t=unsigned;')
+for pc,after in zip(LOOKAHEAD,LOOKAHEAD[1:]+LOOKAHEAD[:1]):
+    source.append(f'''void hot_{pc:08x}(CPU *c){{
+        assert(c->eip=={pc});
+        c->eip=++c->calls==c->stop ? -1 : {after};
+    }}''')
+source.append(function)
+source.append(f'''void test(){{
+    constexpr int length={len(LOOKAHEAD)}, path[]={{{','.join(map(str,LOOKAHEAD))}}};
+    for(int budget=1;budget<=3*length+1;++budget)for(int stop=1;stop<=3*length+1;++stop){{
+        X86 cpu={{path[0],0,stop}};
+        unsigned previous=0;
+        int i=8192-budget;
+        for(;i<8192;++i){{
+            if(cpu.calls)break;
+            {case}
+            hot_{LOOKAHEAD[0]:08x}(&cpu);
+            previous=path[0];
+        }}
+        int expected=budget<length?1:budget/length*length;
+        if(stop<expected)expected=stop;
+        assert(cpu.calls==expected && i==8192-budget+expected);
+        assert(previous==path[(expected-1)%length]);
+        assert(cpu.eip==(stop==expected?-1:path[expected%length]));
+    }}
+}}
+}}''')
+source.append('int main(){region::test();follow::test();'+''.join(f'infantry{i}::test();' for i in range(len(routes)))+''.join(f'trace{i}::test();' for i in range(len(PATH_TRACES)))+'}')
 with TemporaryDirectory() as tmp:
     test = Path(tmp)/'trace.cpp'
     test.write_text('\n'.join(source))

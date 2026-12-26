@@ -119,6 +119,11 @@ class SourceKit(unittest.TestCase):
             for audio, paths in ((False, True), (True, False), (False, False)):
                 build(self.root/'compiled', TARGETS, 1, development=True, audio=audio, path_queries=paths)
 
+    def test_lookahead_requires_path_queries(self):
+        for names, dev, paths in ((['ra2'],False,None), (['yuri'],True,None), (['ra2'],True,False)):
+            with self.assertRaisesRegex(ValueError, 'movement lookahead'):
+                build(self.root/'invalid', names, 1, development=dev, path_queries=paths, lookahead=True)
+
     def test_bulk_strings(self):
         for names, dev in ((['yuri'], False), (['ra2-launcher'], True)):
             with self.assertRaisesRegex(ValueError, 'bulk strings require'):
@@ -157,6 +162,7 @@ class SourceKit(unittest.TestCase):
             self.assertEqual(kwargs['simd_display'], not launcher)
             self.assertEqual(kwargs['bulk'], not launcher)
             self.assertFalse(kwargs['render_probe'])
+            self.assertFalse(kwargs['lookahead'])
             self.assertEqual(kwargs['audio'], game == 'ra2' and not launcher)
             self.assertEqual(kwargs['path_queries'], game == 'ra2' and not launcher)
             self.assertFalse(kwargs['profile_names'])

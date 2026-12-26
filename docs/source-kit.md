@@ -58,6 +58,7 @@ python3 tools/serve-stage.py ../dev-site --port 8945
 ```
 
 RA2 主程序默认优化步兵寻路查询和音频解码循环。开发版可分别使用 `--no-path-queries` 和 `--no-audio-loops` 关闭它们以对照性能。单位引用扫描仍需显式启用 `--reference-scans`。这三个开关只适用于 RA2 主程序开发构建。尤里主程序开发版可另加 `--pixel-loops`，在六组像素循环内使用局部寄存器副本。
+RA2 开发版可用 `--path-lookahead` 测试连续执行移动成本查询，需保留寻路查询优化。当前万人回放中没有明确收益，默认关闭。
 RA2 和尤里主程序默认对符合条件的 REP MOVS 和 REP STOS 启用 Wasm 批量复制和填充。启动器与 MO 保持原实现。使用 `--development --scalar-strings` 可对比逐项版本，使用 `--development --target omega --bulk-strings` 可在 MO 上单独试验。
 
 默认构建要求浏览器支持 Wasm SIMD。两个主程序各自实现 RGB565 像素比较和转换，

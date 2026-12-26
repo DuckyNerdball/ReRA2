@@ -16,7 +16,9 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=False, bulk=None):
+def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=False, bulk=None, lookahead=False):
+    if lookahead and (not development or 'ra2' not in names or path_queries is False):
+        raise ValueError('movement lookahead requires RA2 development with path queries')
     if bulk is not None and (not development or not set(names).intersection({'ra2','yuri','omega'})):
         raise ValueError('bulk strings require a development build with a main module')
     if pixels and (not development or 'yuri' not in names):
@@ -47,7 +49,7 @@ def build(output, names, jobs, development=False, path_queries=None, scans=False
                               path_queries=path_queries is not False and name=='ra2', scans=scans and name=='ra2',
                               audio=audio is not False and name=='ra2', profile_names=profile_names,
                               limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri',
-                              bulk=bulk_enabled, **flags)
+                              bulk=bulk_enabled, lookahead=lookahead and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -65,6 +67,8 @@ if __name__ == '__main__':
                         help='allow changed source to produce non-release modules')
     parser.add_argument('--path-queries', action=argparse.BooleanOptionalAction, default=None,
                         help='toggle guarded infantry getters and neighbor lookups in a development build')
+    parser.add_argument('--path-lookahead', action='store_true',
+                        help='experiment with chained movement cost queries in RA2 development builds')
     parser.add_argument('--limit-inlining', action='store_true',
                         help='limit Binaryen single-caller inlining in RA2 development builds')
     parser.add_argument('--profile-names', action='store_true',
@@ -84,4 +88,4 @@ if __name__ == '__main__':
                         help='export native redraw for isolated main-module diagnostics')
     args = parser.parse_args()
     build(args.output.resolve(), args.target or TARGETS, args.j, args.development, args.path_queries, args.reference_scans, args.render_probe,
-          args.audio_loops, args.profile_names, args.limit_inlining, args.pixel_loops, args.bulk_strings)
+          args.audio_loops, args.profile_names, args.limit_inlining, args.pixel_loops, args.bulk_strings, args.path_lookahead)

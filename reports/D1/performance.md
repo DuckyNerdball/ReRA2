@@ -1386,3 +1386,28 @@ Wasm 占 377.31 秒，导入调用 40.02 秒，探针 9.57 秒。部分时间另
 python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm path/to/candidate/ra2.wasm \
   --chrome build/benchmarks/pair180 --fixed-clock --window 180
 ```
+
+### 移动成本查询的循环调度
+
+在 RA2 主程序开发版中，`--path-lookahead` 连接 0x427166 到 0x42724b 的常见 17 块路径，
+包括朝向、位置虚调用、相邻地格和下一占位对象的查询。直接执行原译码，逐块核对下一入口。
+剩余预算不足一轮时回到原分派，遇到偏离时只计入已执行的块。合成测试逐一检查三轮循环
+各提前退出和预算边界，检查上一块、调用数与下一地址。
+
+```sh
+python3.11 -B build/standalone-src/tools/source_build.py build/benchmarks/lookahead \
+  --development --target ra2 --path-lookahead -j 8
+python3.11 -B tests/army-compare.py build/source-wasm/ra2.wasm build/benchmarks/lookahead/ra2.wasm \
+  --chrome build/benchmarks/lookahead-pair --fixed-clock
+```
+
+同一时段两个独立 Chrome 实例，从 SOV01T 万人存档读档，远距离命令和默认 110 步。
+各步存活 E2 编号与位置摘要一致，距离和进入指定格的观测记录也一致。
+
+| 模块 | 排空后秒数 | Wasm 秒数 | 步/秒 |
+| --- | ---: | ---: | ---: |
+| 默认 5e26e043 | 214.295 | 174.885 | 0.504 |
+| 实验 938285a3 | 212.826 | 174.213 | 0.507 |
+
+第 66 步的 Wasm 耗时从 5,415 毫秒变成 5,394 毫秒。总体 Wasm 时间减少约 0.4%，
+一次配对不足以确认稳定收益。仅保留开发实验，默认构建关闭。

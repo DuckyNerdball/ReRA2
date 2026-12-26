@@ -123,7 +123,7 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE, profile_edges=False, path_queries=False, scans=False, simd_display=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=False, lookahead=False):
     if fast_army:
         fast_ra2 = static_arena = True
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
@@ -173,7 +173,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
             if fast_army:
                 hot = hot | army_blocks(parts)
-            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,path_queries=path_queries,scans=scans,audio=audio,pixels=pixels)
+            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,path_queries=path_queries,scans=scans,audio=audio,pixels=pixels,lookahead=lookahead)
             src = Path(tmp)
         if profile_edges:
             if not fast_army:

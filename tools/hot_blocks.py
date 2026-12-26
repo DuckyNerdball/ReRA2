@@ -492,6 +492,28 @@ def region_cases(region, outgoing):
     return '\n'.join(lines + ['}'])
 
 
+# Cost estimation follows the chain of units in front of a moving unit.
+# Charge whole iterations only after checking each actual call and return.
+LOOKAHEAD = (0x427166,0x42716e,0x427180,0x4271a4,0x4b8be0,0x4b8bed,
+             0x4b8bfe,0x4b8c6a,0x4271b4,0x41b320) + PATH_TRACES[0]
+
+
+def repeat_trace(trace):
+    head = trace[0]
+    name = f'follow_{head:08x}'
+    lines = [f'static __attribute__((noinline)) int {name}(X86 *c, uint32_t &last, int budget) {{',
+             'int count=0;', 'do {']
+    for j,pc in enumerate(trace):
+        lines.append(f'hot_{pc:08x}(c);')
+        if j+1<len(trace):
+            lines.append(f'if(c->eip!={trace[j+1]}) {{ last={pc}; return count+{j+1}; }}')
+    lines.extend([f'count+={len(trace)};',
+                  f'}} while(c->eip=={head} && count+{len(trace)}<=budget);',
+                  f'last={trace[-1]}; return count;', '}'])
+    case = f'if(i<={8192-len(trace)}) {{i+={name}(&cpu,previous,8192-i)-1; continue;}}'
+    return '\n'.join(lines), case
+
+
 def trace_cases(trace):
     # Enter only with space for the entire trace. Each unexpected exit
     # re-enters dispatch after charging exactly the executed prefix.
@@ -538,7 +560,7 @@ def pixel_cases(loop, outgoing, pixels=False):
     return lines + ['--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False):
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False, lookahead=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -623,6 +645,13 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.insert(index, f'if(i<={8192-budget}) {{uint32_t last; int n=path_check(&cpu,last); if(n) {{previous=last; i+=n-1; continue;}}}}')
             continue
         cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
+    if lookahead:
+        if not path_queries or not hot.issuperset(LOOKAHEAD):
+            raise ValueError("movement lookahead requires the complete path query trace")
+        function, case = repeat_trace(LOOKAHEAD)
+        functions.append(function)
+        head = LOOKAHEAD[0]
+        cases.insert(cases.index(f'case {head}: L{head}:')+1, case)
     if path_queries and hot.issuperset(INFANTRY_PCS):
         source = ''.join(guarded[pc] for pc in sorted(INFANTRY_PCS))
         if sha256(source.encode()).hexdigest() != INFANTRY_DIGEST:
