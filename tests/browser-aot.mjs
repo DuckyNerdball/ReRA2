@@ -92,7 +92,17 @@ try {
   }
   async function campaign() {
     await until(()=>evaluate("!!document.querySelector('section label select')"))
+    const duration=Number(process.env.SAMPLE_MS??0)
+    assert(Number.isSafeInteger(duration) && duration>=0 && duration<=240000)
+    const profiling=duration && process.env.PROFILE==='1'
+    if(profiling) await call('Profiler.enable')
     await evaluate(`window.framesSeen=[]
+      window.paintSamples=[]
+      function observePaint(t) {
+        if(framesSeen.length) paintSamples.push([framesSeen.length,t])
+        requestAnimationFrame(observePaint)
+      }
+      if(${duration}) requestAnimationFrame(observePaint)
       document.addEventListener('primary-update',e=>{
         if(e.detail>0 && e.detail<100000) framesSeen.push([e.detail,performance.now()])
       })`)
@@ -108,15 +118,39 @@ try {
       return [r.left+r.width/2,r.top+r.height/2]
     })()`))
     await click(point)
-    let previous
+    let previous,start
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
       if(error && !error.startsWith('正在加载')) throw Error(error)
       if(event!==previous) console.log(previous=event)
-      if(samples.length && samples.at(-1)[0]>=samples[0][0]+10) return samples
+      if(!samples.length) return
+      if(duration && start===undefined) {
+        if(profiling) await call('Profiler.start')
+        start=samples.length
+      }
+      if(duration && (!samples[start] || samples.at(-1)[1]-samples[start][1]<duration)) return
+      if(samples.at(-1)[0]>=samples[0][0]+10) return samples.slice(start)
     },360)
+    if(profiling) {
+      const {profile:{nodes}}=await call('Profiler.stop')
+      const costs=new Map()
+      for(const {hitCount,callFrame:{url,functionName}} of nodes) {
+        const label=url.startsWith('wasm:')?'Wasm':(url.split('/').pop()||'')+' '+functionName
+        costs.set(label,(costs.get(label)??0)+hitCount)
+      }
+      console.log('Samples',JSON.stringify([...costs].sort((a,b)=>b[1]-a[1]).slice(0,12)))
+      console.log('Wasm samples', JSON.stringify(nodes.filter(n=>n.callFrame.url.startsWith('wasm:')).sort((a,b)=>b.hitCount-a.hitCount).slice(0,10).map(n=>[n.callFrame.functionName,n.hitCount])))
+    }
     const elapsed=frames.at(-1)[1]-frames[0][1]
+    if(duration) {
+      const gaps=frames.slice(1).map(([,t],i)=>t-frames[i][1]).sort((a,b)=>a-b)
+      const paints=await evaluate('paintSamples')
+      const changes=new Set(paints.filter(([i])=>i>start && i<=start+frames.length).map(([i])=>i))
+      console.log('TIMING',JSON.stringify({profile,mission,elapsed,changes:frames.length,
+        updatesPerSecond:1000*gaps.length/elapsed,p95:gaps[Math.ceil(gaps.length*.95)-1],
+        worst:gaps.at(-1),late:gaps.filter(x=>x>1000/120).length,distinctAtRaf:changes.size}))
+    }
     console.log({profile,mission,first:frames[0][0],last:frames.at(-1)[0],updates:frames.length,
       elapsed,updatesPerSecond:1000*(frames.length-1)/elapsed})
   }
