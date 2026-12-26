@@ -29,6 +29,12 @@ python3 tools/stage.py build/recheck build/direct-ra2 build/direct-yuri --releas
   --traces build/direct-logs --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri
 ```
 
+本地核对清单位于 `build/r2-inventory.json`，包含 82 个对象的完整键、大小、SHA-256 及游戏内引用路径，合计 912,288,873 字节。清单仅供本地复核。重新打包后用以下命令生成新的清单，输出路径应在站点目录外且尚不存在。
+
+```sh
+node tools/audit-stage.mjs build/local-standalone --offline --all-choices --inventory build/r2-inventory-new.json
+```
+
 Cloudflare 未连接。后续仅对拥有分发授权的资源操作。资源目录为 `build/local-standalone/objects/`，对象键保留 `objects/sha256/` 前缀。网页通过同源路径读取，要求 HTTP 206 且返回正确的 Content-Range。请勿上传整个构建目录、生成代码或个人文件。
 
 ## Development baseline

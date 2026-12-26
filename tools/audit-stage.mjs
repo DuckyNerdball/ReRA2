@@ -1,7 +1,7 @@
 // Local integrity audit. No network access. Supply a trusted stage.py tree.
 import assert from 'node:assert/strict'
-import {readFileSync,readdirSync,lstatSync} from 'node:fs'
-import {join,dirname} from 'node:path'
+import {readFileSync,readdirSync,lstatSync,writeFileSync} from 'node:fs'
+import {join,dirname,resolve,sep} from 'node:path'
 import {createHash} from 'node:crypto'
 import {campaigns} from '../web/campaign.mjs'
 
@@ -19,7 +19,7 @@ for (const game of ['ra2','yuri','mental-omega']) {
   assert.equal(cover.subarray(0,8).toString('hex'),'89504e470d0a1a0a',name)
   assert(cover.readUInt32BE(16)>0 && cover.readUInt32BE(20)>0,name)
 }
-const objects=new Set()
+const objects=new Set(),inventory=new Map()
 let total=0,logical=0
 for (const game of ['ra2','yuri']) {
   const {config,release,saves,campaign=[]}=versions[game]
@@ -78,6 +78,8 @@ for (const game of ['ra2','yuri']) {
     logical+=size
     if (!objects.has(key)) total+=size
     objects.add(key)
+    if(!inventory.has(key)) inventory.set(key,{key,size,sha256:digest,uses:[]})
+    inventory.get(key).uses.push({game,path})
   }
   assert.equal(new Set(campaign).size,campaign.length)
   assert(campaign.every(m=>campaigns[game].includes(m)))
@@ -95,3 +97,15 @@ for (const name of readdirSync(join(root,'objects'),{recursive:true})) {
   assert(info.isDirectory() || info.isFile() && objects.has(key),'unexpected object '+key)
 }
 console.log(JSON.stringify({objects:objects.size,bytes:total,logicalBytes:logical,deduplicated:logical-total}))
+
+// Issue an inventory only after verifying the complete local object set.
+// Never mix deployment metadata with the binary objects or overwrite a file.
+const output=process.argv.indexOf('--inventory')
+if(output!==-1) {
+  const entries=[...inventory.keys()].sort().map(key=>inventory.get(key))
+  const manifest={version:1,indexSHA256:hash(read('versions.json')),bytes:total,entries}
+  const dest=process.argv[output+1]
+  assert(dest && !dest.startsWith('--'),'expected an inventory destination')
+  assert(!resolve(dest).startsWith(resolve(root)+sep),'keep the inventory outside the site')
+  writeFileSync(dest,JSON.stringify(manifest,null,2)+'\n',{flag:'wx'})
+}
