@@ -78,13 +78,31 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
             army['sampleSteps']=[int(step) for step in os.environ['ARMY_STEPS'].split(',')]
         if (army['stream'] or army['adjacent']) and not army['burst']:
             raise ValueError('ARMY_STREAM and ARMY_ADJACENT require ARMY_BURST=1')
-        for marker,hook in [
-            ('  if(config.omega){', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session,"+json.dumps(army)+")"),
-            ('      if(pc===0x20504 && stats)', '      if(!meta.launcher && !session.campaignPoll)session.measureArmy(host,x,pc,host.get(address))')
+        # Profile only the disposable browser fixture. The import interval
+        # includes asynchronous waits and any drawing done by the import.
+        for marker,replacement in [
+            ('  if(config.omega){', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session,"+json.dumps(army)+")\n  if(config.omega){"),
+            ('      if(pc===0x20504 && stats)', """      if(!meta.launcher && !session.campaignPoll){
+        session.armyCost.start=performance.now()
+        session.measureArmy(host,x,pc,host.get(address))
+        session.armyCost.probeMs+=performance.now()-session.armyCost.start
+      }
+      if(pc===0x20504 && stats)"""),
+            ('      } else await host.invoke(name)', """      } else if(stats){
+        const importStart=performance.now()
+        await host.invoke(name)
+        session.armyCost.importMs+=performance.now()-importStart
+      } else await host.invoke(name)"""),
+            ('        wake(true)', """        const wakeStart=performance.now()
+        wake(true)"""),
+            ('        wake=null\n        await yieldTask()',
+             """        wake=null
+        await yieldTask()
+        if(stats)session.armyCost.wakeMs+=performance.now()-wakeStart""")
         ]:
             if text.count(marker)!=1:
-                raise ValueError('unrecognized runtime')
-            text=text.replace(marker,hook+'\n'+marker)
+                raise ValueError('unrecognized runtime marker: '+marker)
+            text=text.replace(marker,replacement)
         runtime.write_text(text)
     if os.environ.get('REDRAW')=='1':
         flag = int(os.environ.get('DIRTY','0'))

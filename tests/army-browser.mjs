@@ -43,12 +43,23 @@ export async function restoreArmy(files,session,options) {
     exits={}
     callers={}
   }
+  session.armyCost={probeMs:0,importMs:0,wakeMs:0}
+  const origin=performance.now()
   function cost(phase){
-    const current=session.timings
+    // Phase changes happen inside the probe. Charge only the time
+    // elapsed up to this boundary, even for multiple changes in one call.
+    const now=performance.now()
+    session.armyCost.probeMs+=now-session.armyCost.start
+    session.armyCost.start=now
+    const current={...session.timings,...session.armyCost,wallMs:now-origin}
     const delta={}
-    for(const key of ['wasmMs','rgbMs','paintMs','yieldMs']){
+    for(const key of ['wallMs','wasmMs','rgbMs','paintMs','yieldMs','probeMs','importMs','wakeMs']){
       delta[key]=Number((current[key]-(prior[key]??0)).toFixed(2))
     }
+    // rgbMs and paintMs can be nested within an import, so leave them
+    // as diagnostics rather than subtracting the same interval twice.
+    delta.otherMs=Number((delta.wallMs-delta.wasmMs-delta.yieldMs-
+      delta.probeMs-delta.importMs-delta.wakeMs).toFixed(2))
     results.lines.push(['COST',phase,JSON.stringify(delta)])
     prior={...current}
   }

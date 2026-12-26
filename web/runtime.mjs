@@ -278,6 +278,11 @@ function display(container,session,signal,settings) {
 // The translated launcher owns the inherited mappings. Keep its scheduler
 // alive while the main program signals the startup events.
 async function execute({parent,child},session,files,signal) {
+  // Allow the launcher to handle the signal before resuming the child.
+  // A task boundary is sufficient even when timers are throttled.
+  const yieldTask=globalThis.scheduler?.yield
+    ? ()=>globalThis.scheduler.yield()
+    : ()=>new Promise(resolve=>setTimeout(resolve,0))
   let parentThreads,wake,game
   const done=Symbol()
   session.idle=async threads=>{
@@ -400,8 +405,7 @@ async function execute({parent,child},session,files,signal) {
       signal.throwIfAborted()
       if (performance.now()>=deadline) {
         const begin=stats?performance.now():0
-        if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
-        else await new Promise(resolve=>setTimeout(resolve,0))
+        await yieldTask()
         signal.throwIfAborted()
         if (stats) stats.yieldMs+=performance.now()-begin
         deadline=performance.now()+budgetMs
@@ -445,7 +449,7 @@ async function execute({parent,child},session,files,signal) {
       if (!meta.launcher && wake && (name.endsWith('SetEvent') || name.endsWith('ReleaseMutex'))) {
         wake(true)
         wake=null
-        await new Promise(resolve=>setTimeout(resolve,0))
+        await yieldTask()
       }
     }
   }
