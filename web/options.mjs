@@ -1,3 +1,4 @@
+import {virtualKey} from './hotkeys.mjs'
 import {defaults} from './launcher.mjs'
 
 // Preserve arbitrary bytes in legacy Chinese INIs. Only ASCII settings change.
@@ -53,11 +54,11 @@ export async function prepareEngine(files,settings,signal) {
 }
 
 // Complete the permutation so a displaced shortcut stays accessible on
-// the vacated key. Only translate bare in-game keys, never dialog text.
+// the vacated key. Keep modifiers intact and never translate dialog text.
 export function keyMap(keys) {
   const map=new Map()
   for(const [action,key] of Object.entries(defaults.keys))
-    map.set(keys[action].charCodeAt(0),key.charCodeAt(0))
+    if(keys[action]!==key)map.set(virtualKey(keys[action]),virtualKey(key))
   const targets=new Set(map.values())
   for(const code of Array.from(map.keys())) {
     if(targets.has(code)) continue

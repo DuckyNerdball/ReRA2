@@ -65,3 +65,16 @@ for(const [id,archive,csf] of [['ra2','language.mix','ra2.csf'],['yuri','langmd.
     assert(files.base.has(archive))
   }
 }
+
+const {validate}=await import('../web/launcher.mjs')
+const {translate}=await import('../web/hotkeys.mjs')
+const legacy={stop:'X',guard:'G',deploy:'D',selectType:'T',home:'H'}
+const migrated=validate({keys:legacy}).keys
+assert.equal(migrated.scatter,'S')
+assert.equal(migrated.stop,'X')
+assert.throws(()=>validate({keys:{...legacy,stop:'G'}}))
+const teamMap=keyMap({...migrated,teamCreate0:'Ctrl+2',teamCreate1:'Ctrl+1'})
+assert.equal(translate(teamMap,{keyCode:50,ctrlKey:true}),49)
+assert.equal(translate(teamMap,{keyCode:50}),undefined)
+assert.equal(translate(teamMap,{keyCode:88}),83)
+assert.equal(translate(teamMap,{keyCode:88,altKey:true}),undefined)

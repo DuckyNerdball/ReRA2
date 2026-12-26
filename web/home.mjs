@@ -1,3 +1,4 @@
+import {keyboardEditor} from './keyboard-ui.mjs'
 import {menuSource} from './bink.mjs'
 import {openMods} from './mod-ui.mjs'
 import {applyMods,readMods,modProfile} from './mods.mjs'
@@ -44,41 +45,36 @@ export async function home({index,store,run,chooseDirectory}) {
   function preview(values) {
     active?.container.dispatchEvent(new CustomEvent('volume',{detail:values}))
   }
-  for (const name of ['music','effects']) controls[name].oninput=()=>preview({
-    music:controls.music.valueAsNumber,effects:controls.effects.valueAsNumber
-  })
-  dialog.onclose=()=>preview(settings)
-  for (const size of resolutions) controls.resolution.add(new Option(size,size))
-  for (const [id,title] of Object.entries({stop:'停止',guard:'警戒',deploy:'部署',selectType:'选择同类',home:'返回基地'})) {
-    const label = document.createElement('label')
-    const input = document.createElement('input')
-    const caption=document.createElement('span')
-    caption.textContent=title
-    caption.dataset.en={stop:'Stop',guard:'Guard',deploy:'Deploy',selectType:'Select same type',home:'Go to base'}[id]
-    label.append(caption)
-    Object.assign(input,{name:id,size:2,maxLength:1})
-    label.append(input)
-    get('details').append(label)
+  const editor=keyboardEditor(form)
+  const sliders=['speed','scroll','music','effects']
+  for(const name of sliders) controls[name].oninput=()=>{
+    get('#'+name+'Value').textContent=controls[name].value
+    if(name==='music'||name==='effects') preview({
+      music:controls.music.valueAsNumber,effects:controls.effects.valueAsNumber
+    })
   }
+  dialog.onclose=()=>preview(settings)
+  for (const size of resolutions) controls.resolution.add(new Option(size.replace('x',' × '),size))
   const captions=[...form.querySelectorAll('[data-en]')].map(el=>[el,el.textContent])
   const languages=[...form.querySelectorAll('[data-lang]')]
   function chooseLanguage(language) {
     selectedLanguage=language
+    editor.language(language)
     form.lang=language
     for (const [el,zh] of captions) el.textContent=language==='en'?el.dataset.en:zh
     for (const button of languages) button.setAttribute('aria-pressed',String(button.dataset.lang===language))
     get('output').textContent=''
   }
   for (const button of languages) button.onclick=()=>chooseLanguage(button.dataset.lang)
-  controls.speed.oninput=()=>{get('#speedValue').textContent=controls.speed.value}
   function fill(values) {
     chooseLanguage(values.language)
     get('output').textContent = ''
-    for (const [name,value] of Object.entries({...values,...values.keys})) {
+    for (const [name,value] of Object.entries(values)) {
       if (name==='fullscreen') controls.fullscreen.checked = value
       else if (controls.namedItem(name)) controls.namedItem(name).value = value
     }
-    controls.speed.oninput()
+    for(const name of sliders)get('#'+name+'Value').textContent=controls[name].value
+    editor.reset(values.keys)
   }
   function options() {
     get("#leave").hidden=!active
@@ -105,12 +101,13 @@ export async function home({index,store,run,chooseDirectory}) {
   get('#cancel').onclick = ()=>dialog.close()
   form.onsubmit = async event=>{
     event.preventDefault()
+    if(!get('#keyPage').hidden)return
     try {
       const next = {keys:{},language:selectedLanguage}
       for (const field of ['music','effects','speed','scroll']) next[field] = controls[field].valueAsNumber
       for (const field of ['resolution','scale']) next[field] = controls[field].value
       next.fullscreen = controls.fullscreen.checked
-      for (const action of Object.keys(defaults.keys)) next.keys[action] = controls[action].value.toUpperCase()
+      next.keys=editor.values()
       const valid=validate(next)
       // Fullscreen requires the submit gesture, before asynchronous storage.
       const changed=settings.language!==valid.language

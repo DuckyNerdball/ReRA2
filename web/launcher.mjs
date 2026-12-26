@@ -1,3 +1,4 @@
+import {hotkeys,virtualKey,modifier,upgrade} from './hotkeys.mjs'
 import {mountMods,modProfile} from './mods.mjs'
 import {Files, key, preferences, sessionFiles} from './files.mjs'
 import {Saves} from './saves.mjs'
@@ -7,7 +8,7 @@ export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
 export const resolutions = ['800x600','1024x768','1280x720','1920x1080']
 export const defaults = {
   language:'en',resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
-  speed:4, scroll:3, keys:{stop:'S', guard:'G', deploy:'D', selectType:'T', home:'H'}
+  speed:4, scroll:3, keys:hotkeys
 }
 
 export function validate(value) {
@@ -21,11 +22,12 @@ export function validate(value) {
     if (!Number.isInteger(n) || n < 0 || n > (['speed','scroll'].includes(field)?6:100))
       throw Error(en?'Invalid slider value':'滑块数值无效')
   }
+  settings.keys=upgrade(settings.keys)
   const used = new Set()
   for (const action of Object.keys(defaults.keys)) {
     const k = settings.keys?.[action]
-    if (typeof k !== 'string' || !/^[A-Z0-9]$/.test(k) || used.has(k))
-      throw Error(en?'Use a different letter or number for each hotkey.':'快捷键必须是互不重复的字母或数字')
+    if (!virtualKey(k) || (k==='F10' && defaults.keys[action]!==k) || modifier(k)!==modifier(defaults.keys[action]) || used.has(k))
+      throw Error(en?'Choose a distinct key for each command.':'请为每条命令选择不同的按键')
     used.add(k)
   }
   return structuredClone(settings)

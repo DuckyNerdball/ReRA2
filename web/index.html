@@ -113,32 +113,180 @@ dialog.generator{padding:24px;width:min(480px,94vw)}
 .generator button{font-size:.88rem;padding:.65rem;margin:8px 5px 0 0}
 @media(max-width:900px){.match-body{grid-template-columns:100%}.battlefield{border:0;border-top:1px solid var(--edge);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.match-head{padding:12px 20px}.roster{min-height:0}}
 @media(max-width:590px){.match-body>div{padding:12px}.match-options{grid-template-columns:1fr 1fr;gap:7px}.match-options small{grid-column:1/-1}.player,.match[data-game=yuri] .player{grid-template-columns:6px 1fr 1fr 1fr;gap:6px;padding:8px 0;border-bottom:1px solid var(--edge)}.player select{font-size:.8rem;padding:.4rem .12rem}.player>:nth-child(5){grid-column:3}.columns>:nth-child(n+5){display:none}.rules{grid-template-columns:repeat(2,1fr);gap:8px}.battlefield{grid-template-columns:100%}}
+/* Command console */
+#settings{
+ --gold:#ffe577;--frame:linear-gradient(155deg,#ebe9e4,#72727a 16%,#373840 36%,#9c9ca0 55%,#5a595d 78%,#27262b);
+ --red:radial-gradient(ellipse at 50% 48%,#df1904,#880801 45%,#3b0505 76%,#130304);
+ padding:0;max-width:98vw;width:min(1120px,96vw,144dvh);max-height:96dvh;color:var(--gold);
+ border:2px solid #22232a;border-radius:8px;background:#070509;box-shadow:0 22px 90px #000,0 0 0 1px #ffffff52;
+ font:600 clamp(14px,min(1.48vw,2.23dvh),18px)/1.25 'Arial Narrow','Helvetica Neue',Arial,sans-serif;
+}
+#settings::backdrop{background:#030407ed;backdrop-filter:blur(9px)}
+#settings form{display:grid;grid-template-columns:minmax(0,1fr) 21%;min-height:min(750px,88dvh,66vw);gap:3px;text-shadow:1px 2px 1px #000}
+#settings form:lang(zh-CN){font-family:'PingFang SC','Microsoft Yahei',sans-serif}
+.console-screen{min-width:0;background:#060000;display:flex;flex-direction:column;position:relative;isolation:isolate;border:7px ridge #89898e;border-radius:6px;box-shadow:inset 0 0 0 3px #080609,inset 0 0 35px 6px #000;overflow:hidden}
+.contours{position:absolute;inset:0;z-index:-2;opacity:.94;mask-image:linear-gradient(130deg,#0007,#000 38%,#0008 63%,transparent 95%);pointer-events:none}
+.console-screen:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(transparent 0 2px,#0002 2px 3px),radial-gradient(ellipse at 58% 32%,transparent 16%,#08000042 72%,#000a);box-shadow:inset 0 0 2px 2px #000;pointer-events:none}
+#settingsMain{display:flex;flex-direction:column;flex:1;justify-content:space-evenly;padding:2% 6% 3%;gap:1em}
+#settings fieldset{min-width:0;margin:0;padding:0;border:none}
+#settings legend,#keyPage h3{color:#ffeb59;font-size:1.1em;font-weight:750;padding:0;letter-spacing:.012em}
+#settingsMain legend{width:100%;display:flex;align-items:center;gap:.7em;margin-bottom:.72em}
+#settingsMain legend:after{content:"";flex:1;height:1px;background:linear-gradient(90deg,#a44c28b8,transparent)}
+#settings .pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1em 8%;align-items:end}
+#settingsMain .pairs{padding:0 4% 0 7%}
+#settings label,#settings .language{display:grid;grid-template-columns:100%;gap:.4em;margin:0;min-width:0;font-size:.94em}
+#settings input,#settings select,#settings button{font:inherit;border-radius:1px;text-shadow:1px 1px 2px #110000;min-width:0}
+#settings input,#settings select,#settings .meter,#settings .description,#settings .language div{border:2px inset #86979e;background:#050509b5;box-shadow:inset 0 0 8px #000,0 1px 1px #000;color:#ffeb79}
+#settings select,#settings input:not([type=range],[type=checkbox]){width:100%;padding:.3em .55em;min-height:2.2em}
+#settings select:not([size]){appearance:none;padding-right:2em;background:linear-gradient(45deg,transparent 50%,#fff4ce 50%) calc(100% - .95em) center/.42em .52em no-repeat,linear-gradient(135deg,#fff4ce 50%,transparent 50%) calc(100% - .53em) center/.42em .52em no-repeat,linear-gradient(#ce3419,#610302 55%,#220100) right/1.88em 100% no-repeat,#060306cc}
+#settings option{background:#100607;color:#ffe67b;padding:.28em .45em}
+#settings option:checked{background:linear-gradient(90deg,#ae1207,#6d0903);color:#fff3ae}
+#settings .meter{display:grid;grid-template-columns:minmax(0,1fr) 3.4em;align-items:stretch;height:2.2em}
+#settings .meter b{background:linear-gradient(#200000,#6c0d04 50%,#200000);border-left:2px solid #7c888c;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+#settings input[type=range]{appearance:none;margin:0;width:100%;height:100%;cursor:ew-resize;border:0;padding:1px 2px;background:linear-gradient(#7a351d,#7a351d) center/100% 1px no-repeat,repeating-linear-gradient(90deg,#b998693f 0 1px,transparent 1px 10%) left bottom/100% 20% no-repeat}
+#settings input[type=range]::-webkit-slider-thumb{appearance:none;width:.95em;height:1.62em;border:1px outset #a7acb2;background:linear-gradient(90deg,#333239,#9a999b,#fff,#8b8688,#302c32);box-shadow:0 0 5px 2px #000}
+#settings input[type=range]::-moz-range-thumb{height:1.5em;border-radius:0;background:linear-gradient(90deg,#333,#eee,#333)}
+#settings label.lamp{display:flex;align-items:center;justify-content:start;gap:.7em;min-height:2.2em;cursor:pointer}
+#settings .lamp input{appearance:none;cursor:pointer;margin:0;width:1.62em;height:1.62em;background:radial-gradient(circle,#b8c5cf 2%,#424552 43%,#100607 53%);padding:0}
+#settings .lamp input:checked{background:radial-gradient(circle,#fffe96 4%,#ffb600 32%,#ff4200 49%,#5a1004 60%,#240303 70%)}
+#settings .language div{display:flex}
+#settings button{cursor:pointer;padding:.35em .5em;line-height:1.2;min-height:2.2em;border:2px outset #b24925;background:var(--red);color:#ffe568;font-weight:700;box-shadow:inset 0 0 0 1px #250000,0 1px 3px #000}
+#settings .language button{flex:1;font-size:.96em;min-height:2.05em;background:#151215;border-color:transparent;color:#c9b9a6}
+#settings .language button[aria-pressed=true]{color:#fff58b;background:var(--red);border-color:#bf4a18}
+#settings button:enabled:hover{filter:brightness(1.28);color:#fffbba}
+#settings button:active{border-style:inset;transform:translateY(1px)}
+#settings :focus-visible{outline:2px solid #ffd759;outline-offset:2px}
+.readout{background:#080608;border-top:4px ridge #9b999b;min-height:2.6em;display:flex;align-items:center;padding:.45em 1em;color:#edcc69}
+.readout small{font-size:.78em}
+.readout output:not(:empty){color:#ff9773;font-size:.9em}
+.readout output:not(:empty)+small{display:none}
+.console-rail{display:flex;flex-direction:column;gap:.55em;background:linear-gradient(90deg,#100609,#a3210b 3%,#1d1518 9% 91%,#9b2315 97%,#130306);border:3px ridge #57545a;min-width:0}
+.instrument{background:var(--frame);padding:0 9% 10%;border:3px outset #8d8b8f;border-radius:0 0 48% 48% / 0 0 19% 19%;box-shadow:inset 0 -8px 12px #160000c0,0 7px 0 #120707;position:relative}
+#settingsTitle{font-size:1.03em;letter-spacing:0;text-align:center;background:#07070a;border:3px inset #79787f;margin:-2px -7% .46em;padding:.63em 0;line-height:1.1;color:#ffe85b}
+.scope{border:4px inset #757279;background:repeating-linear-gradient(#ffde5911 0 2px,#37200021 2px 3px),linear-gradient(90deg,#e35005,#ffde58 49%,#ffb420 73%,#ec5a04);box-shadow:inset 0 0 15px #700000,0 1px #eee9;aspect-ratio:2/1;display:flex}
+.vents{margin:.55em -3% .3em;height:1.65em;background:repeating-linear-gradient(#171217 0 10%,#636168 12%,#dad9d6 19%,#555057 26%,#19151a 33%);border-radius:0 0 20% 20%}
+#settings .console-rail button{display:block;width:100%;background:var(--red) padding-box,var(--frame) border-box;border:.47em solid transparent;box-shadow:inset 0 0 0 2px #180103,inset 0 0 8px 3px #240000,0 -1px #c1bfc3,0 2px #080606;padding:.49em .1em;overflow-wrap:anywhere}
+.rail-actions,#settings footer{display:grid;grid-template-columns:1fr;gap:.18em;margin:0}
+.plating{flex:1;background:repeating-linear-gradient(#ffffffe0 0 1px,#4b474b 2px,transparent 4px calc(3em - 3px),#261f23 3em),var(--frame);margin:0 3%;box-shadow:inset 0 0 10px #141017;min-height:1em}
+#settings footer button:last-child{color:#fff88a;background:radial-gradient(ellipse,#fa370d,#8d0c03 60%,#320000) padding-box,var(--frame) border-box}
+#keyPage{padding:4% 8%;flex:1;display:grid;gap:1.2em;align-content:center}
+#keyPage h3{margin:0;text-align:center}
+#keyPage .pairs{align-items:stretch}
+#settings .description{padding:.7em;margin-top:.75em;height:10em;overflow:auto;font-size:.94em}
+#settings .description legend{font-size:1em;padding:0 .3em}
+#settings #commands{height:13.1em;padding:0;scrollbar-color:#9b2518 #12080b}
+#settings #commands option{background-color:transparent}
+#settings #commands option:checked{background-color:#951b0b}
+#keyPage .pairs button{align-self:end;width:80%;justify-self:start}
+#settings kbd{display:inline-block;background:#140605;border:1px solid #847373;padding:.19em .9em;margin-left:.6em;color:#fff9d0}
+#settings #newKey{text-transform:uppercase}
+@media(max-width:700px){
+ #settings{width:97vw;font-size:14px}
+ #settings form{grid-template-columns:100%}
+ #settingsMain,#keyPage{padding:1.25em 4%;gap:1.25em}
+ #settingsMain .pairs{padding:0}
+ #settings .pairs{gap:1em 4%}
+ .console-rail{display:block;grid-row:1;position:sticky;top:0;z-index:2;background:#181317;border:0}
+ .scope,.vents,.plating{display:none}
+ .instrument{padding:0;border:0}
+ #settingsTitle{margin:0;padding:.4em}
+ #settings .console-rail button{font-size:.92em;width:auto;flex:1;border-width:.28em;padding:.55em .3em}
+ #settings .rail-actions,#settings footer{display:flex;flex-wrap:wrap;margin:0}
+ #settings #keyBack{width:100%}
+}
+@media(max-width:460px){
+ #settingsMain .pairs{grid-template-columns:1fr;gap:.6em}
+ #settings #commands{height:13.5em}
+ #settings #keyPage .pairs button{width:100%}
+}
 </style>
 <header><button id="back" hidden>Back</button><button id="options" title="F10">Options</button></header>
 <nav></nav>
 <p role="status"></p>
 <main></main>
-<dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
 <form>
-<h2 data-en="Options">全局设置</h2>
-<div class="language">
-<span id="language-label" data-en="Language">语言</span>
-<div role="group" aria-labelledby="language-label"><button type="button" data-lang="zh-CN" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-lang="en" lang="en" aria-pressed="false">English</button></div>
+<div class="console-screen">
+  <svg class="contours" aria-hidden="true" width="100%" height="100%">
+    <filter id="terrain-lines" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".006 .009" seed="31" numOctaves="6"/>
+      <feColorMatrix values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0 0 .3 .04 .12 .03 .41 .03 .1 .02 .38 .06 .12 .03 .35 .03 .13 .03 .4 .04 .12 .03 .38 .06 .1 .02 .42 .03 .11 .02 .4 .03 .1 .02 .4 .04 .12 .03 .4 .02 .12 .02 .4 .03 .1 .02 .3 .03 .12 .01 0"/>
+        <feFuncG type="linear" slope=".035"/><feFuncB type="linear" slope=".02"/>
+      </feComponentTransfer>
+    </filter>
+    <rect width="100%" height="100%" filter="url(#terrain-lines)"/>
+  </svg>
+  <div id="settingsMain">
+    <fieldset><legend data-en="Display Options">显示选项</legend>
+      <div class="pairs">
+        <label><span data-en="Game Resolution">游戏分辨率</span><select name="resolution"></select></label>
+        <label><span data-en="Display Scaling">画面缩放</span><select name="scale"><option value="aspect" data-en="Keep aspect ratio">保持比例</option><option value="integer" data-en="Integer scaling">整数缩放</option><option value="stretch" data-en="Stretch">拉伸</option></select></label>
+      </div>
+    </fieldset>
+    <fieldset><legend data-en="Game Options">游戏选项</legend>
+      <div class="pairs">
+        <label><span data-en="Game Speed">单机游戏速度</span><span class="meter"><input type="range" min="0" max="6" name="speed"><b id="speedValue"></b></span></label>
+        <label><span data-en="Scroll Rate">地图滚动速度</span><span class="meter"><input type="range" max="6" name="scroll"><b id="scrollValue"></b></span></label>
+      </div>
+    </fieldset>
+    <fieldset><legend data-en="UI Options">界面选项</legend>
+      <div class="pairs">
+        <div class="language"><span id="language-label" data-en="Language">语言</span>
+          <div role="group" aria-labelledby="language-label"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="zh-CN" lang="zh-CN">中文</button></div>
+        </div>
+        <label class="lamp"><input type="checkbox" name="fullscreen"><span data-en="Fullscreen">全屏显示</span></label>
+      </div>
+    </fieldset>
+    <fieldset><legend data-en="Audio Options">音频选项</legend>
+      <div class="pairs">
+        <label><span data-en="Music Volume">音乐音量</span><span class="meter"><input type="range" name="music"><b id="musicValue"></b></span></label>
+        <label><span data-en="Sound &amp; Voice Volume">音效与语音音量</span><span class="meter"><input type="range" name="effects"><b id="effectsValue"></b></span></label>
+      </div>
+    </fieldset>
+  </div>
+  <div id="keyPage" hidden>
+    <h3 data-en="Customize Keyboard">自定义键盘</h3>
+    <div class="pairs">
+      <div><label><span data-en="Category">分类</span><select id="category"></select></label>
+      <fieldset class="description"><legend data-en="Description">说明</legend><div id="keyDescription"></div></fieldset></div>
+      <label><span data-en="Commands">命令</span><select size="8" id="commands"></select></label>
+    </div>
+    <div class="key-current"><span data-en="Current Hotkey">当前快捷键</span> <kbd id="currentKey"></kbd></div>
+    <div class="pairs">
+      <label><span data-en="Assign New Hotkey">设置新按键</span><input id="newKey" autocomplete="off" maxlength="1" spellcheck="false"></label>
+      <button type="button" id="assignKey" data-en="Assign">指定</button>
+      <div aria-live="polite"><span data-en="Currently assigned to">当前分配给</span> <strong id="usedKey"></strong></div>
+      <button type="button" id="resetKeys" data-en="Reset All">重置全部按键</button>
+    </div>
+  </div>
+  <div class="readout"><output role="alert"></output><small id="settingsHint" data-en="Game text, resolution and speeds apply on next launch.">游戏文字、分辨率和速度在下次启动游戏时生效。</small></div>
 </div>
-<label><span data-en="Resolution">游戏分辨率</span><select name="resolution"></select></label>
-<label><span data-en="Fullscreen">全屏</span><input type="checkbox" name="fullscreen"></label>
-<label><span data-en="Scaling">画面缩放</span><select name="scale"><option value="aspect" data-en="Keep aspect ratio">保持比例</option><option value="integer" data-en="Integer scaling">整数缩放</option><option value="stretch" data-en="Stretch">拉伸</option></select></label>
-<label><span data-en="Music">音乐音量</span><input type="range" name="music"></label>
-<label><span data-en="Effects and voices">音效与语音音量</span><input type="range" name="effects"></label>
-<label><span data-en="Single-player speed">单机游戏速度</span><span class="slider"><input type="range" min="0" max="6" name="speed"><b id="speedValue"></b></span></label>
-<label><span data-en="Map scroll speed">地图滚动速度</span><input type="range" max="6" name="scroll"></label>
-<small data-en="Game text, resolution, game speed and scroll speed take effect next time you start the game. Press F10 for options in fullscreen.">游戏文字（繁体中文或英文）、分辨率、单机游戏速度和滚动速度在下次启动游戏时生效。全屏时按 F10 打开设置。</small>
-<details><summary data-en="Customize hotkeys">自定义快捷键</summary></details>
-<output></output>
-<footer><button type="button" id="defaults" data-en="Reset defaults">恢复默认</button><button type="button" id="cancel" data-en="Cancel">取消</button><button data-en="Apply">应用</button></footer>
-<button type="button" id="leave" hidden data-en="Return to launcher">返回启动页</button>
+<aside class="console-rail">
+  <div class="instrument">
+    <h2 id="settingsTitle" data-en="Options">选项</h2>
+    <div class="scope" aria-hidden="true">
+      <svg viewBox="0 0 160 80" width="100%" height="100%">
+        <path fill="#9e1b04" d="M10 7h14l-7 12zM28 7h44v3H28zm0 6h32v2H28z"/>
+        <path stroke="#9a2006" stroke-width="1.5" fill="none" d="M0 48h23l3-5 4 10 4-5h22l3-4 5 10 3-6h12l5-17 4 28 5-48 5 55 4-23 5 5h20l3-5 4 9 4-4h22"/>
+        <path fill="none" stroke="#8c1701" stroke-dasharray="1 3" stroke-width="11" d="M0 76h160"/>
+      </svg>
+    </div>
+    <div class="vents"></div>
+  </div>
+  <div class="rail-actions">
+    <button type="button" id="keyboard" data-en="Keyboard">键盘设置</button>
+    <button type="button" id="defaults" data-en="Defaults">恢复默认</button>
+    <button type="button" id="leave" hidden data-en="Exit to Launcher">返回启动页</button>
+  </div>
+  <div class="plating"></div>
+  <button type="button" id="keyBack" hidden data-en="Back">返回</button>
+  <footer><button type="button" id="cancel" data-en="Cancel">取消</button><button data-en="Apply">应用</button></footer>
+</aside>
 </form>
 </dialog>
+
 <script type="module">
 import {home} from './home.mjs'
 import {browserStore} from './files.mjs'

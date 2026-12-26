@@ -1,3 +1,4 @@
+import {translate} from './hotkeys.mjs'
 import {mouseState,mouseMessage} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
@@ -112,7 +113,7 @@ function display(container,session,signal,settings) {
     if (!box) return
     e.preventDefault()
     const down=type==='keydown'
-    const code=held.get(e.keyCode) ?? (!box.items && !e.ctrlKey && !e.altKey && !e.shiftKey ? remap.get(e.keyCode) : undefined) ?? e.keyCode
+    const code=held.get(e.keyCode) ?? (!box.items ? translate(remap,e) : undefined) ?? e.keyCode
     if(down) held.set(e.keyCode,code)
     else held.delete(e.keyCode)
     session.keys[down?'add':'delete'](code)
