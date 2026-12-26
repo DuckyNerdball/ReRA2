@@ -125,6 +125,11 @@ class SourceKit(unittest.TestCase):
             (dest/'debug.wasm').write_bytes(b'dev')
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
             build(self.root/'compiled', TARGETS, 1, development=True, bulk=True)
+        def scalar(src, dest, jobs, optimize, **kwargs):
+            self.assertFalse(kwargs['bulk'])
+            (dest/'debug.wasm').write_bytes(b'dev')
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=scalar):
+            build(self.root/'scalar', TARGETS, 1, development=True, bulk=False)
 
     def test_pixel_loops(self):
         for names, dev in ((['yuri'], False), (['ra2'], True), (['yuri-launcher'], True)):
@@ -145,6 +150,7 @@ class SourceKit(unittest.TestCase):
             game = src.parent.name
             launcher = src.name == 'launcher'
             self.assertEqual(kwargs['simd_display'], not launcher)
+            self.assertEqual(kwargs['bulk'], not launcher)
             self.assertFalse(kwargs['render_probe'])
             self.assertFalse(kwargs['audio'])
             self.assertFalse(kwargs['profile_names'])
@@ -174,6 +180,11 @@ class SourceKit(unittest.TestCase):
         export(kit, self.packages, self.stage, mo)
         self.assertEqual((kit/'src/omega/main/license_ares.txt').read_bytes(), b'license_ares.txt')
         self.assertFalse(any(p.suffix in ('.bin','.wasm','.exe','.dll') for p in kit.rglob('*')))
+        def compile_omega(src, dest, jobs, optimize, **kwargs):
+            self.assertFalse(kwargs['bulk'])
+            (dest/'debug.wasm').write_bytes(b'debug.wasm')
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_omega):
+            build(self.root/'compiled', ['omega'], 1)
         data = self.root/'local-data'
         assemble(self.stage, data)
         self.assertFalse(any(p.suffix in ('.wasm','.exe','.dll') for p in data.rglob('*')))
@@ -222,6 +233,7 @@ class SourceKit(unittest.TestCase):
             write(self.data/cfg, dict(wasm=f'./builds/{build}/{game}.wasm',
                                      menu=dict(objects={}), saves=saves))
             versions[game] = dict(config=cfg, release='local', saves=saves, workingSet=checks[game+'.wasm'])
+            write((self.data/cfg).with_name('common.json'), dict(wasm=checks[game+'.wasm'], ranges=[]))
         write(self.data/'versions.json', versions)
         refresh_offline(self.data)
         before = json.loads((self.data/'versions.json').read_bytes())
@@ -234,6 +246,8 @@ class SourceKit(unittest.TestCase):
         after = json.loads((self.site/'versions.json').read_bytes())
         self.assertEqual(before['yuri'], after['yuri'])
         self.assertNotIn('workingSet', after['ra2'])
+        self.assertFalse((self.site/after['ra2']['config']).with_name('common.json').exists())
+        self.assertTrue((self.site/after['yuri']['config']).with_name('common.json').is_file())
         self.assertNotEqual(before['ra2']['saves'], after['ra2']['saves'])
         self.assertFalse((self.site/before['ra2']['config']).exists())
         self.assertEqual(len(layout(self.site)[1]), 4)

@@ -48,14 +48,16 @@ python3 -B tests/download.py build/source-site build/download
 
 ## 本地独立 Wasm 验证包
 
-本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 主程序启用绘制、读档排序和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
+本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 和尤里主程序默认启用 Wasm 批量复制与填充。RA2 主程序启用绘制、读档排序和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
 
 ```sh
-node tools/audit-stage.mjs build/local-standalone --all-choices --offline
+node tools/audit-stage.mjs build/local-standalone --all-openings --offline
 python3 tools/serve-stage.py build/local-standalone --port 8940
 ```
 
 在 Chrome 打开 [本机入口](http://127.0.0.1:8940/)，选择版本和战役。无需原版安装目录或运行时编译器。浏览器需要支持 WebAssembly 和 OPFS。停止服务可按 Ctrl+C。
+
+当前两款主程序的 [40 个任务开局记录](reports/D1/bulk-openings.jsonl) 均使用本次构建。每关验证进入战场、模拟推进和自动存档，未检验完整通关。更换构建会改变存档标识。
 
 首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。本机扩展版通过编译进 Wasm 的 Ares 支持 [Mental Omega 3.3.6 战役和单电脑遭遇战](docs/omega-local.md)。未组装扩展的版本仅可浏览 MO 任务和地图。运行时默认等比铺满浏览器，F10 中可返回启动页。
 

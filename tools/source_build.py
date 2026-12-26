@@ -16,8 +16,8 @@ TARGETS = {
 }
 
 
-def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=False):
-    if bulk and (not development or not set(names).intersection({'ra2','yuri','omega'})):
+def build(output, names, jobs, development=False, path_queries=False, scans=False, render_probe=False, audio=False, profile_names=False, limit_inlining=False, pixels=False, bulk=None):
+    if bulk is not None and (not development or not set(names).intersection({'ra2','yuri','omega'})):
         raise ValueError('bulk strings require a development build with a main module')
     if pixels and (not development or 'yuri' not in names):
         raise ValueError('pixel loops require a development build of yuri')
@@ -37,6 +37,7 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
             raise ValueError('kit does not include the local MO profile')
         game, launcher, flags = ('omega', False, {}) if omega else TARGETS[name]
         src = ROOT / 'src' / game / ('launcher' if launcher else 'main')
+        bulk_enabled = name in ('ra2', 'yuri') if bulk is None else bulk and not launcher
         print('Compiling', name, flush=True)
         with TemporaryDirectory(dir=output) as tmp:
             tmp = Path(tmp)
@@ -45,7 +46,8 @@ def build(output, names, jobs, development=False, path_queries=False, scans=Fals
                               render_probe=render_probe and not launcher, simd_display=not launcher and not omega,
                               path_queries=path_queries and name=='ra2', scans=scans and name=='ra2',
                               audio=audio and name=='ra2', profile_names=profile_names,
-                              limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri', bulk=bulk and not launcher, **flags)
+                              limit_inlining=limit_inlining and name=='ra2', pixels=pixels and name=='yuri',
+                              bulk=bulk_enabled, **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
             if digest != expected[name] and not development:
@@ -67,8 +69,11 @@ if __name__ == '__main__':
                         help='limit Binaryen single-caller inlining in RA2 development builds')
     parser.add_argument('--profile-names', action='store_true',
                         help='retain Wasm function names for CPU sampling in a private development build')
-    parser.add_argument('--bulk-strings', action='store_true',
-                        help='use bulk memory for eligible guest string operations in development builds')
+    strings = parser.add_mutually_exclusive_group()
+    strings.add_argument('--bulk-strings', action='store_true', default=None,
+                         help='also enable bulk memory for the optional MO development module')
+    strings.add_argument('--scalar-strings', action='store_false', dest='bulk_strings',
+                         help='use scalar guest string operations for development comparisons')
     parser.add_argument('--pixel-loops', action='store_true',
                         help='keep Yuri pixel-loop registers local in a development build')
     parser.add_argument('--audio-loops', action='store_true',

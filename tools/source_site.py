@@ -98,6 +98,7 @@ def reindex(site, versions, game):
     # Preserve selectable missions, without stale prefetch hints or a claim
     # that these campaigns have been verified on the developer's module.
     entry.pop('workingSet', None)
+    (cfg.parent/'common.json').unlink(missing_ok=True)
     hints = cfg.parent/'campaign'
     if hints.is_dir():
         shutil.rmtree(hints)

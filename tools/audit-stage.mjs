@@ -104,7 +104,18 @@ for (const game of ['ra2','yuri']) {
     assert(!process.argv.includes('--all-openings'),'development modules need fresh campaign verification')
   }
   if (process.argv.includes('--all-openings')) {
-    if(versions[game].workingSet)assert.equal(versions[game].workingSet,checks[game+'.wasm'])
+    if(versions[game].workingSet){
+      const digest=checks[game+'.wasm']
+      assert.equal(versions[game].workingSet,digest)
+      const common=json(join(dirname(config),'common.json'))
+      assert.equal(common.wasm,digest)
+      for(const mission of campaign){
+        const hint=json(join(dirname(config),'campaign',mission+'.json'))
+        assert.equal(hint.mission,mission)
+        assert.equal(hint.wasm,digest)
+        assert.deepEqual(hint.depends,['../common.json'])
+      }
+    }
     assert.deepEqual([...campaign].sort(),[...campaigns[game]].sort())
   }
   if (process.argv.includes('--all-choices')) {

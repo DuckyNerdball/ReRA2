@@ -23,6 +23,8 @@ def offline_index(output, index):
         paths = [*shell, config, *config.parent.glob('campaign/*.json'),
                  *(code/name for name in json.loads((code/'checksums.json').read_bytes())),
                  code/'checksums.json']
+        if profile.get('workingSet') and (config.parent/'common.json').is_file():
+            paths.append(config.parent/'common.json')
         paths.extend(sorted((output/'map-previews'/game).glob('*.png')))
         if data.get('menuClip'):
             paths.append(output/data['menuClip'])

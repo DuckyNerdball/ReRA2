@@ -1286,3 +1286,30 @@ tests/bulk-strings.py 对比了 432 种方向、宽度、重叠和填充值组�
 两轮平均重绘耗时分别降低约 11.7% 和 12.5%。刷新回调均约 59.88 Hz。
 页面提交次数包含同一刷新间隔内的多次提交，不能作为实际帧率。
 以上未验证万人移动性能，也没有替换正式发布模块。
+
+### 默认启用批量内存操作
+
+RA2 与尤里常规源码构建分别复现了前一轮无探针模块的完整 SHA-256。
+两款启动器和可选 MO 模块沿用原摘要。运行 `python3.11 -B tests/bulk-strings.py` 可验证
+寄存器和复制结果。在开发模式加 `--scalar-strings` 可复测逐项实现。
+
+[当前主程序的逐关记录](bulk-openings.jsonl) 来自每关新进程、新缓存的 tests/campaign-batch.mjs。
+使用 STAGED_TREE 指向隔离站点，TRACE_DIR 指向独立的冷启动记录目录。普通难度、跳过影片，
+RA2 的 26 个任务和尤里的 14 个任务全部推进到第 11 步，自动存档有非空 CONTENTS 流。
+验证用的任务目录中 debug.wasm 需与站点对应的主程序一致，并保留原测试包的 assets.bin 供卷信息检查。
+
+在工程根目录运行以下命令可将全部验证记录和对应的预取范围写入隔离副本。
+它修改临时站点的索引，运行前需准备与两款主程序相符的日志和跟踪记录。
+
+```sh
+python3.11 -B tools/verify_openings.py build/candidate build/cold-traces reports/D1/bulk-openings.jsonl
+node tools/audit-stage.mjs build/candidate --offline --all-openings
+```
+
+源码组装版、本机版和无战役影片的 Cloudflare 目录均通过完整开局清单审计。
+下载包从临时安装目录读取资源，在 Chrome 1024×768 下运行苏军第一关和尤里盟军第七关。
+约 1.5 秒的短样本分别测得 31.24 和 31.70 模拟步/秒，只用于启动回归。
+
+切换本机 8940 站点后，隔离无头 Chrome 在速度 4、1024×768 下分别加载 ALL12S 和 ALL07SMD。
+两次均只请求对应主程序和启动器。两段约 4 秒的样本均推进 127 步，分别为 31.23 和 31.11 步/秒。
+约 59.88 Hz 的 RAF 回调分别观测到每秒 30.99 和 30.62 个变化画面，未达到 120 FPS。
