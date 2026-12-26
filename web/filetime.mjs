@@ -13,3 +13,11 @@ export function systemTime(view,p) {
 export function fromFileTime(value) {
   return new Date(Number(value/10000n-epoch))
 }
+
+// Chromium can report historical local offsets with sub-minute precision,
+// including for the zero FILETIME used by a save directory entry.
+export function localFileTime(value,minutes=fromFileTime(value).getTimezoneOffset()) {
+  if(!Number.isFinite(minutes)) return null
+  const local=value-BigInt(Math.round(minutes*60000))*10000n
+  return local<0n || local>0xffffffffffffffffn ? null : local
+}

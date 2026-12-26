@@ -2,7 +2,7 @@ import {configureMatch} from './skirmish.mjs'
 import {themeRead} from './options.mjs'
 import {gdi} from './gdi.mjs'
 import {storage} from './storage.mjs'
-import {fileTime,systemTime,fromFileTime} from './filetime.mjs'
+import {fileTime,systemTime,fromFileTime,localFileTime} from './filetime.mjs'
 import {resource} from './dialog.mjs'
 import {bink} from './bink.mjs'
 import {sound} from './sound.mjs'
@@ -442,9 +442,9 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       return x.reply(await handles.get(arg(0)).size(),2)
     case 'kernel32.dll!FileTimeToLocalFileTime': {
       const value=view.getBigUint64(arg(0),true)
-      const offset=fromFileTime(value).getTimezoneOffset()
-      if (!Number.isFinite(offset)) { t.error=87;return x.reply(0,2) }
-      view.setBigUint64(arg(1),value-BigInt(offset)*600000000n,true)
+      const local=localFileTime(value)
+      if (local===null) { t.error=87;return x.reply(0,2) }
+      view.setBigUint64(arg(1),local,true)
       return x.reply(1,2)
     }
     case 'kernel32.dll!GetDateFormatA':
