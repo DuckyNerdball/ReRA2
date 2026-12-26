@@ -1,0 +1,204 @@
+// Only fetch() is public. Directory updates come exclusively from Room.
+const hash=s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s)
+const directory=(env,key)=>env.DIRECTORY.get(env.DIRECTORY.idFromName(key))
+const error=status=>new Response(null,{status})
+const ttl=60000
+
+export default {
+  fetch(req,env) {
+    const url=new URL(req.url)
+    const origin=req.headers.get('Origin')
+    const localList=!req.headers.has('Origin') && req.headers.get('Sec-Fetch-Site')==='same-origin'
+    if (req.method!=='GET' || (origin!==url.origin && !localList)) return error(403)
+    const [,game,build,action]=/^\/online\/v1\/(ra2|yuri)\/([a-f0-9]{64})\/(list|create|[a-f0-9]{64})$/.exec(url.pathname)||[]
+    if (!game) return error(404)
+    if (action==='list') return directory(env,game+'/'+build).fetch('https://internal/list')
+    if (origin!==url.origin) return error(403)
+    if (req.headers.get('Upgrade')?.toLowerCase()!=='websocket') return error(426)
+    let id
+    try { id=action==='create'?env.ROOM.newUniqueId():env.ROOM.idFromString(action) }
+    catch { return error(404) }
+    return env.ROOM.get(id).fetch(req)
+  }
+}
+
+export class Directory {
+  constructor(ctx) { this.storage=ctx.storage }
+  async alarm() {
+    let next=Infinity
+    for (const [session,{expires}] of await this.storage.list()) {
+      if (expires<=Date.now()) this.storage.delete(session)
+      else next=Math.min(next,expires)
+    }
+    if (next<Infinity) await this.storage.setAlarm(next)
+  }
+  async fetch(req) {
+    if (req.method==='POST') {
+      const {session,entry}=await req.json()
+      if (entry) {
+        const expires=Date.now()+ttl
+        await this.storage.put(session,{...entry,expires})
+        if (await this.storage.getAlarm()===null) await this.storage.setAlarm(expires)
+      }
+      else await this.storage.delete(session)
+      return error(204)
+    }
+    const rooms=[]
+    for (const [session,{expires,...info}] of await this.storage.list()) {
+      if (expires>Date.now()) rooms.push({session,...info})
+    }
+    return Response.json({rooms},{headers:{'Cache-Control':'no-store'}})
+  }
+}
+
+function check(ok) { if (!ok) throw Error('invalid') }
+function keys(obj,...fields) {
+  check(Object.keys(obj).length===fields.length && fields.every(k=>Object.hasOwn(obj,k)))
+}
+
+export class Room {
+  constructor(ctx,env) {
+    this.env=env
+    this.session=ctx.id.toString()
+    this.members=[]
+    this.revision=0
+    this.pending=Promise.resolve()
+  }
+  fetch(req) {
+    const [,,,game,build,action]=new URL(req.url).pathname.split('/')
+    const creator=action==='create'
+    if (creator) {
+      if (this.game) return error(409)
+      this.game=game
+      this.build=build
+    } else if (!this.members.length || game!==this.game || build!==this.build || this.started)
+      return error(404)
+
+    const [client,ws]=Object.values(new WebSocketPair())
+    const player={ws,expires:Date.now()+ttl}
+    ws.accept()
+    player.timer=setInterval(()=>{
+      if (Date.now()>=player.expires) this.leave(player)
+    },15000)
+    const cleanup=()=>{
+      this.leave(player)
+    }
+    ws.addEventListener('close',cleanup)
+    ws.addEventListener('error',cleanup)
+    ws.addEventListener('message',({data})=>{
+      try {
+        check(typeof data==='string' && data.length<=32768)
+        this.handle(player,JSON.parse(data),creator)
+      } catch { ws.send('{"op":"error"}') }
+    })
+    return new Response(null,{status:101,webSocket:client})
+  }
+  publish() {
+    const {session,game,build,members,map,started}=this
+    const entry=members.length && !started ? {game,build,map,host:members[0].name,count:members.length} : null
+    // Serialize heartbeats and withdrawals so a delayed update cannot reopen a room.
+    this.pending=this.pending.then(async()=>{
+      const response=await directory(this.env,game+'/'+build).fetch('https://internal/update',{
+        method:'POST',body:JSON.stringify({session,entry})
+      })
+      await response.text()
+    }).catch(()=>{}) // retry on next host heartbeat, otherwise the entry expires
+  }
+  broadcast(changed) {
+    const {members,game,build,session,map,started}=this
+    if (changed) {
+      this.revision++
+      for (const p of members) {
+        p.ready=false
+        p.generation=-1
+      }
+    }
+    const players=members.map(({name,ready})=>({name,ready}))
+    members.forEach(({ws},seat)=>ws.send(JSON.stringify({
+      op:started?'start':'room',game,build,map,players,seat,
+      scope:{mode:'online',session,revision:this.revision}
+    })))
+    if (changed || started) this.publish()
+  }
+  leave(p) {
+    clearInterval(p.timer)
+    const seat=this.members.indexOf(p)
+    if (seat===0 || (seat>0 && this.started)) {
+      for (const member of this.members.splice(0)) {
+        clearInterval(member.timer)
+        member.ws.close(1000,'ended')
+      }
+      this.publish()
+    } else {
+      p.ws.close(1000,'left')
+      if (seat>0) {
+        this.members.splice(seat,1)
+        this.broadcast(true)
+      }
+    }
+  }
+  handle(p,m,creator) {
+    const seat=this.members.indexOf(p)
+    if (seat<0) {
+      check(!p.name && !this.started && this.members.length<8)
+      check(typeof m.name==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(m.name))
+      check(!this.members.some(peer=>peer.name===m.name))
+      if (creator) {
+        keys(m,'op','name','map')
+        check(m.op==='create' && hash(m.map) && !this.revision)
+        this.map=m.map
+      } else {
+        keys(m,'op','name')
+        check(m.op==='join' && this.members.length)
+      }
+      p.name=m.name
+      this.members.push(p)
+      return this.broadcast(true)
+    }
+    if (m.op==='leave' || m.op==='ping') {
+      keys(m,'op')
+      if (m.op==='leave') return this.leave(p)
+      p.expires=Date.now()+ttl
+      if (!seat && !this.started) this.publish()
+      return
+    }
+    check(m.revision===this.revision)
+    const fields=['op','revision']
+    if (['offer','answer','ice'].includes(m.op)) {
+      keys(m,...fields,'to','generation','value')
+      check(Number.isInteger(m.to) && (seat===0 ? m.to>0 : m.to===0))
+      const target=this.members[m.to],guest=seat?p:target
+      check(target && Number.isSafeInteger(m.generation) && m.generation>=0)
+      if (m.op==='ice') {
+        keys(m.value,'candidate','sdpMid','sdpMLineIndex')
+        check(typeof m.value.candidate==='string' && /^candidate:[^\r\n]{1,2048}$/.test(m.value.candidate))
+        check(typeof m.value.sdpMid==='string' && m.value.sdpMid.length<=64 && m.value.sdpMLineIndex===0)
+      } else {
+        check(typeof m.value==='string' && /^v=0\r?\n/.test(m.value) && /\nm=application /.test(m.value))
+        if (m.op==='offer') {
+          check(!seat && m.generation>guest.generation)
+          guest.generation=m.generation
+        } else check(seat)
+      }
+      check(guest.generation===m.generation)
+      return target.ws.send(JSON.stringify({...m,session:this.session,seat}))
+    }
+    check(!this.started)
+    if (m.op==='map') {
+      keys(m,...fields,'map')
+      check(!seat && hash(m.map))
+      this.map=m.map
+      return this.broadcast(true)
+    }
+    if (m.op==='ready') {
+      keys(m,...fields,'ready')
+      check(typeof m.ready==='boolean')
+      p.ready=m.ready
+    } else {
+      keys(m,...fields)
+      check(m.op==='start' && !seat && this.members.length>=2 && this.members.every(peer=>peer.ready))
+      this.started=true
+    }
+    this.broadcast(false)
+  }
+}

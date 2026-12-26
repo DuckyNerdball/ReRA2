@@ -1,0 +1,15 @@
+name = "rera2-online"
+main = "online.mjs"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Directory", "Room"]
