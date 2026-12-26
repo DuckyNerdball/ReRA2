@@ -1240,3 +1240,22 @@ python3.11 -B tests/army-compare.py --logs build/benchmarks/search-pair/{base,ca
 每秒 31.26 步，59.88 Hz 的浏览器回调中每秒观测到 31.26 个变化画面。
 下载包在临时资源目录通过苏军第一关和尤里盟军第七关启动测试。
 本机版、独立组装版和 Cloudflare 目录通过离线清单核对，云端待上传的 82 个对象未变化。
+
+### 尤里像素循环寄存器实验
+
+独立源码包以 `--development --target yuri --render-probe --profile-names` 编译，
+对照组之外再加 `--pixel-loops`。六组循环的译文通过摘要检查后，只在进入和退出时复制
+整数寄存器、指令位置和算术标志。每个原始块继续按原规则计数，保留逐次内存读写。
+使用 tests/compare-draw.py 回放 ALL07SMD，第 1 至 121 步的 293 帧 RGB565 摘要相同，
+均为 `838d0dabd4794f0deb09b10683668341643fd34b3e8a58ccdffd0d1ceaaa740c`。
+
+tests/render-stage.py 使用无头 Chrome、1920×1080、速度 4、REDRAW=1、DIRTY=0、
+BLOCKS=1、PROFILE=1、FOREGROUND=0、SAMPLE_MS=12000。一次配对观测如下。
+
+| 构建 | 额外重绘总耗时与次数 | 超过 8.33 ms | 模拟步/秒 | RAF 观察到变化/秒 |
+| --- | --- | --- | --- | --- |
+| 基线 | 5080.8 ms / 639 | 245 | 31.26 | 37.35 |
+| 局部寄存器 | 4824.2 ms / 644 | 222 | 31.10 | 38.25 |
+
+浏览器刷新约 59.88 Hz。重绘均值从 7.95 ms 降至 7.49 ms，单次对照无法确定稳定收益。
+该实验不影响默认构建和 MO 模块，也未证明达到 120 FPS。

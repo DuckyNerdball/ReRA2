@@ -57,7 +57,7 @@ node tools/audit-stage.mjs ../dev-site --offline --all-choices
 python3 tools/serve-stage.py ../dev-site --port 8945
 ```
 
-需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。复测单位引用扫描时加 `--reference-scans`。复测音频解码循环时加 `--audio-loops`。这三个开关可独立使用，均要求开发模式和 RA2 主程序。默认构建仍按原发布摘要验证。
+需要复测步兵寻路优化时，在开发版编译命令中另加 `--path-queries`。复测单位引用扫描时加 `--reference-scans`。复测音频解码循环时加 `--audio-loops`。这三个开关可独立使用，均要求开发模式和 RA2 主程序。尤里主程序开发版可另加 `--pixel-loops`，在六组像素循环内使用局部寄存器副本。默认构建仍按原发布摘要验证。
 
 默认构建要求浏览器支持 Wasm SIMD。两个主程序各自实现 RGB565 像素比较和转换，
 每个主程序为画面预留约 11.9 MiB 缓冲区。只有当前游戏的主程序和启动器需要加载。

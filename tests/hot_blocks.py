@@ -1,4 +1,5 @@
 """Check dispatch accounting without game data."""
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -25,7 +26,7 @@ for pc in traced | MOVEMENT_HOT:
 a,b,*rest = sorted(HOT)
 main = '''
 #include <stdint.h>
-struct X86 { uint32_t eip,remaining; };
+struct X86 { uint32_t eip,remaining,eflags_df; };
 uint32_t recomp_frame_watch, g_dirty_count, g_watch_len, g_watch_base;
 void recomp_jump(X86 *c, uint32_t target) { c->eip = target; }
 void recomp_call(X86 *c, uint32_t target) { c->eip = target; }
@@ -90,6 +91,21 @@ with TemporaryDirectory() as tmp:
         with patch('hot_blocks.PIXEL_LOOPS', (loop,)):
             specialize(root,{'part.cpp':list(HOT)},main,root,work)
         assert f'while(i <= {8192-len(loop)})' in (work/'main.cpp').read_text()
+        subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
+        subprocess.run([work/'test'],check=True)
+    # Verify state writeback on unexpected exits and across slice boundaries.
+    loop = (a,b,rest[0])
+    digest = sha256(''.join(blocks[1:4]).encode()).hexdigest()
+    with patch('hot_blocks.PIXEL_LOOPS', (loop,)), patch('hot_blocks.PIXEL_PCS', set(loop)):
+        try:
+            specialize(root,{'part.cpp':list(HOT)},main,root,work,pixels=True)
+        except ValueError as error:
+            assert 'changed Yuri pixel loops' in str(error)
+        else:
+            raise AssertionError('unreviewed blocks passed the guard')
+        with patch('hot_blocks.PIXEL_DIGEST', digest):
+            specialize(root,{'part.cpp':list(HOT)},main,root,work,pixels=True)
+        assert '__builtin_memcpy(&cpu,&local,bytes)' in (work/'main.cpp').read_text()
         subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
         subprocess.run([work/'test'],check=True)
     # Exercise a predicted virtual receiver, a direct return path and an

@@ -506,26 +506,39 @@ def trace_cases(trace):
     return lines + ['}']
 
 
-def pixel_cases(loop, outgoing):
+PIXEL_PCS = frozenset(pc for loop in PIXEL_LOOPS for pc in loop)
+PIXEL_DIGEST = '3b08842f20fe03ec29c74be9c61feb213297f3924dbbe2347519d2605839e27c'
+
+
+def pixel_cases(loop, outgoing, pixels=False):
     # Reserve a conservative upper bound once per pixel. Keep all original
     # block bodies, including guest arithmetic flags, reads and stores.
     head = loop[0]
-    lines = [f'if (i <= {8192-len(loop)}) {{', 'do {']
+    lines = [f'if (i <= {8192-len(loop)}) {{']
+    state = 'local' if pixels else 'cpu'
+    if pixels:
+        # Reviewed blocks use only integer registers, EIP and arithmetic flags.
+        lines.extend(['X86 local;', 'constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
+                      '__builtin_memcpy(&local,&cpu,bytes);'])
+    lines.append('do {')
     for pos, pc in enumerate(loop):
         if pos:
             lines.append(f'P{pc}:')
-        lines.append(f'hot_{pc:08x}(&cpu); ++i; previous={pc};')
+        lines.append(f'hot_{pc:08x}(&{state}); ++i; previous={pc};')
         for target in sorted(outgoing[pc]):
             if target == head:
-                lines.append(f'if(cpu.eip=={target}) continue;')
+                lines.append(f'if({state}.eip=={target}) continue;')
             elif target in loop[pos+1:]:
-                lines.append(f'if(cpu.eip=={target}) goto P{target};')
+                lines.append(f'if({state}.eip=={target}) goto P{target};')
         lines.append('break;')
     # The outer for loop increments i after continue.
-    return lines + [f'}} while(i <= {8192-len(loop)});', '--i; continue;', '}']
+    lines.append(f'}} while(i <= {8192-len(loop)});')
+    if pixels:
+        lines.append('__builtin_memcpy(&cpu,&local,bytes);')
+    return lines + ['--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False):
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -557,7 +570,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
+            if (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -579,10 +592,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.append('continue;')
     if len(functions)!=len(hot) or 'for (int i=0; i<8192; ++i)' not in main:
         raise ValueError('incompatible build or dispatch budget')
+    if pixels:
+        source = ''.join(guarded.get(pc, '') for pc in sorted(PIXEL_PCS))
+        if sha256(source.encode()).hexdigest() != PIXEL_DIGEST:
+            raise ValueError('changed Yuri pixel loops')
     if not hot:
         (work/'main.cpp').write_text(main)
         return
-    cases = ['\n'.join(pixel_cases(case, outgoing)) if isinstance(case, tuple) else case for case in cases]
+    cases = ['\n'.join(pixel_cases(case, outgoing, pixels)) if isinstance(case, tuple) else case for case in cases]
     if use_region:
         head = NEIGHBOR[0]
         edges = dict(outgoing)
