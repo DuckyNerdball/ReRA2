@@ -516,9 +516,21 @@ def movement_cost(bodies):
         return lengths[pc]
     first=depth(COST_HEAD)
     loop=depth(0x427166)
-    lines=['static __attribute__((noinline)) int movement_cost(X86 *state,uint32_t &last,int budget){',
-           'X86 local; constexpr auto size=__builtin_offsetof(X86,fs_base);',
-           '__builtin_memcpy(&local,state,size); int n=0;',f'goto M{COST_HEAD};']
+    # The digest-pinned cost paths use one x87 scratch slot. Normalize
+    # its index to zero so LLVM can keep the value in a scalar local.
+    lines=[r"""static __attribute__((noinline)) int movement_cost(X86 *state,uint32_t &last,int budget){
+        X86 local;
+        constexpr auto size=__builtin_offsetof(X86,eflags_df);
+        __builtin_memcpy(&local,state,size);
+        const unsigned slot=(state->fpu_top-1u)&7u;
+        local.fpu_top=1;
+        local.fpu_cw=state->fpu_cw;
+        local.fpu_sw=state->fpu_sw;
+        local.fpu_tag=ftag_of(state,slot);
+        local.st[0]=state->st[slot];
+        local.st_bits[0]=state->st_bits[slot];
+        local.st_exact[0]=state->st_exact[slot];
+        int n=0;""",f'goto M{COST_HEAD};']
     for pc in lengths:
         body=bodies[pc]
         if 'RECOMP_BACKEDGE' in body or 'fs_base' in body:
@@ -528,7 +540,15 @@ def movement_cost(bodies):
             condition=f' && n+{loop}<=budget' if target==0x427166 else ''
             lines.append(f'if(local.eip=={target}{condition})goto M{target};')
         lines.append(f'last={pc};goto done;')
-    lines.append('done: __builtin_memcpy(state,&local,size);return n;}')
+    lines.append(r"""done:
+        __builtin_memcpy(state,&local,size);
+        state->fpu_top=(slot+local.fpu_top)&7u;
+        state->fpu_sw=local.fpu_sw;
+        ftag_put(state,slot,ftag_of(&local,0));
+        state->st[slot]=local.st[0];
+        state->st_bits[slot]=local.st_bits[0];
+        state->st_exact[slot]=local.st_exact[0];
+        return n;}""")
     return '\n'.join(lines),first,loop
 
 
