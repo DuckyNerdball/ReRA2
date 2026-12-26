@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
 import {mkdtemp,rm,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Files} from '../web/files.mjs'
 import {storage} from '../web/storage.mjs'
 import {compound,parseCompound} from '../web/compound.mjs'
-import {Saves,preview,migrateSaves} from '../web/saves.mjs'
+import {Saves,preview} from '../web/saves.mjs'
 import {campaignRequest,installCampaign} from '../web/campaign.mjs'
 import {localStore} from '../tools/local-store.mjs'
 
@@ -23,79 +22,12 @@ function sample(type,description,engine=1) {
   return compound({streams})
 }
 
-async function migration(store,game) {
-  const engine=game==='ra2'?166092:178328
-  function manifest(release,program='b'.repeat(64),content='c'.repeat(64)) {
-    const build=createHash('sha256').update([game,release,program,content].join('/')).digest('hex')
-    return {release,config:'./profiles/'+game+'/'+program+'/config.json',saves:{engine,content,build}}
-  }
-  const before=manifest('base'),after=manifest('release-2')
-  const prior=new Saves(store,game,before),next=new Saves(store,game,after)
-  const slot='all02s.sav',campaign=sample(0,'Campaign',engine),skirmish=sample(3,'LAN',engine)
-  const map={path:game==='ra2'?'custom.mpr':'custom.yrm',
-    sha256:createHash('sha256').update('custom').digest('hex')}
-  const asset=game+'/'+map.path
-  await store.put(asset,new Blob(['custom']))
-  await prior.commit(slot,campaign)
-  await prior.commit('custom.sav',skirmish,map)
-  await prior.commit('existing.sav',campaign)
-  await next.commit('existing.sav',skirmish,map)
-  const original=await prior.read(slot)
-  const existing=await next.read('existing.sav')
-  // An incompatible manifest must not touch storage. Normal import stays strict.
-  await assert.rejects(next.import(original.file),/版本/)
-  const invalid=[
-    before,undefined,{...after,release:'unbound'},
-    {...after,config:after.config.replace('/'+game+'/',game==='ra2'?'/yuri/':'/ra2/')},
-    {...after,config:'../'+after.config},manifest('../unsafe'),
-    manifest('release-2','d'.repeat(64)),manifest('release-2',undefined,'d'.repeat(64)),
-    ...[{engine:engine+1},{engine:undefined},{build:'a'.repeat(64)},{mod:'other'}].map(
-      fields=>({...after,saves:{...after.saves,...fields}}))
-  ]
-  for (const bad of invalid) {
-    assert.equal((await migrateSaves({},game,before,bad)).compatible,false)
-    assert.equal((await migrateSaves({},game,bad,before)).compatible,false)
-  }
-  const migrate=(storage=store)=>migrateSaves(storage,game,before,after)
-  const broken=async key=>{
-    await store.put(key,new Blob())
-    throw Error('quota')
-  }
-  await assert.rejects(migrate({...store,put:broken}),/quota/)
-  await assert.rejects(migrate({...store,put:key=>store.put(key,new Blob())}),/无效/)
-  assert.equal((await next.list()).length,1)
-  await store.put(prior.prefix+'broken.sav',original.file.slice(0,-1))
-  await store.remove(asset)
-  const partial=await migrate()
-  assert.equal(partial.compatible,true)
-  assert.equal(partial.migrated,1)
-  assert.equal(partial.skipped,1)
-  assert.deepEqual(partial.errors.map(e=>e.name).sort(),['broken.sav','custom.sav'])
-  assert.equal(await store.get(next.prefix+'custom.sav'),undefined)
-  await store.put(asset,new Blob(['custom']))
-  await store.remove(prior.prefix+'broken.sav')
-  const concurrent=await Promise.all([migrate(),migrate()])
-  assert.deepEqual(concurrent.map(r=>r.migrated).sort(),[0,1])
-  assert.deepEqual(await migrate(),{compatible:true,migrated:0,skipped:3,errors:[]})
-  const migrated=await next.read(slot)
-  assert.deepEqual(migrated.meta,{...original.meta,...next.info})
-  assert.deepEqual(await migrated.raw.arrayBuffer(),await original.raw.arrayBuffer())
-  assert.deepEqual((await next.read('custom.sav')).meta.map,map)
-  assert.deepEqual(await (await next.read('existing.sav')).file.arrayBuffer(),await existing.file.arrayBuffer())
-  assert.deepEqual(await (await prior.read(slot)).file.arrayBuffer(),await original.file.arrayBuffer())
-  await next.commit('new.sav',campaign)
-  assert.deepEqual(await migrateSaves(store,game,after,before),{compatible:true,migrated:1,skipped:3,errors:[]})
-  assert.deepEqual(await (await prior.read('new.sav')).raw.arrayBuffer(),await migrated.raw.arrayBuffer())
-  console.log(game,'release-only migration, rejection, interrupted writes, retry and rollback OK')
-}
-
 const dir=await mkdtemp(join(tmpdir(),'rera2-saves-'))
 const profile={release:'test',saves:{build:'a'.repeat(64),content:'b'.repeat(64)}}
 const other={release:'test2',saves:{...profile.saves,build:'c'.repeat(64)}}
 const store=await localStore(join(dir,'user'))
 try {
   for (const game of ['ra2','yuri']) {
-    await migration(await localStore(join(dir,'migration')),game)
     const lib=new Saves(store,game,profile)
     assert.deepEqual(await lib.list(),[])
     const files=new Files(game,[['legacy.sav',new Blob()]],store)
@@ -117,7 +49,11 @@ try {
       const wrong=new Saves(empty,game,{...profile,saves:{...profile.saves,...fields}})
       await assert.rejects(wrong.import(file),error)
     }
-    assert.deepEqual(await new Saves(store,game,other).list(),[])
+    const updated=new Saves(store,game,other)
+    assert.deepEqual(await updated.list(),[])
+    await updated.commit(slot,skirmish)
+    assert.deepEqual(new Uint8Array(await (await lib.read(slot)).raw.arrayBuffer()),campaign)
+    assert.deepEqual(new Uint8Array(await (await updated.read(slot)).raw.arrayBuffer()),skirmish)
     assert.equal(await target.import(file),slot)
     await files.commitSave(slot,skirmish)
     await store.put('blocks/fixture',new Blob(['resource']))

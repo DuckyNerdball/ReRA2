@@ -1,5 +1,4 @@
 import {rangeMounts} from './ranges.mjs'
-import {migrateSaves} from './saves.mjs'
 
 const base=new URL('./',import.meta.url)
 const key=new URL('offline/current',base).href
@@ -73,10 +72,6 @@ async function install(game,profile,store,signal,progress) {
   const worker=await navigator.serviceWorker.register(new URL('offline-worker.mjs',base),{scope:base.href})
   await navigator.serviceWorker.ready
   if(!worker.active) throw Error('Offline worker unavailable')
-  if(old && old.digest!==digest) {
-    const result=await migrateSaves(store,game,old.profile,snapshot)
-    if(result.errors.length) throw Error(result.errors[0].error)
-  }
   signal.throwIfAborted()
   records[game]={digest,profile:snapshot,previous:old?.digest===digest?old.previous:old?.digest}
   records.latest=route(game,digest)

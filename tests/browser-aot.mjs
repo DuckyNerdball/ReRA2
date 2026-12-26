@@ -116,7 +116,8 @@ try {
           const library=new Saves(await browserStore(),'${profile}',version)
           return (await library.list()).filter(row=>!row.error).map(row=>row.name)
         })()`)
-        assert(saves.includes(mission.replace('.map','.sav')),JSON.stringify(saves))
+        if(process.env.EXPECT_EMPTY_SAVES==='1')assert.deepEqual(saves,[])
+        else assert(saves.includes(mission.replace('.map','.sav')),JSON.stringify(saves))
         console.log('Verified guest save',saves)
       }
       if(process.env.TEST_SWITCH==='1') {
@@ -325,6 +326,8 @@ try {
     }
     let previous,start,dragTick,positioned
     const frames=await until(async()=>{
+      if(process.env.EXPECT_EMPTY_SAVES==='1')
+        await evaluate("document.querySelector('video[data-clip=briefing]')?.click()")
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
       if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)

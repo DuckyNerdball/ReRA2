@@ -72,4 +72,4 @@ with TemporaryDirectory(prefix='offline-browser-') as folder:
             browser(MISSION=mission,EXPECT_SNAPSHOT=old,OFFLINE_RESUME='1')
             write(path,config)
             update(root,False)
-            browser(MISSION=mission,EXPECT_SNAPSHOT=profile['offline']['digest'],OFFLINE_RESUME='1')
+            browser(MISSION=mission,EXPECT_SNAPSHOT=profile['offline']['digest'],EXPECT_EMPTY_SAVES='1')
