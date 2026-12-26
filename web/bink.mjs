@@ -94,6 +94,18 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
 
 // Private staging may supply a browser-decodable version of the one silent
 // loop in langmd.mix. The guest still opens, positions and blits the frames.
+export async function menuSource(path,signal) {
+  const url=new URL(path,document.baseURI)
+  if (url.origin!==location.origin) throw Error('Invalid menu video URL')
+  const response=await fetch(url,{signal,redirect:'error'})
+  if (!response.ok) throw Error('Menu video unavailable')
+  const blob=new Blob([await response.arrayBuffer()],{type:'video/webm'})
+  signal.throwIfAborted()
+  const source=URL.createObjectURL(blob)
+  signal.addEventListener('abort',()=>URL.revokeObjectURL(source),{once:true})
+  return source
+}
+
 export function menuDecoder(path,signal) {
   let source,failed=false
   return async file=>{
@@ -110,14 +122,7 @@ export function menuDecoder(path,signal) {
     }
     try {
       if (!source) {
-        const url=new URL(path,document.baseURI)
-        if (url.origin!==location.origin) throw Error('Invalid menu video URL')
-        const response=await fetch(url,{signal,redirect:'error'})
-        if (!response.ok) throw Error('Menu video unavailable')
-        const blob=new Blob([await response.arrayBuffer()],{type:'video/webm'})
-        signal.throwIfAborted()
-        source=URL.createObjectURL(blob)
-        signal.addEventListener('abort',()=>URL.revokeObjectURL(source),{once:true})
+        source=await menuSource(path,signal)
       }
       signal.throwIfAborted()
       signal.addEventListener('abort',close,{once:true})

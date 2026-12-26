@@ -77,6 +77,27 @@ class Handler(Stage):
         path=self.path[1:]
         if path=='test.html':
             data=PAGE
+            if self.server.launcher:
+                data=(ROOT/'web/index.html').read_bytes().replace(b'</html>',b"""
+<script type=module>
+const wait=()=>new Promise(r=>setTimeout(r,100))
+async function check() {
+  for(let i=0;i<80 && !document.querySelector('button.poster');i++) await wait()
+  document.querySelector('button.poster[data-game=yuri]').click()
+  for(let i=0;i<80;i++) {
+    const film=document.querySelector('.radar video')
+    if(film && film.currentTime>0.2 && film.getBoundingClientRect().width>100 &&
+       getComputedStyle(film.previousElementSibling).display==='none') {
+      document.querySelector('#back').click()
+      if(film.isConnected || !film.paused) throw Error('menu still playing')
+      return {revealed:true}
+    }
+    await wait()
+  }
+  throw Error('missing launcher animation')
+}
+fetch('/result',{method:'POST',body:JSON.stringify(await check().catch(e=>({error:e.message})))})
+</script></html>""")
             mime='text/html'
         elif path in self.server.modules:
             data=self.server.modules[path].read_bytes()
@@ -101,6 +122,7 @@ class Handler(Stage):
 def test(args, target):
     chrome=os.getenv('CHROME','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
     with tempfile.TemporaryDirectory() as tmp,http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+        server.launcher=target=='yuri-launcher'
         server.root=args.tree.resolve()
         server.modules={p.name:p for p in (ROOT/'web').glob('*.mjs')}
         server.config=json.loads((server.root/'versions.json').read_bytes())['yuri']['config'].removeprefix('./')
@@ -118,7 +140,7 @@ def test(args, target):
                     server.handle_request()
             print(server.result,'clip requests',server.clips,flush=True)
             assert server.result and not server.result.get('error')
-            assert server.clips==int(target=='yuri-menu')
+            assert server.clips==int(target in ('yuri-menu','yuri-launcher'))
             assert server.result['revealed'] or server.result['frames']>=7
         finally:
             proc.terminate()
@@ -132,5 +154,5 @@ if __name__=='__main__':
     args=p.parse_args()
     # The runtime's measurement hook is enabled with the exact #measure fragment.
     PAGE=PAGE.replace(b"let revealed=false",b"if(mode==='campaign') location.hash='measure'; let revealed=false")
-    for name in ('yuri-menu','ra2-campaign','yuri-campaign'):
+    for name in ('yuri-launcher','yuri-menu','ra2-campaign','yuri-campaign'):
         test(args,name)

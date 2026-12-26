@@ -1,3 +1,4 @@
+import {menuSource} from './bink.mjs'
 import {openMods} from './mod-ui.mjs'
 import {applyMods,readMods,modProfile} from './mods.mjs'
 import {openSkirmish} from './skirmish-ui.mjs'
@@ -130,6 +131,7 @@ export async function home({index,store,run,chooseDirectory}) {
   async function start(id,campaign) {
     if(modErrors[id]) {status.textContent=modErrors[id];return}
     const screen=fullscreen(settings.fullscreen)
+    radar?.abort()
     active?.controller.abort()
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
     const signal = session.controller.signal
@@ -162,6 +164,7 @@ export async function home({index,store,run,chooseDirectory}) {
     document.body.classList.remove('playing')
     status.textContent=''
     fullscreen(false)
+    showGame(selectedGame)
   }
   get('#leave').onclick=()=>{
     if (confirm(text('返回启动页？未保存的进度将丢失。','Return to the launcher? Unsaved progress will be lost.'))) {
@@ -170,9 +173,39 @@ export async function home({index,store,run,chooseDirectory}) {
     }
   }
   const names={ra2:'Red Alert 2',yuri:"Yuri’s Revenge",'mental-omega':'Mental Omega'}
-  let selectedGame
+  let selectedGame,radar
+  async function showRadar(art,signal) {
+    const response=await fetch(index.yuri.config,{signal,mode:'same-origin',redirect:'error'})
+    const {menuClip}=await response.json()
+    if (!menuClip) return
+    const src=await menuSource(menuClip,signal)
+    signal.throwIfAborted()
+    const film=document.createElement('video')
+    film.muted=film.loop=film.playsInline=true
+    film.setAttribute('aria-hidden','true')
+    function restore() {
+      film.pause()
+      film.remove()
+      art.classList.remove('radar')
+    }
+    signal.addEventListener('abort',restore,{once:true})
+    film.onerror=restore
+    film.src=src
+    await film.play()
+    signal.throwIfAborted()
+    if (film.videoWidth!==632 || film.videoHeight!==570) return restore()
+    art.append(film)
+    art.classList.add('radar')
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches) film.pause()
+  }
   function showGame(id) {
+    radar?.abort()
     selectedGame=id
+    if(id==='yuri' && !active && index.yuri?.config) {
+      radar=new AbortController()
+      // Keep the cover for packages without the optional local clip.
+      showRadar(get('nav section[data-game=yuri] .poster'),radar.signal).catch(()=>{})
+    }
     get('#back').hidden=!id
     for (const el of get('nav').children)
       el.hidden=el.matches('section') ? el.dataset.game!==id : !!id
