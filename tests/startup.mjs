@@ -72,6 +72,8 @@ if (reload) actions.splice(1,2,[256,1673],[183,1039])
 if (saveProbe) actions.push([181,1311],[692,1735])
 let startFrame, startCommand=false
 const afterStart=new Set()
+const sidebar=mission && process.env.SIDEBAR==='1'
+const sidebarDialogs=[]
 const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:process.env.TRACE,
   onCommand(box,id) {
     if (!startCommand && skirmish && box.resourceId===258 && id===1559) {
@@ -82,6 +84,24 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
   },
   onDialog(box,post) {
     if (box.resourceId===258) modCheck?.(box)
+    if(sidebar && [268,181].includes(box.resourceId)){
+      const id=box.resourceId===268?1059:1670
+      const button=box.items.find(w=>w.id===id)
+      assert(button)
+      sidebarDialogs.push(box.resourceId)
+      const ready=tick+6000
+      pendingClick=()=>{
+        if(tick<ready)return
+        assert(button.visible && !(button.style&0x8000000))
+        session.mouseX=box.x+button.x+(button.w>>1)
+        session.mouseY=box.y+button.y+(button.h>>1)
+        for(const msg of [0x200,0x201,0x202])
+          post(button.hwnd,msg,Number(msg===0x201),(button.h>>1)<<16|(button.w>>1))
+        console.log('Return',button.title)
+        pendingClick=null
+      }
+      return
+    }
     if (scripted) {
       if (box.resourceId===226) session.menu=true
       return
@@ -278,6 +298,7 @@ async function execute(dir) {
   let child = null, stopped = false, scenarioProbe=false, firstTick, lastTick, move
   const audit=mission && !meta.launcher && process.env.REDRAW_TRACE &&
     (await import('./redraw-trace.mjs')).redrawTrace(game,host,x,meta.imports,process.env.REDRAW_TRACE==='extra')
+  let clicked=0
   let sampledFrame
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const before=profile && move && performance.now()
@@ -387,6 +408,15 @@ async function execute(dir) {
         }
         assert(sim-firstTick<300,'orders did not drain')
       }
+      if(sidebar && firstTick && sim>=firstTick+30+clicked*3 && clicked<6){
+        const box=[...host.ui.windows.values()].reverse().find(w=>w.visible && !w.items && w.w>=640)
+        const x=box.w-(clicked<3?100:48),y=29,phase=clicked%3
+        session.mouseX=x
+        session.keys=new Set(phase===1?[1]:[])
+        session.mouseY=y
+        host.ui.post(box.hwnd,0x200+phase,phase===1?1:0,y<<16|x)
+        console.log('SIDEBAR',box.w,x,y,clicked++)
+      }
       if(audit && firstTick!==undefined){
         audit.sample(sim,tick)
         if(name==='kernel32.dll!Sleep' && audit.pacer()){
@@ -394,7 +424,7 @@ async function execute(dir) {
           tick++
         }
       }
-      if (!move && sim>=firstTick+(pixels || audit?120:10) && sim<100000) {
+      if (!move && sim>=firstTick+(pixels || audit?120:sidebar?60:10) && sim<100000) {
         lastTick=sim
         stopped=true
         break
@@ -486,6 +516,10 @@ async function execute(dir) {
       events.push('verified-difficulty:'+difficulty)
     }
     assert(lastTick>=firstTick+10,'campaign simulation did not advance')
+    if(sidebar){
+      assert.deepEqual(sidebarDialogs,[268,181])
+      assert.equal(pendingClick,null)
+    }
     if(audit)audit.finish()
     if(pixels)console.log('PIXELS',JSON.stringify({game,mission,frames,firstTick,lastTick,digest:pixels.digest('hex')}))
     writeFileSync(root+'/events.json',JSON.stringify(events))

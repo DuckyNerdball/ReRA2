@@ -14,6 +14,8 @@ GAME = os.environ.get("GAME", "yuri")
 if GAME not in ("ra2", "yuri"):
     raise ValueError(GAME)
 VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604, 0x810000)
+# Mission briefing (dialog 268) passes its callback in EDX at 63b196 / 65f62e.
+BRIEFING = {'ra2': 0x63b270, 'yuri': 0x65f710}
 # Guest-side callbacks must also appear as code literals in translated blocks.
 RA2_CALLBACKS = {
     0x4075b0, 0x4094d0, 0x41ba10, 0x45ecf0, 0x480c00, 0x49c3f0, 0x4a9af0, 0x4f0290, 0x4f8cf0, 0x511300, 0x511380,
@@ -146,6 +148,8 @@ def compile_module(tmp, launcher):
     if not launcher:
         blocks(tr, image, entry, code, 33000, units, edges=edges)
         if GAME=='yuri': blocks(tr,image,entry,code,46000,units,callbacks=[0x7b8610,0x7b8524,0x633179,0x633278,0x43823b,0x438250,0x52adac,0x52aba7,0x7ba3e7,0x65c3c4,0x65c381,0x6bd6b1,0x6c6380,0x6bc42a,0x6c642b],edges=edges)
+        blocks(tr, image, entry, code, len(units)+4096, units, callbacks=[BRIEFING[GAME]],
+               edges=edges, incremental=True)
         module,regions,info,callbacks = server(tmp,tr,GAME)
         meta['server'] = info
         units.update(blocks(tr,module,info['entry'],regions,12000,callbacks=callbacks+list(info['exports'].values())))
