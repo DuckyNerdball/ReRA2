@@ -167,6 +167,9 @@ def offline_index(output, index):
     """Pin the web shell and runtime files separately from the range store."""
     shell = [p for p in output.iterdir() if p.suffix in ('.mjs','.png','.html')]
     for game, profile in index.items():
+        if 'config' not in profile:
+            continue
+        profile.pop('offline',None)
         config = output/profile['config']
         data = json.loads(config.read_bytes())
         code = (output/data['wasm']).parent
@@ -176,14 +179,29 @@ def offline_index(output, index):
         paths.extend(sorted((output/'map-previews'/game).glob('*.png')))
         if data.get('menuClip'):
             paths.append(output/data['menuClip'])
+        media = data.get('briefingMedia', {})
+        for name in [*data.get('campaignModules', {}).values(), *media.get('clips', {}).values()]:
+            if not name.startswith('./') or '..' in Path(name).parts:
+                raise ValueError('unexpected campaign file path')
+            paths.append(output/name)
+        paths = sorted(set(paths))
         files = {p.relative_to(output).as_posix():sha256(p.read_bytes()).hexdigest() for p in paths}
-        size = sum(p.stat().st_size for p in paths) + sum(o['size'] for o in data['menu']['objects'].values())
+        objects = {**data['menu']['objects'], **media.get('archive', {}).get('objects', {})}
+        size = sum(p.stat().st_size for p in paths) + sum(o['size'] for o in objects.values())
         path = output/('offline-'+game+'.json')
         write(path, dict(game=game, profile=profile, files=files))
         profile['offline'] = dict(digest=sha256(path.read_bytes()).hexdigest(), size=size)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None, menu_clip=None, previews=None):
+def refresh_offline(root):
+    index = json.loads((root/'versions.json').read_bytes())
+    offline_index(root,index)
+    for release in {p['release'] for p in index.values() if 'config' in p}:
+        write(root/'releases'/release/'index.json',index)
+    write(root/'versions.json',index)
+
+
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None, menu_clip=None, previews=None, sov01_module=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -214,6 +232,19 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
             path=output/index['yuri']['config']
             config=json.loads(path.read_bytes())
             config['menuClip']='./menu-yuri.bin'
+            write(path,config)
+        if sov01_module:
+            path = output/index['ra2']['config']
+            config = json.loads(path.read_bytes())
+            code = Path(config['wasm']).parent
+            if (sov01_module.parent/'meta.json').read_bytes() != (output/code/'meta.json').read_bytes():
+                raise ValueError('SOV01 module metadata mismatch')
+            data = sov01_module.read_bytes()
+            if not data.startswith(b'\0asm\x01\0\0\0'):
+                raise ValueError('Expected SOV01 WebAssembly module')
+            target = code/('sov01t-'+sha256(data).hexdigest()+'.wasm')
+            (output/target).write_bytes(data)
+            config.setdefault('campaignModules',{})['sov01t.map']='./'+target.as_posix()
             write(path,config)
         offline_index(output,index)
         if mo_dirs:
@@ -250,6 +281,7 @@ if __name__ == '__main__':
                    help='inspect local 3.3.0 and 3.3.6 directories for a non-playable status card')
     p.add_argument('--menu-clip',type=Path,help='private silent Yuri menu loop from menu_clip.py')
     p.add_argument('--previews',type=Path,help='local numbered map previews')
+    p.add_argument('--sov01-module',type=Path,help='tested RA2 army build with matching adjacent meta.json')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs,args.menu_clip,args.previews)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs,args.menu_clip,args.previews,args.sov01_module)

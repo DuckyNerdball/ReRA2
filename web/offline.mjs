@@ -62,7 +62,9 @@ async function install(game,profile,store,signal,progress) {
   if(config.wasm!=='./builds/'+build+'/'+game+'.wasm' ||
       ['build','content','mod','engine'].some(k=>config.saves?.[k]!==pack.profile.saves?.[k]))
     throw Error('Invalid build or save identity')
-  await downloadBlocks(config.menu,store,(path,start,size)=>fetch(new URL(path,base),{
+  const menus=[config.menu]
+  if(config.briefingMedia)menus.push(config.briefingMedia.archive)
+  for(const menu of menus)await downloadBlocks(menu,store,(path,start,size)=>fetch(new URL(path,base),{
     signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
   }),signal,n=>progress(done+n))
   signal.throwIfAborted()

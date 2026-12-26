@@ -79,3 +79,22 @@ with TemporaryDirectory() as d:
     assert result['common.json']['ranges']==[['a',4,4]]
     assert result['menu.json']['ranges']==[['a',0,4]]
     assert result['maps/flat-field.json']['ranges']==[['a',8,3]]
+
+from stage import refresh_offline
+with TemporaryDirectory() as d:
+    root=Path(d)
+    write(root/'versions.json',dict(ra2=dict(config='./config.json',release='test'),inspection={}))
+    write(root/'builds/main/checksums.json',{})
+    write(root/'config.json',dict(wasm='./builds/main/main.wasm',menu=dict(objects={'a':dict(size=12)}),
+          campaignModules={'mission.map':'./builds/main/campaign.wasm'},
+          briefingMedia=dict(clips={'620':'./opening.bin'},archive=dict(objects={'b':dict(size=31)}))))
+    (root/'opening.bin').write_bytes(b'clip')
+    (root/'builds/main/campaign.wasm').write_bytes(b'module')
+    refresh_offline(root)
+    first=(root/'versions.json').read_bytes()
+    refresh_offline(root)
+    assert first==(root/'versions.json').read_bytes()==(root/'releases/test/index.json').read_bytes()
+    pack=json.loads((root/'offline-ra2.json').read_bytes())
+    assert 'offline' not in pack['profile']
+    assert set(pack['files'])=={'builds/main/checksums.json','config.json','builds/main/campaign.wasm','opening.bin'}
+    assert json.loads(first)['ra2']['offline']['size']==43+sum((root/k).stat().st_size for k in pack['files'])

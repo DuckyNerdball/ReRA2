@@ -31,6 +31,12 @@ for (const game of ['ra2','yuri']) {
   const {menu,wasm}=profile
   assert.deepEqual(json(join(dirname(config),'mounts.json')),menu)
   const base=dirname(wasm)
+  const modules=Object.values(profile.campaignModules??{})
+  const clips=Object.values(profile.briefingMedia?.clips??{})
+  const menus=[menu]
+  if(profile.briefingMedia)menus.push(profile.briefingMedia.archive)
+  for(const path of modules)assert(dirname(path)===dirname(wasm) && /^[-\w]+\.wasm$/.test(path.slice(base.length+1)))
+  for(const path of clips)assert(/^\.\/[\w-]+\.bin$/.test(path))
   const checks=json(join(base,'checksums.json'))
   const {offline,...snapshot}=versions[game]
   if(offline || process.argv.includes('--offline')) {
@@ -41,9 +47,10 @@ for (const game of ['ra2','yuri']) {
     assert.deepEqual(pack.profile,snapshot)
     const required=[...readdirSync(root).filter(f=>/\.(mjs|png|html)$/.test(f)),
       join(dirname(config),'config.json'),join(base,'checksums.json'),
-      ...Object.keys(checks).map(file=>join(base,file))]
+      ...Object.keys(checks).map(file=>join(base,file)),
+      ...[...modules,...clips].map(path=>join(path))]
     for(const name of required) assert(Object.hasOwn(pack.files,name),name)
-    let size=Object.values(menu.objects).reduce((n,obj)=>n+obj.size,0)
+    let size=Object.values(Object.assign({},...menus.map(m=>m.objects))).reduce((n,obj)=>n+obj.size,0)
     for(const [name,digest] of Object.entries(pack.files)) {
       const bytes=read(name)
       assert.equal(hash(bytes),digest,name)
@@ -51,9 +58,10 @@ for (const game of ['ra2','yuri']) {
     }
     assert.equal(size,offline.size)
   }
-  for (const file of [game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
+  const extra=new Set(modules.map(path=>path.slice(base.length+1)))
+  for (const file of [...extra,game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
     const bytes=read(join(base,file))
-    assert.equal(hash(bytes),checks[file],file)
+    if(!extra.has(file) || file===game+'.wasm' || Object.hasOwn(checks,file))assert.equal(hash(bytes),checks[file],file)
     if(file.endsWith('.bin')) assert.equal(bytes.readUInt16LE(),0)
     if(file.endsWith('.wasm')) {
       const module=new WebAssembly.Module(bytes)
@@ -62,7 +70,7 @@ for (const game of ['ra2','yuri']) {
       assert(WebAssembly.Module.exports(module).some(x=>x.name==='run'))
     }
   }
-  for (const {path,digest,size} of menu.mounts) {
+  for (const menu of menus) for (const {path,digest,size} of menu.mounts) {
     assert(!/[/\\]|\.(dll|exe|sav|ini)$/i.test(path))
     assert(/^[a-f0-9]{64}$/.test(digest))
     const key='objects/sha256/'+digest.slice(0,2)+'/'+digest

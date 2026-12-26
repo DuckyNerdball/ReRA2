@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     wasm = stage/config['wasm']
     wasm.unlink()
     shutil.copyfile(module,wasm)
-    for name in ('runtime.mjs','launcher.mjs'):
+    for name in ('runtime.mjs','launcher.mjs','startup.mjs'):
         (stage/name).unlink()
         shutil.copyfile(Path('web')/name,stage/name)
     if os.environ.get('REDRAW')=='1':

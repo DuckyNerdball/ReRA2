@@ -6,7 +6,7 @@ import sys
 import shutil
 from tempfile import TemporaryDirectory
 
-from stage import ROOT, blob, write
+from stage import ROOT, blob, write, refresh_offline
 
 
 def prepare(mount, root, optimized=None):
@@ -46,8 +46,9 @@ def prepare(mount, root, optimized=None):
     if optimized:
         dest = Path(config['wasm']).with_name('campaign.wasm')
         shutil.copyfile(optimized,root/dest)
-        config['campaignModules']={'all01t.map':'./'+str(dest)}
+        config.setdefault('campaignModules',{})['all01t.map']='./'+str(dest)
     write(path,config)
+    refresh_offline(root)
 
 
 if __name__=='__main__':
