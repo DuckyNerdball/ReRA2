@@ -143,3 +143,18 @@ visit per profile supplies menu.json. It includes entering skirmish setup and
 returning to the menu. The synthetic two-player field supplies the additional
 ranges in maps/flat-field.json and its shared blocks move to common.json.
 The field remains local. No user map is published.
+
+### Local handoff tree
+
+The ignored `build/local-standalone` tree uses RA2 229,544 blocks and YR
+249,464 blocks. [Final menu visits](menu-final.json) used the same two
+builds and input host, cold and then warm at 800×600. RA2 fetched 58,849,737
+object bytes and then zero, YR 93,181,001 and then 262,144. F10 and the
+display settings test passed on both. These numbers exclude application code.
+
+All 40 campaign openings and both synthetic skirmishes reconstructed the
+recorded cold block sets exactly from the common and per-scene manifests,
+with no overlap. RA2 has 268 common blocks and 112–183 additional blocks.
+YR has 426 common blocks and 149–278 additional blocks. Menu captures are
+independent. This demonstrates reproducibility of these traces, not a
+minimum working set or a complete offline release.

@@ -1,0 +1,34 @@
+[
+  {
+    "requests": 203,
+    "bytes": 124133908,
+    "objectBytes": 58849737,
+    "config": "profiles/ra2/6c908b256cfd53e2400994ff51a635950a2b47257f69506c768a8c98875dcace/config.json",
+    "objectRequests": 164,
+    "objectCount": 49
+  },
+  {
+    "requests": 39,
+    "bytes": 65284171,
+    "objectBytes": 0,
+    "config": "profiles/ra2/6c908b256cfd53e2400994ff51a635950a2b47257f69506c768a8c98875dcace/config.json",
+    "objectRequests": 0,
+    "objectCount": 0
+  },
+  {
+    "requests": 366,
+    "bytes": 163442265,
+    "objectBytes": 93181001,
+    "config": "profiles/yuri/7be5d28356aef76574bda2e56760bcbcfa0f92f7a13ac33ae7ba97b7177e3c29/config.json",
+    "objectRequests": 327,
+    "objectCount": 29
+  },
+  {
+    "requests": 40,
+    "bytes": 70523408,
+    "objectBytes": 262144,
+    "config": "profiles/yuri/7be5d28356aef76574bda2e56760bcbcfa0f92f7a13ac33ae7ba97b7177e3c29/config.json",
+    "objectRequests": 1,
+    "objectCount": 1
+  }
+]
