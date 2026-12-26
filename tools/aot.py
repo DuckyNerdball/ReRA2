@@ -86,8 +86,14 @@ def generate(cache, src, extra=()):
     print(cache, len(pcs), 'unique blocks', flush=True)
 
 
-def compile_guest(src, dest, jobs, optimize):
+def compile_guest(src, dest, jobs, optimize, render_probe=False):
     flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
+    exports = EXPORTS
+    if render_probe:
+        if 'RECOMP_RENDER_PROBE' not in (src/'main.cpp').read_text():
+            raise ValueError('regenerate main.cpp before enabling the redraw probe')
+        flags.append('-DRECOMP_RENDER_PROBE')
+        exports = EXPORTS + ['redraw']
     parts = json.loads((src/'manifest.json').read_bytes())
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
         def compile_one(path):
@@ -97,7 +103,7 @@ def compile_guest(src, dest, jobs, optimize):
         paths = [src/'main.cpp', ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         objects = list(pool.map(compile_one, paths))
         subprocess.run([*flags,*objects,'--no-entry','-sSTANDALONE_WASM',
-                        '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in EXPORTS),
+                        '-sINITIAL_HEAP=336MB','-sEXPORTED_FUNCTIONS='+','.join('_'+s for s in exports),
                         '-o',Path(tmp)/'debug.wasm'],check=True)
         (Path(tmp)/'debug.wasm').replace(dest/'debug.wasm')
 
@@ -191,6 +197,7 @@ def main():
                         help='write a reusable private main-program translation trace instead of a package')
     parser.add_argument('--merge',type=Path,action='append',default=[],
                         help='additional matching trusted main-program trace or cache directory')
+    parser.add_argument('--render-probe',action='store_true',help='experimental main-thread redraw entry for local measurements')
     parser.add_argument('-j',type=int,default=4)
     parser.add_argument('-O',type=int,choices=range(4),default=0)
     args = parser.parse_args()
@@ -215,7 +222,7 @@ def main():
             return save_trace(args.cache,out)
         prepare(args.cache,out,args.merge)
     for sub in ('launcher',''):
-        compile_guest(out/sub/'src',out/sub,args.j,args.O)
+        compile_guest(out/sub/'src',out/sub,args.j,args.O,args.render_probe and not sub)
 
 
 def prepare(cache,out,extra=()):

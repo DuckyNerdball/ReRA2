@@ -96,11 +96,34 @@ void attach(uint32_t entry, uint32_t base) {
     wr32(stack()+12, 0);
     cpu.eip = entry;
 }
+// Diagnostic builds only. Suspend the main thread at a host call and
+// use a private return PC to restore every register before handling it.
+#ifdef RECOMP_RENDER_PROBE
+static GuestContext backup;
+static GuestContext *drawing;
+int redraw(uint32_t entry, uint32_t self) {
+    if (drawing || active!=contexts) return 0;
+    drawing=active;
+    backup=*active;
+    cpu.r[R_ESP]-=4;
+    wr32(stack(),0x20508);
+    cpu.r[R_ECX]=self;
+    cpu.eip=entry;
+    return 1;
+}
+#endif
 uint32_t run(uint32_t millis) {
     const auto ticks = uint64_t(millis)*1000000;
     if (guestTicks<ticks) guestTicks=ticks;
     for (int i=0; i<8192; ++i) {
         uint32_t pc = cpu.eip;
+#ifdef RECOMP_RENDER_PROBE
+        if (pc==0x20508 && active==drawing) {
+            *active=backup;
+            drawing=nullptr;
+            return cpu.eip;
+        }
+#endif
         struct Block { uint32_t addr; void (*fn)(X86*); };
         static const Block table[] = {
         @CASES@

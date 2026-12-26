@@ -134,6 +134,36 @@ async function execute({parent,child},session,files,signal) {
       // threads also call Sleep, and requested delay is not elapsed time.
       const returns=meta.game==='ra2'?[0x540b32,0x540b39]:[0x55e332,0x55e339]
       let presents=0,sleeps=0,requestedMs=0
+      if (location.hash==='#redraw') {
+        if (!x.redraw) throw Error('需要 --render-probe 构建')
+        const [entry,self]=meta.game==='ra2'?[0x4e0b30,0x8324e0]:[0x4f4480,0x87f7e8]
+        const probe=window.redrawStats={calls:0,returns:0,changed:0,tiny:0,tickChanges:0,duration:0}
+        let next=0,sp=0,start,tick
+        session.redraw=()=>{
+          if (!returns.includes(host.get(x.stack()))) return false
+          // The sentinel restores the original Sleep. Let it run exactly once.
+          if (sp===x.stack()) {
+            probe.returns++
+            probe.duration+=performance.now()-start
+            if (tick!==host.get(address)) probe.tickChanges++
+            sp=0
+            return false
+          }
+          const t=performance.now(),slot=x.stack()
+          if (sp || t<next || !host.get(address) || !x.redraw(entry,self)) return false
+          tick=host.get(address)
+          sp=slot
+          start=t
+          next=t+1000/120
+          probe.calls++
+          return true
+        }
+        session.observeRedraw=dirty=>{
+          if (!sp || !dirty) return
+          probe.changed++
+          if (dirty[2]<=64 && dirty[3]<=64) probe.tiny++
+        }
+      }
       session.waitSample=()=>{
         if (returns.includes(host.get(x.stack()))) {
           sleeps++
@@ -142,6 +172,7 @@ async function execute({parent,child},session,files,signal) {
       }
       session.sample=dirty=>{
         presents++
+        session.observeRedraw?.(dirty)
         if (dirty) session.report({tick:host.get(address),presents,sleeps,requestedMs,
           width:dirty[2],height:dirty[3]})
       }
@@ -160,7 +191,10 @@ async function execute({parent,child},session,files,signal) {
       }
       const pc=x.run(session.now()), name=meta.imports[pc]
       if (!meta.launcher && name==='user32.dll!PeekMessageA') session.campaignPoll?.()
-      if (!meta.launcher && name==='kernel32.dll!Sleep') session.waitSample?.()
+      if (!meta.launcher && name==='kernel32.dll!Sleep') {
+        if (session.redraw?.()) continue
+        session.waitSample?.()
+      }
       if (!name) throw Error('缺少 AOT 代码 0x'+x.last().toString(16)+' → 0x'+pc.toString(16))
       if (meta.launcher && name==='kernel32.dll!CreateProcessA') {
         if (host.str(host.arg(1)).toLowerCase()!==child.meta.executable.toLowerCase()) throw Error('启动目标不匹配')
@@ -200,7 +234,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
   }
-  if (location.hash==='#measure') {
+  if (['#measure','#redraw'].includes(location.hash)) {
     session.report=detail=>container.dispatchEvent(new CustomEvent('primary-update',{detail,bubbles:true}))
   }
   if (campaign) await installCampaign(files,session,campaign)

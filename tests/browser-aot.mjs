@@ -10,7 +10,8 @@ const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600
 assert(['ra2','yuri'].includes(profile) && /^\d+$/.test(port))
 const mission=process.env.MISSION
 const foreground=process.env.FOREGROUND==='1'
-const url='http://127.0.0.1:'+port+'/'+(mission?'#measure':'')
+const redraw=process.env.REDRAW==='1'
+const url='http://127.0.0.1:'+port+'/'+(mission?(redraw?'#redraw':'#measure'):'')
 const dir=await mkdtemp(join(tmpdir(),'aot-'))
 const browser=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   [...(foreground?['--window-position=0,0']:['--headless=new']),'--no-first-run','--disable-background-networking','--remote-debugging-port=0',
@@ -182,6 +183,11 @@ try {
       if(duration && (!samples[start] || samples.at(-1)[1]-samples[start][1]<duration)) return
       if(samples.at(-1)[0]>=samples[0][0]+10) return samples.slice(start)
     },360)
+    if (redraw) {
+      const stats=await evaluate('window.redrawStats')
+      console.log('REDRAW',JSON.stringify(stats))
+      assert(stats.returns>0 && stats.calls-stats.returns<=1 && stats.tickChanges===0)
+    }
     const times=await evaluate('loadTimes')
     const field=times.field
     const chosen=times['press:1770']??times['press:1772']??times['press:1771']
