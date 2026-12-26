@@ -5,7 +5,17 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from hot_blocks import HOT, specialize, army_blocks
+from hot_blocks import HOT, MOVEMENT_HOT, specialize, army_blocks
+from aot import dispatcher
+
+# Inlining a launch hook would skip its wrapper. Check actual dispatch entries.
+profile = sorted(MOVEMENT_HOT)
+table = dispatcher(profile)
+assert len(profile) == 525
+assert not (army_blocks({}) & MOVEMENT_HOT)
+assert (army_blocks({'sample.cpp':profile[:2]}) & MOVEMENT_HOT) == set(profile[:2])
+for pc in profile:
+    assert f'{{{pc}, fn_{pc:08x}}},' in table
 
 a,b,*rest = sorted(HOT)
 main = '''
