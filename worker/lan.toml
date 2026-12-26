@@ -1,0 +1,11 @@
+name = "rera2-lan-discovery"
+main = "lan.mjs"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "DISCOVERY"
+class_name = "Discovery"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Discovery"]
