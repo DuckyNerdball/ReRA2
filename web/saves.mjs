@@ -139,3 +139,72 @@ export class Saves {
   }
 
 }
+
+// Only stage.py release renames are migratable. The config directory pins
+// the program files. saves.build binds that hash to the release and assets.
+export async function migrateSaves(store,game,priorProfile,nextProfile) {
+  const result={compatible:false,migrated:0,skipped:0,errors:[]}
+  if (!['ra2','yuri'].includes(game)) return result
+  function pinned(profile) {
+    const {release,config,saves}=profile??{}
+    const match=typeof config==='string' && /^\.\/profiles\/(ra2|yuri)\/([0-9a-f]{64})\/config\.json$/.exec(config)
+    if (!match || match[1]!==game || typeof release!=='string' ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(release) ||
+        saves?.engine!==(game==='ra2'?166092:178328) ||
+        typeof saves.content!=='string' || !/^[0-9a-f]{64}$/.test(saves.content) ||
+        typeof saves.build!=='string' || !/^[0-9a-f]{64}$/.test(saves.build) ||
+        (saves.mod!=null && typeof saves.mod!=='string')) return
+    return {program:match[2],library:new Saves(store,game,profile)}
+  }
+  const before=pinned(priorProfile),after=pinned(nextProfile)
+  if (!before || !after || before.program!==after.program) return result
+  const prior=before.library,next=after.library
+  if (prior.info.release===next.info.release || prior.info.content!==next.info.content ||
+      prior.info.mod!==next.info.mod || prior.prefix===next.prefix) return result
+  for (const {program,library:{info}} of [before,after]) {
+    const signature=await digest(new Blob([game+'/'+info.release+'/'+program+'/'+info.content]))
+    if (signature!==info.build) return result
+  }
+
+  result.compatible=true
+  // Use the same locks as commit/import, in a stable order for rollback.
+  const [first,second]=[prior.prefix,next.prefix].sort()
+  return exclusive(first,()=>exclusive(second,async()=>{
+    for (const key of await store.keys()) {
+      if (!key.startsWith(prior.prefix)) continue
+      const name=key.slice(prior.prefix.length)
+      if (!validName(name)) {
+        result.errors.push({name,error:'无效存档名'})
+        continue
+      }
+      const target=next.prefix+name
+      if (await store.get(target)) {
+        result.skipped++
+        continue
+      }
+      let source
+      try {
+        source=await prior.read(name)
+      } catch (e) {
+        result.errors.push({name,error:e.message})
+        continue
+      }
+      const meta={...source.meta,...next.info}
+      const file=await pack(meta,source.raw)
+      try {
+        await store.put(target,file)
+        const copy=await next.read(name)
+        // read() validates the guest bytes against the declared digest.
+        // Compare the complete header too, including mission and map.
+        if (JSON.stringify(copy.meta)!==JSON.stringify(meta))
+          throw Error('存档迁移校验失败')
+      } catch (e) {
+        // OPFS may have created an empty file before a failed write.
+        try { await store.remove(target) } catch {}
+        throw e
+      }
+      result.migrated++
+    }
+    return result
+  }))
+}
