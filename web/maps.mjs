@@ -1,6 +1,6 @@
 // User maps are ordinary loose files. The guest keeps its own MIX / PKT catalog.
-const extensions={ra2:'.mpr',yuri:'.yrm'}
-function extension(id) {
+const extensions={ra2:'.mpr',yuri:'.yrm',mo:'.map'}
+export function extension(id) {
   if (!Object.hasOwn(extensions,id)) throw Error('未知版本')
   return extensions[id]
 }
@@ -123,7 +123,7 @@ export function parseMap(id,text,preview=false) {
   const basic=sections.get('basic'),map=sections.get('map')
   if (!/^(1|yes|true)$/i.test(basic?.get('multiplayeronly'))) throw Error('需要多人遭遇战地图')
   const theater=map?.get('theater')?.toUpperCase()
-  if (!['TEMPERATE','SNOW','URBAN',...(id==='yuri'?['NEWURBAN','DESERT','LUNAR']:[])].includes(theater))
+  if (!['TEMPERATE','SNOW','URBAN',...(id!=='ra2'?['NEWURBAN','DESERT','LUNAR']:[])].includes(theater))
     throw Error('该版本不支持此地形')
   const [w,h]=dimensions(map)
   requireMap(w+h<=512)
@@ -164,7 +164,7 @@ export function checkPlayers(id,map,players) {
   if (players.length<Math.max(2,map.min) || players.length>map.max) throw Error('人数超限')
   const taken=new Set()
   for (const {side,start} of players) {
-    if (!['random','allies','soviet',...(id==='yuri'?['yuri']:[])].includes(side)) throw Error('阵营不兼容')
+    if (!['random','allies','soviet',...(id==='yuri'?['yuri']:id==='mo'?['epsilon','foehn']:[])].includes(side)) throw Error('阵营不兼容')
     if (start==null) continue
     if (!Number.isInteger(start) || start<0 || start>=map.max || taken.has(start)) throw Error('出生点无效')
     taken.add(start)

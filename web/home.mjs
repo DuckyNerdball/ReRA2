@@ -283,23 +283,17 @@ export async function home({index,store,run,chooseDirectory}) {
       const lan=action(panel,'mode lan',text('局域网','LAN'),()=>openLobby(id,settings.language),false)
       lan.setAttribute('aria-haspopup','dialog')
       const extras=element('div','extras')
-      if(!error) {
-        if(id!=='mental-omega') {
-          if(mods[id]) {
-            const count=mods[id].packs.filter(p=>p.enabled).length
-            action(extras,'mods',text('模组','Mods')+(count?' · '+count:''),()=>{
-              openMods(id,settings.language,mods[id],async(next,blobs)=>{
-                await refreshMods(id,await applyMods(store,id,index[id],next,blobs))
-                render()
-              })
-            })
-            if(modErrors[id]) panel.append(element('p','',modErrors[id]))
-          }
-          const maps=mapButton(store,settings.language)
-          if(id!=='ra2') maps.id='maps-'+id
-          extras.append(maps)
-        }
+      if(!error && id!=='mental-omega' && mods[id]) {
+        const count=mods[id].packs.filter(p=>p.enabled).length
+        action(extras,'mods',text('模组','Mods')+(count?' · '+count:''),()=>{
+          openMods(id,settings.language,mods[id],async(next,blobs)=>{
+            await refreshMods(id,await applyMods(store,id,index[id],next,blobs))
+            render()
+          })
+        })
+        if(modErrors[id]) panel.append(element('p','',modErrors[id]))
       }
+      extras.append(mapButton(store,id,settings.language))
       if(local) action(extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
         try {
           await local.select(id,await chooseDirectory(id))

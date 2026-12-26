@@ -1,4 +1,5 @@
-import {listMaps,importMaps,mapAction,checkPlayers} from './maps.mjs'
+import {consoleUI} from './console-ui.mjs'
+import {extension,listMaps,importMaps,mapAction,checkPlayers} from './maps.mjs'
 
 function button(title,onclick) {
   return Object.assign(document.createElement('button'),{textContent:title,onclick})
@@ -41,7 +42,9 @@ function showPreview(panel,id,map,en,message) {
     dc.putImageData(image,0,0)
     ctx.drawImage(source,0,0,canvas.width,canvas.height)
   }
-  const sides=['random','allies','soviet','yuri']
+  const sides=['random','allies','soviet',...(id==='mo'?['epsilon','foehn']:id==='yuri'?['yuri']:[])]
+  const labels=en?{random:'Random',allies:'Allies',soviet:'Soviets',yuri:'Yuri',epsilon:'Epsilon',foehn:'Foehn'}:
+    {random:'随机',allies:'盟军',soviet:'苏军',yuri:'尤里',epsilon:'厄普西隆',foehn:'焚风'}
   const players=map.starts.map(({u,v},i)=>{
     const x=Math.max(10,Math.min(canvas.width-10,(u+.5)*canvas.width/(2*map.w)))
     const y=Math.max(10,Math.min(canvas.height-10,(v+.5)*canvas.height/(2*map.h)))
@@ -55,8 +58,7 @@ function showPreview(panel,id,map,en,message) {
     ctx.fillText(i+1,x,y+5)
     const select=document.createElement('select')
     select.add(new Option(en?'Empty':'空位',''))
-    ;(en?['Random','Allies','Soviets','Yuri']:['随机','盟军','苏军','尤里']).slice(0,id==='ra2'?3:4).forEach((title,j)=>
-      select.add(new Option(title,sides[j])))
+    for(const side of sides)select.add(new Option(labels[side],side))
     select.value=i<Math.max(map.min,2)?'random':''
     const label=document.createElement('label')
     label.append((en?'Start position ':'出生点 ')+(i+1),select)
@@ -66,7 +68,7 @@ function showPreview(panel,id,map,en,message) {
   function check() {
     try {
       checkPlayers(id,map,players.map(({select},start)=>({side:select.value,start})).filter(p=>p.side))
-      note.textContent=en?'Player count and factions are valid. Set up the match in the game.':'人数与阵营检查通过。请在游戏内设置对局。'
+      note.textContent=en?'Player count and factions are valid.':'人数与阵营检查通过。'
     } catch(e) { note.textContent=message(e.message) }
   }
   for (const p of players) p.select.onchange=check
@@ -74,81 +76,117 @@ function showPreview(panel,id,map,en,message) {
   check()
 }
 
-export function mapButton(store,language='zh-CN') {
+export function mapButton(store,game,language='zh-CN') {
   const en=language==='en'
   function message(text) {
     if (!en || !text) return text
     return mapMessages.get(text) ?? text.replace(/^已存在 /,'Already imported as ')
-      .replace(/^请选择 (\.mpr|\.yrm) 地图$/,'Choose a $1 map')
+      .replace(/^请选择 (\.mpr|\.yrm|\.map) 地图$/,'Choose a $1 map')
   }
-  const open=button(en?'Custom maps':'自制地图',()=>{
-    const dialog=document.createElement('dialog')
-    dialog.lang=language
-    const heading=document.createElement('h2'),label=document.createElement('label')
-    const profile=document.createElement('select'),intro=document.createElement('p')
-    const input=document.createElement('input'),status=document.createElement('output')
-    const list=document.createElement('div'),panel=document.createElement('aside')
-    heading.textContent=en?'Skirmish maps':'遭遇战地图'
-    profile.add(new Option(en?'Red Alert 2':'红色警戒 2','ra2'))
-    profile.add(new Option(en?"Yuri's Revenge":'尤里的复仇','yuri'))
-    label.append(en?'Game':'游戏版本',profile)
-    intro.textContent=en?
-      'Drop maps here or choose multiple files. Restart the selected game to find them alongside built-in maps in Skirmish.':
-      '拖入或多选地图。导入后重新启动对应版本，在遭遇战中选择地图。内置地图由游戏列出。'
-    input.type='file'
-    input.multiple=true
-    input.style.maxWidth='95%'
-    input.setAttribute('aria-label',en?'Import maps':'导入地图')
-    status.style.whiteSpace='pre-line'
-    dialog.append(heading,label,intro,input,status,list,panel)
-    let busy=false
-    async function task(fn) {
-      if (busy) return
-      busy=profile.disabled=input.disabled=list.inert=true
-      status.textContent=''
-      try { await fn(profile.value) }
-      catch (e) { status.textContent=message(e.message) }
-      finally { busy=profile.disabled=input.disabled=list.inert=false }
+  const t=(a,b)=>en?a:b
+  const id=game==='mental-omega'?'mo':game
+  const open=button(t('Custom maps','自制地图'),()=>{
+    const {dialog,screen,rail}=consoleUI(t('Custom Maps','自制地图'),language,'maps')
+    dialog.classList.add('map-console')
+    const ext=extension(id)
+    function node(tag,cls,text='') {
+      const el=document.createElement(tag)
+      el.className=cls
+      el.textContent=text
+      return el
     }
-    async function render(id) {
-      input.accept=id==='ra2'?'.mpr':'.yrm'
+    const input=node('input','')
+    input.type='file'
+    input.multiple=input.hidden=true
+    input.accept=ext
+    const choose=()=>input.click()
+    const area=node('div','map-area')
+    const drop=button('',choose)
+    drop.className='map-drop'
+    const icon=node('span','map-symbol')
+    icon.setAttribute('aria-hidden','true')
+    drop.append(icon,node('strong','',t('Drop maps here','拖入地图文件')),
+      node('span','',t('or click to browse','或点击选择文件')),
+      node('small','',ext.toUpperCase()+'   /   '+t('8 MiB per map','每张上限 8 MiB')))
+    const list=node('div','map-files'),panel=node('aside','map-preview')
+    const readout=node('div','readout'),status=node('output','')
+    status.setAttribute('aria-live','polite')
+    readout.append(status,node('small','',id==='mo'?
+      t('Local library only. Mental Omega matches require Ares.','仅保存到本地图库。心灵终结对局需要 Ares。'):
+      t('Select a map to inspect the terrain and starting positions.','选择地图查看地形和出生位置。')))
+    area.append(drop,list,panel)
+    screen.append(area,readout,input)
+    let selected,busy=false
+    const actions=node('div','rail-actions')
+    const upload=button(t('Import','导入'),choose)
+    const refresh=button(t('Refresh','刷新'),()=>task(()=>render(selected?.path)))
+    const remove=button(t('Delete','删除'),()=>task(async()=>{
+      if(!selected || !confirm(t('Delete '+selected.path+'?','删除 '+selected.path+'？')))return
+      await mapAction(store,id,selected,true)
+      await render()
+    }))
+    actions.append(upload,refresh,remove)
+    rail.append(actions,node('div','plating'),button(t('Back','返回'),()=>dialog.close()))
+    async function task(fn) {
+      if(busy)return
+      busy=input.disabled=area.inert=actions.inert=true
+      status.textContent=''
+      try {await fn()}
+      catch(e){status.textContent=message(e.message)}
+      finally {
+        busy=input.disabled=area.inert=actions.inert=false
+        remove.disabled=!selected
+      }
+    }
+    async function select(row,line) {
+      selected=row
+      for(const el of list.children)el.setAttribute('aria-pressed',String(el===line))
+      panel.replaceChildren()
+      if(row.error)panel.textContent=message(row.error)
+      else {
+        showPreview(panel,id,await mapAction(store,id,row),en,message)
+        if(row.warning)panel.append(node('small','',message(row.warning)))
+      }
+    }
+    async function render(path) {
+      const rows=await listMaps(store,id)
+      selected=undefined
       panel.replaceChildren()
       list.replaceChildren()
-      for (const row of await listMaps(store,id)) {
-        const line=document.createElement('p')
-        line.append(row.path+' · '+(message(row.error) || [row.name,row.theater,row.max+(en?' players':' 人'),message(row.warning)].filter(Boolean).join(' · ')))
-        if (!row.error) line.append(button(en?'Preview':'预览',()=>task(async()=>{
-          showPreview(panel,id,await mapAction(store,id,row),en,message)
-          panel.scrollIntoView({block:'nearest'})
-        })))
-        line.append(button(en?'Delete':'删除',()=>task(async()=>{
-          if (!confirm(en?'Delete '+row.path+'?':'删除 '+row.path+'？')) return
-          await mapAction(store,id,row,true)
-          await render(id)
-        })))
+      area.classList.toggle('empty',!rows.length)
+      list.hidden=panel.hidden=!rows.length
+      for(const row of rows) {
+        const line=button('',()=>task(()=>select(row,line)))
+        line.title=row.path
+        line.append(node('strong','',row.name||row.path),node('small','',row.error?row.path:
+          [row.path,row.theater,row.max+t(' players',' 人')].join(' · ')))
         list.append(line)
       }
-      if (!list.children.length) list.textContent=en?'No '+input.accept+' maps yet':'尚无 '+input.accept+' 地图'
+      if(rows.length) {
+        const n=Math.max(0,rows.findIndex(row=>row.path===path))
+        await select(rows[n],list.children[n])
+        list.children[n].scrollIntoView({block:'nearest'})
+      }
     }
     function add(files) {
       const batch=Array.from(files)
-      return task(async id=>{
+      if(!batch.length)return
+      input.value=''
+      return task(async()=>{
         const results=await importMaps(store,id,batch)
-        input.value=''
-        status.textContent=results.map(r=>r.name+' · '+(message(r.error)||(en?'Imported as ':'已导入 ')+r.path)).join('\n')
-        await render(id)
+        await render(results.find(r=>r.path)?.path??selected?.path)
+        status.textContent=results.map(r=>r.name+' · '+(message(r.error)||t('Imported as ','已导入 ')+r.path)).join('\n')
       })
     }
     input.onchange=()=>add(input.files)
-    dialog.ondragover=e=>e.preventDefault()
-    dialog.ondrop=e=>{ e.preventDefault(); add(e.dataTransfer.files) }
-    profile.onchange=()=>task(render)
-    dialog.append(button(en?'Refresh':'刷新',()=>task(render)),button(en?'Close':'关闭',()=>dialog.close()))
+    dialog.ondragover=e=>{e.preventDefault();drop.classList.add('over')}
+    dialog.ondragleave=e=>{if(!dialog.contains(e.relatedTarget))drop.classList.remove('over')}
+    dialog.ondrop=e=>{e.preventDefault();drop.classList.remove('over');add(e.dataTransfer.files)}
     dialog.onclose=()=>dialog.remove()
     document.body.append(dialog)
     dialog.showModal()
-    task(render)
+    task(()=>render())
   })
-  open.id='maps'
+  open.id=game==='ra2'?'maps':'maps-'+game
   return open
 }

@@ -1,3 +1,4 @@
+import {consoleUI} from './console-ui.mjs'
 import {Saves} from './saves.mjs'
 import {campaignRequest} from './campaign.mjs'
 
@@ -52,20 +53,7 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
   })
   const manage=button(en?'Saved games':'存档管理',async()=>{
     const t=(a,b)=>en?a:b
-    const dialog=element('dialog'),screen=element('div'),rail=element('aside')
-    const heading=t('Load Mission','读取任务')
-    dialog.className='save-console'
-    dialog.lang=language
-    dialog.setAttribute('aria-label',heading)
-    screen.className='console-screen'
-    rail.className='console-rail'
-    const background=document.querySelector('#settings .contours').cloneNode(true)
-    background.querySelector('filter').id='save-terrain'
-    background.querySelector('rect').setAttribute('filter','url(#save-terrain)')
-    const instrument=document.querySelector('#settings .instrument').cloneNode(true)
-    const title=instrument.querySelector('h2')
-    title.removeAttribute('id')
-    title.textContent=heading
+    const {dialog,screen,rail}=consoleUI(t('Load Mission','读取任务'),language,'save')
     const panel=element('div'),rows=element('div'),detail=element('div')
     panel.className='save-panel'
     rows.className='save-list'
@@ -89,10 +77,9 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
     actions.className='rail-actions'
     plate.className='plating'
     actions.append(loadButton,importButton,exportButton)
-    rail.append(instrument,actions,plate,back)
+    rail.append(actions,plate,back)
     panel.append(rows,detail)
-    screen.append(background,panel,hint,input)
-    dialog.append(screen,rail)
+    screen.append(panel,hint,input)
     const side=en?{all:'Allied',sov:'Soviet',trn:'Training'}:{all:'盟军',sov:'苏军',trn:'训练'}
     function caption(save) {
       const name=save.title && save.title!=='未知'?save.title.replace(/^\[|\]$/g,'').replace(/^Operation:\s*/i,''):save.name

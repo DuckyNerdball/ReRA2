@@ -162,14 +162,14 @@ Size=0,0,2,1
 1=CgAGABcBAQEBAQERAAA=
 `],'Test.MPR'))
 maps.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer}))
-await until(()=>!picker.disabled && maps.querySelector('div button'))
-maps.querySelector('div button').click()
+await until(()=>!picker.disabled && maps.querySelector('.map-files button'))
+maps.querySelector('.map-files button').click()
 await until(()=>maps.querySelector('canvas'))
 const opfs=await browserStore()
 check((await opfs.get('ra2/test.mpr')).size>0)
 window.confirm=()=>true
-maps.querySelector('div button:last-child').click()
-await until(()=>!picker.disabled && !maps.querySelector('div button'))
+button(maps,'删除').click()
+await until(()=>!picker.disabled && !maps.querySelector('.map-files button'))
 check(!(await opfs.get('ra2/test.mpr')))
 maps.close()
 one('#options').click()
