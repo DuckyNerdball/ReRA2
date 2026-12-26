@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-def build(kit, dest, jobs):
+def build(kit, dest, jobs, reuse=False):
     sys.path.insert(0, str(kit/'tools'))
     import aot
     import hot_blocks
@@ -36,6 +36,8 @@ def build(kit, dest, jobs):
     src = kit/'src/ra2/main'
     parts = json.loads((src/'manifest.json').read_text())
     probes = {0x427370:'begin', 0x42767e:'expand', 0x427814:'query', 0x427837:'result'}
+    if reuse:
+        probes = {0x427814:"begin", 0x427837:"end"}
     owner, = [name for name, pcs in parts.items() if probes.keys() <= set(pcs)]
     text = (src/owner).read_text()
     for pc, name in probes.items():
@@ -44,7 +46,8 @@ def build(kit, dest, jobs):
             raise ValueError(f'unknown translation at {pc:x}')
         # The hot dispatcher also copies these bodies. Declare the hook
         # inside the function so both translation units use the same state.
-        text = text.replace(signature, signature + f'\n    extern void path_{name}(X86*); path_{name}(c);')
+        hook = 'reuse' if reuse else 'path'
+        text = text.replace(signature, signature + f'\n    extern void {hook}_{name}(X86*); {hook}_{name}(c);')
     dest.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=dest) as tmp:
         root = Path(tmp)
@@ -52,17 +55,21 @@ def build(kit, dest, jobs):
         for name in [*parts, 'manifest.json']:
             if name != owner:
                 (root/name).symlink_to(src/name)
-        (root/owner).write_text(text + Path(__file__).with_suffix('.cpp').read_text())
+        probe = Path(__file__).with_name('query-reuse.cpp' if reuse else 'path-count.cpp')
+        (root/owner).write_text(text + probe.read_text())
         exports = aot.EXPORTS
-        aot.EXPORTS = [*exports, 'pathStats']
-        hot_blocks.specialize = with_counters
+        aot.EXPORTS = [*exports, 'queryReuse' if reuse else 'pathStats']
+        if not reuse:
+            hot_blocks.specialize = with_counters
         try:
             aot.compile_guest(root, root, jobs, 2, fast_army=True, peer=True,
-                              simd_display=True, core=kit/'core')
+                              simd_display=True, core=kit/'core',path_queries=reuse,audio=reuse,bulk=reuse)
         finally:
             hot_blocks.specialize = specialize
             aot.EXPORTS = exports
         (root/'debug.wasm').replace(dest/'ra2.wasm')
+        if reuse:
+            (root/'meta.json').replace(dest/'meta.json')
 
 
 def summarize(lines):
@@ -119,7 +126,10 @@ if __name__ == '__main__':
     parser.add_argument('dest', type=Path)
     parser.add_argument('-j', type=int, default=5)
     parser.add_argument('--save', type=Path, help='run paired 10k replays on a zone save after building')
+    parser.add_argument('--reuse',action='store_true',help='build the Chrome per-tick argument probe')
     args = parser.parse_args()
-    build(args.kit.resolve(), args.dest.resolve(), args.j)
+    if args.save and args.reuse:
+        parser.error('--reuse requires the browser runner')
+    build(args.kit.resolve(), args.dest.resolve(), args.j, args.reuse)
     if args.save:
         replay(args.dest.resolve(), args.save)

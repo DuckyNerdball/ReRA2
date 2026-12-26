@@ -124,6 +124,11 @@ export async function restoreArmy(files,session,options) {
       if(lastMs!==undefined)steps.push([results.frame,Math.round(ms-lastMs)])
       lastMs=ms
     }
+    if(x.queryReuse){
+      const values=Array.from({length:10},(_,i)=>x.queryReuse(i)>>>0)
+      x.queryReuse(10)
+      record('REUSE',results.frame,JSON.stringify(values))
+    }
     if(x.listCount)record('LISTS',frame,JSON.stringify(Array.from({length:11},(_,i)=>x.listCount(i))))
     results.frame=frame
     move??=movement(host,frame,10000,record,options)

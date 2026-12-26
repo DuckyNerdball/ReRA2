@@ -1843,3 +1843,26 @@ python3.11 -B tests/army-compare.py --logs build/benchmarks/movement-cost-revers
 变为 176.860 秒，速度从 0.517 降至 0.511 步/秒。单轮没有收益证据，未采用候选代码。
 本地复核用 python3.11 -B tests/army-compare.py --logs build/benchmarks/node-insert-pair/{base,candidate}.log。
 后续优先测量同一步内重复的通行查询及其输入稳定性，避免继续扩大节点合并范围。
+
+### 同一观察区间内的步兵通行参数
+
+在 0x427814 记录五个完整栈参数及 ECX 接收对象，在 0x427837 对比 EAX。
+仅统计步兵目标 0x503190。Chrome 首次观察到下一模拟步时切换计数区间，
+排除跨区间调用。两张 131072 槽直接映射表分别按五参数及五参数加对象分组。
+逐字段相等才计为命中，冲突替换导致漏计。比较上一条保留的调用，不改变游戏执行。
+
+```sh
+python3.11 -B tests/query-reuse-check.py
+d=build/benchmarks/query-args
+python3.11 -B tests/path-count.py build/standalone-src "$d" -j 8 --reuse
+ARMY_BURST=1 ARMY_STREAM=1 ARMY_FORMATION=1 ARMY_PLACED=1 ARMY_GROUND=1 ARMY_CENSUS=1 ARMY_ROSTER=1 ARMY_FIXED_CLOCK=1 ARMY_WINDOW=110 ARMY_SAVE=build/benchmarks/sov01t-zone.r2save TEST_STAGE=build/cloudflare/site MISSION=sov01t.map FOREGROUND=0 python3.11 -B tests/render-stage.py "$d/ra2.wasm" 1024x768 > "$d/run.log" 2>&1
+python3.11 -B tests/query-reuse-summary.py "$d/run.log"
+python3.11 -B tests/army-compare.py --logs build/benchmarks/node-insert-pair/base.log "$d/run.log"
+```
+
+诊断模块 5404d963 与 4b89ba02 的 110 步单位名单和位置摘要完全一致。
+共记录 136,285,241 次，未发现入口返回配对错误。五参数表命中 123,572,602 次，
+其中跨对象 115,128,519 次，返回值有 19,601 次不同，不能直接在不同单位间复用。
+含对象的表命中 8,486,920 次，未见 EAX 差异，但有 117,841,627 次槽冲突。
+这只证明约 6.23% 的调用可观察到同对象重复，尚不能保证占位、寄存器、栈写入等价。
+后续应优先拆分同格共享读取和单位相关判断，并测量占位列表及地形属性变化。
