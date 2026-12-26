@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     'ra2-launcher': ('ra2', True, {}),
     'yuri-launcher': ('yuri', True, {}),
-    'ra2': ('ra2', False, {'fast_army': True}),
-    'yuri': ('yuri', False, {'static_arena': True, 'fast_yuri': True}),
+    'ra2': ('ra2', False, {'fast_army': True, 'peer': True}),
+    'yuri': ('yuri', False, {'static_arena': True, 'fast_yuri': True, 'peer': True}),
 }
 
 

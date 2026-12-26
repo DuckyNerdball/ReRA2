@@ -7,11 +7,13 @@ const file=path=>new URL('..'+path,import.meta.url)
 const types={'.mjs':'text/javascript','.wasm':'application/wasm','.json':'application/json',
   '.png':'image/png','.html':'text/html'}
 
-function serve(req,peer) {
+export const stage=new URL('../build/local-standalone/',import.meta.url)
+function serve(req,peer,root) {
   const path=new URL(req.url).pathname
   if(path==='/')return new Response('<!doctype html><title>RTC</title>',{headers:{'Content-Type':'text/html'}})
   if(!/^\/[\w./-]+$/.test(path))return new Response(null,{status:404})
-  let source=file('/build/local-standalone'+path)
+  let source=new URL(path.slice(1),root)
+  if(!source.href.startsWith(root.href))return new Response(null,{status:403})
   if(peer && path===peer.path)source=peer.source
   if(/^\/[\w-]+\.mjs$/.test(path)&&existsSync(file('/web'+path)))source=file('/web'+path)
   if(['/observe.mjs','/sim-rng.mjs'].includes(path))source=file('/tools'+path)
@@ -33,10 +35,10 @@ function serve(req,peer) {
   return new Response(body,{headers,status:range?206:200})
 }
 
-export async function rtcStage(peer) {
+export async function rtcStage(peer,root=stage) {
   const mf=new Miniflare({
     cf:false,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
-    durableObjects:{DIRECTORY:'Directory',ROOM:'Room'},serviceBindings:{STAGE:req=>serve(req,peer)},
+    durableObjects:{DIRECTORY:'Directory',ROOM:'Room'},serviceBindings:{STAGE:req=>serve(req,peer,root)},
     outboundService:()=>{throw Error('unexpected external request')},
     script:readFileSync(file('/worker/online.mjs'),'utf8').replace('export default {','const worker={')+`
       export default {fetch(req,env) {

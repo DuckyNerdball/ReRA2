@@ -174,8 +174,15 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         if peer:
             meta = json.loads((dest/'meta.json').read_bytes())
-            if meta['launcher'] or fast_ra2 or static_arena:
-                raise ValueError('expected an unmodified main translation')
+            if meta['launcher']:
+                raise ValueError('expected a main translation')
+            # Patch the temporary translation after hot-block specialization.
+            # Never allow the dispatcher to retain a second, unpatched copy.
+            if fast_ra2 or static_arena:
+                sites = ('004c6b8f','004c6c06') if meta['game']=='ra2' else ('004d7f2e','004d7fa6')
+                dispatcher_text = main.read_text()
+                if any(f'/* {site} MOV EAX,' in dispatcher_text for site in sites):
+                    raise ValueError('MoveFlash inlined before peer specialization')
             patched = move_feedback(src, parts, meta['game'], tmp)
             paths[paths.index(src/patched.name)] = patched
             with main.open('a') as output:
