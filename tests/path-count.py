@@ -1,0 +1,91 @@
+"""Build an isolated RA2 path-search counter from the independent C++ kit."""
+import argparse
+from collections import Counter
+import os
+import runpy
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+
+def build(kit, dest, jobs):
+    sys.path.insert(0, str(kit/'tools'))
+    import aot
+    src = kit/'src/ra2/main'
+    parts = json.loads((src/'manifest.json').read_text())
+    probes = {0x427370:'begin', 0x42767e:'expand', 0x427814:'query', 0x427837:'result'}
+    owner, = [name for name, pcs in parts.items() if probes.keys() <= set(pcs)]
+    text = (src/owner).read_text()
+    for pc, name in probes.items():
+        signature = f'void fn_{pc:08x}(X86 *RECOMP_CTX c) {{'
+        if text.count(signature) != 1:
+            raise ValueError(f'unknown translation at {pc:x}')
+        # The hot dispatcher also copies these bodies. Declare the hook
+        # inside the function so both translation units use the same state.
+        text = text.replace(signature, signature + f'\n    extern void path_{name}(X86*); path_{name}(c);')
+    dest.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest) as tmp:
+        root = Path(tmp)
+        (root/'meta.json').write_text('{"game":"ra2","launcher":false}')
+        for name in [*parts, 'manifest.json']:
+            if name != owner:
+                (root/name).symlink_to(src/name)
+        (root/owner).write_text(text + Path(__file__).with_suffix('.cpp').read_text())
+        aot.EXPORTS = [*aot.EXPORTS, 'pathStats']
+        aot.compile_guest(root, root, jobs, 2, fast_army=True, peer=True,
+                          simd_display=True, core=kit/'core')
+        (root/'debug.wasm').replace(dest/'ra2.wasm')
+
+
+def summarize(lines):
+    """PATH N covers the interval ending at the first observation of tick N."""
+    total = Counter()
+    peak = (0, 0)
+    max_checks = 0
+    n = 0
+    for line in lines:
+        if not line.startswith('PATH '):
+            continue
+        _, tick, data = line.split(' ', 2)
+        row = json.loads(data)
+        if int(tick) != n + 1 or row['invalid'] or row['waiting']:
+            raise ValueError(f'unpaired or missing observation near tick {tick}')
+        n += 1
+        if not (0 <= row['disagreements'] <= row['revisits'] <= row['checks']
+                and 0 <= row['repeated'] <= row['expanded']
+                and 0 <= row['infantry'] <= row['checks']):
+            raise ValueError(f'inconsistent counters at tick {tick}')
+        peak = max(peak, (row['checks'], n))
+        max_checks = max(max_checks, row.pop('maxChecks'))
+        total.update(row)
+    if n != 110 or not total['checks'] or not total['searches']:
+        raise ValueError('expected 110 SOV01T observations with active pathfinding')
+    return dict(total, peakChecks=peak[0], peakEndingTick=peak[1], maxChecks=max_checks)
+
+
+def replay(dest, save):
+    compare = runpy.run_path(str(Path(__file__).with_name('army-compare.py')))
+    root = compare['ROOT']/'build'
+    os.environ.update(ARMY_GROUND='1', ARMY_FORMATION='1', ARMY_CENSUS='1')
+    def collect(module, name):
+        lines = compare['replay'](module, root/'drag-ra2', root/'source-wasm/ra2-launcher.wasm', save)
+        (dest/name).write_text('\n'.join(lines)+'\n')
+        return lines
+
+    baseline = collect(root/'source-wasm/ra2.wasm', 'base.log')
+    measured = collect(dest/'ra2.wasm', 'run.log')
+    compare['compare'](baseline, measured)
+    print(json.dumps(summarize(measured)))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('kit', type=Path)
+    parser.add_argument('dest', type=Path)
+    parser.add_argument('-j', type=int, default=5)
+    parser.add_argument('--save', type=Path, help='run paired 10k replays on a zone save after building')
+    args = parser.parse_args()
+    build(args.kit.resolve(), args.dest.resolve(), args.j)
+    if args.save:
+        replay(args.dest.resolve(), args.save)

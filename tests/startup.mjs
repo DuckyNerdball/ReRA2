@@ -320,7 +320,7 @@ async function execute(dir) {
   const audit=mission && !meta.launcher && process.env.REDRAW_TRACE &&
     (await import('./redraw-trace.mjs')).redrawTrace(game,host,x,meta.imports,process.env.REDRAW_TRACE==='extra')
   let clicked=0
-  let sampledFrame
+  let sampledFrame, pathPrevious
   for (let i=0; i<(skirmish || scripted || ra2 && video?24000000:6000000); ++i) {
     const before=profile && move && performance.now()
     const pc = x.run(tick)
@@ -435,6 +435,15 @@ async function execute(dir) {
           if(sampledFrame===sim)move.pump(sim,x)
           else{
             sampledFrame=sim
+            if(x.pathStats){
+              const fields=['searches','expanded','repeated','checks','revisits','disagreements',
+                'maxChecks','invalid','infantry','waiting']
+              const values=fields.map((_,i)=>x.pathStats(i)>>>0)
+              const sample=Object.fromEntries(fields.map((key,i)=>[key,
+                pathPrevious && key!=='maxChecks' && key!=='waiting' ? (values[i]-pathPrevious[i])>>>0 : values[i]]))
+              console.log('PATH',sim,JSON.stringify(sample))
+              pathPrevious=values
+            }
             const units=Array.from(stress.roster(host),([id,{x,y}])=>[id,x,y])
             console.log('ROSTER',sim,units.length,createHash('sha256').update(JSON.stringify(units)).digest('hex'))
           }
