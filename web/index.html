@@ -24,6 +24,13 @@ button:disabled{cursor:default}
 label{margin:.4rem 0}
 summary{cursor:pointer}
 footer{margin-top:1rem}
+header,footer{flex-wrap:wrap}
+.language{display:flex;align-items:center;justify-content:space-between;margin:.7rem 0;gap:.5rem}
+.language button{border:1px solid #718a84;background:#111b1b;color:inherit}
+.language button[aria-pressed=true]{color:#17211f;background:#efc182;border-color:#efc182;font-weight:600}
+.language button:first-child{border-radius:.4rem 0 0 .4rem}
+.language button:last-child{border-radius:0 .4rem .4rem 0}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 </style>
 <header><h1>ReRA2</h1><button id="options">全局设置 (F10)</button></header>
 <nav></nav>
@@ -31,18 +38,22 @@ footer{margin-top:1rem}
 <main></main>
 <dialog>
 <form>
-<h2>全局设置</h2>
-<label>游戏分辨率<select name="resolution"></select></label>
-<label>全屏<input type="checkbox" name="fullscreen"></label>
-<label>画面缩放<select name="scale"><option value="aspect">保持比例</option><option value="integer">整数缩放</option><option value="stretch">拉伸</option></select></label>
-<label>音乐音量<input type="range" name="music"></label>
-<label>音效与语音音量<input type="range" name="effects"></label>
-<label>单机游戏速度<input type="range" max="6" name="speed"></label>
-<label>地图滚动速度<input type="range" max="6" name="scroll"></label>
-<small>分辨率、单机游戏速度和滚动速度在下次启动游戏时生效。全屏时按 F10 打开设置。</small>
-<details><summary>自定义快捷键</summary></details>
+<h2 data-en="Options">全局设置</h2>
+<div class="language">
+<span id="language-label" data-en="Language">语言</span>
+<div role="group" aria-labelledby="language-label"><button type="button" data-lang="zh-CN" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-lang="en" lang="en" aria-pressed="false">English</button></div>
+</div>
+<label><span data-en="Resolution">游戏分辨率</span><select name="resolution"></select></label>
+<label><span data-en="Fullscreen">全屏</span><input type="checkbox" name="fullscreen"></label>
+<label><span data-en="Scaling">画面缩放</span><select name="scale"><option value="aspect" data-en="Keep aspect ratio">保持比例</option><option value="integer" data-en="Integer scaling">整数缩放</option><option value="stretch" data-en="Stretch">拉伸</option></select></label>
+<label><span data-en="Music">音乐音量</span><input type="range" name="music"></label>
+<label><span data-en="Effects and voices">音效与语音音量</span><input type="range" name="effects"></label>
+<label><span data-en="Single-player speed">单机游戏速度</span><input type="range" max="6" name="speed"></label>
+<label><span data-en="Map scroll speed">地图滚动速度</span><input type="range" max="6" name="scroll"></label>
+<small data-en="Game text, resolution, game speed and scroll speed take effect next time you start the game. Press F10 for options in fullscreen.">游戏文字（繁体中文或英文）、分辨率、单机游戏速度和滚动速度在下次启动游戏时生效。全屏时按 F10 打开设置。</small>
+<details><summary data-en="Customize hotkeys">自定义快捷键</summary></details>
 <output></output>
-<footer><button type="button" id="defaults">恢复默认</button><button type="button" id="cancel">取消</button><button>应用</button></footer>
+<footer><button type="button" id="defaults" data-en="Reset defaults">恢复默认</button><button type="button" id="cancel" data-en="Cancel">取消</button><button data-en="Apply">应用</button></footer>
 </form>
 </dialog>
 <script type="module">

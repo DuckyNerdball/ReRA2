@@ -9,10 +9,11 @@ export async function home({index,store,run,chooseDirectory}) {
   const get = selector=>document.querySelector(selector)
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
-  get('header').append(mapButton(store))
+  let maps,selectedLanguage
+  const text=(zh,en)=>settings.language==='en'?en:zh
   let settings = validate(await preferences(store))
   let active,screenWarning=''
-  async function fullscreen(enabled) {
+  async function fullscreen(enabled,language=settings.language) {
     screenWarning=''
     document.documentElement.classList.remove('window-fill')
     try {
@@ -20,7 +21,9 @@ export async function home({index,store,run,chooseDirectory}) {
       if (!enabled && document.fullscreenElement===document.documentElement) await document.exitFullscreen()
     } catch {
       if(enabled) document.documentElement.classList.add('window-fill')
-      screenWarning=enabled?'浏览器未允许全屏，已铺满当前窗口，按 Esc 退出':'浏览器未允许退出全屏，请按 Esc'
+      screenWarning=language==='en'?
+        (enabled?'Fullscreen unavailable. Press Esc to exit window fill.':'Press Esc to exit fullscreen.'):
+        (enabled?'浏览器未允许全屏，已铺满当前窗口，按 Esc 退出':'浏览器未允许退出全屏，请按 Esc')
     }
   }
   function preview(values) {
@@ -34,12 +37,26 @@ export async function home({index,store,run,chooseDirectory}) {
   for (const [id,title] of Object.entries({stop:'停止',guard:'警戒',deploy:'部署',selectType:'选择同类',home:'返回基地'})) {
     const label = document.createElement('label')
     const input = document.createElement('input')
-    label.textContent = title
+    const caption=document.createElement('span')
+    caption.textContent=title
+    caption.dataset.en={stop:'Stop',guard:'Guard',deploy:'Deploy',selectType:'Select same type',home:'Go to base'}[id]
+    label.append(caption)
     Object.assign(input,{name:id,size:2,maxLength:1})
     label.append(input)
     get('details').append(label)
   }
+  const captions=[...form.querySelectorAll('[data-en]')].map(el=>[el,el.textContent])
+  const languages=[...form.querySelectorAll('[data-lang]')]
+  function chooseLanguage(language) {
+    selectedLanguage=language
+    form.lang=language
+    for (const [el,zh] of captions) el.textContent=language==='en'?el.dataset.en:zh
+    for (const button of languages) button.setAttribute('aria-pressed',String(button.dataset.lang===language))
+    get('output').textContent=''
+  }
+  for (const button of languages) button.onclick=()=>chooseLanguage(button.dataset.lang)
   function fill(values) {
+    chooseLanguage(values.language)
     get('output').textContent = ''
     for (const [name,value] of Object.entries({...values,...values.keys})) {
       if (name==='fullscreen') controls.fullscreen.checked = value
@@ -71,16 +88,18 @@ export async function home({index,store,run,chooseDirectory}) {
   form.onsubmit = async event=>{
     event.preventDefault()
     try {
-      const next = {keys:{}}
+      const next = {keys:{},language:selectedLanguage}
       for (const field of ['music','effects','speed','scroll']) next[field] = controls[field].valueAsNumber
       for (const field of ['resolution','scale']) next[field] = controls[field].value
       next.fullscreen = controls.fullscreen.checked
       for (const action of Object.keys(defaults.keys)) next.keys[action] = controls[action].value.toUpperCase()
       const valid=validate(next)
       // Fullscreen requires the submit gesture, before asynchronous storage.
-      const screen=fullscreen(valid.fullscreen)
+      const changed=settings.language!==valid.language
+      const screen=fullscreen(valid.fullscreen,valid.language)
       settings = await preferences(store,valid)
       await screen
+      if(changed) render()
       status.textContent=screenWarning
       dialog.close()
       if (active?.config) apply(active)
@@ -88,7 +107,7 @@ export async function home({index,store,run,chooseDirectory}) {
   }
   function apply(session) {
     const current = runtimeOptions(settings,session.config)
-    status.textContent = [current.warning,screenWarning].filter(Boolean).join('。')
+    status.textContent = [current.warning,screenWarning].filter(Boolean).join(text('。',' '))
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
   async function start(id,campaign) {
@@ -97,10 +116,10 @@ export async function home({index,store,run,chooseDirectory}) {
     const session = active = {controller:new AbortController(),container:document.createElement('div')}
     const signal = session.controller.signal
     session.container.addEventListener('saveerror',e=>{
-      status.textContent='存档写入失败，已保留原档。'+e.detail
+      status.textContent=text('存档写入失败，已保留原档。','Save failed. The previous save was preserved. ')+e.detail
     },{signal})
     get('main').replaceChildren(session.container)
-    status.textContent = '正在加载 '+titles[id]
+    status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       session.config = await launch({id,campaign,index,store,installations:local,signal,run,
         options:()=>{if (!signal.aborted) options()},container:session.container})
@@ -115,25 +134,35 @@ export async function home({index,store,run,chooseDirectory}) {
     }
   }
   function render() {
+    document.documentElement.lang=settings.language
+    get('#options').textContent=text('全局设置 (F10)','Options (F10)')
+    const nextMaps=mapButton(store,settings.language)
+    if (maps) maps.replaceWith(nextMaps)
+    else get('header').append(nextMaps)
+    maps=nextMaps
+    const selected=new Map([...get('nav').children].map(card=>[card.dataset.game,card.querySelector('label select')?.value]))
     get('nav').replaceChildren()
     for (const [id,title] of Object.entries(titles)) {
       const card = document.createElement('section')
       const heading = document.createElement('h2'), info = document.createElement('p')
+      card.dataset.game=id
       heading.textContent = title
       const missing = local?.missing(id)
-      const error = index[id]?.reason || (!index[id]?.config?'版本未部署':
-        missing?.length?'缺少 '+missing.join('、'):!run?'缺少启动模块':'')
-      info.textContent = error || (local?'启动时校验版本':'可用')
+      const error = index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
+        missing?.length?text('缺少 ','Missing ')+missing.join(text('、',', ')):!run?text('缺少启动模块','Launch module unavailable'):'')
+      info.textContent = error || (local?text('启动时校验版本','Verified at launch'):text('可用','Ready'))
       const button = document.createElement('button')
-      button.textContent = '开始游戏'
+      button.textContent = text('开始游戏','Play')
       button.disabled = !!error
       button.onclick = ()=>start(id)
       card.append(heading,info,button)
-      if (!error) campaignUI(card,id,index[id].campaign,start)
-      if (!error && index[id].saves) saveUI(card,id,index[id],store,start)
+      if (!error) campaignUI(card,id,index[id].campaign,start,settings.language)
+      const select=card.querySelector('label select')
+      if(select && selected.get(id)) select.value=selected.get(id)
+      if (!error && index[id].saves) saveUI(card,id,index[id],store,start,settings.language)
       if (local) {
         const pick = document.createElement('button')
-        pick.textContent = '选择安装目录'
+        pick.textContent = text('选择安装目录','Select installation folder')
         pick.onclick = async ()=>{
           try {
             await local.select(id,await chooseDirectory(id))

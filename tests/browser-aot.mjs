@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const [profile='yuri',port='8921',resolution=profile==='ra2'?'1024x768':'800x600']=process.argv.slice(2)
@@ -56,6 +56,21 @@ try {
       await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
   }
   assert(['800x600','1024x768'].includes(resolution))
+  if(process.env.LANGUAGE) {
+    const language=process.env.LANGUAGE
+    assert(['en','zh-CN'].includes(language))
+    await until(()=>evaluate("document.querySelector('#options').onclick!==null"))
+    await evaluate(`document.querySelector('#options').click()
+      document.querySelector('[data-lang="${language}"]').click()
+      document.querySelector('form').requestSubmit()`)
+    await until(()=>evaluate(`!document.querySelector('dialog').open && document.documentElement.lang==='${language}'`))
+    await evaluate('window.beforeReload=true')
+    await call('Page.reload',{ignoreCache:true})
+    await until(async()=>{
+      try { return await evaluate(`!window.beforeReload && document.querySelector('#options')?.onclick && document.documentElement.lang==='${language}'`) }
+      catch { return false }
+    })
+  }
   if (resolution!=='800x600') {
     await until(()=>evaluate("document.querySelector('#options').onclick!==null"))
     await evaluate(`document.querySelector('#options').click()
@@ -75,7 +90,7 @@ try {
       await until(async()=>{
         const [event,error]=await evaluate(`[document.querySelector('main div')?.dataset.event,
           document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent]`)
-        if (error && !error.startsWith('正在加载')) throw Error(error)
+        if (error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
         return event==='dialog:'+dialog
       },180)
       await delay(6500)
@@ -97,7 +112,15 @@ try {
   }
   async function campaign() {
     await until(()=>evaluate("!!document.querySelector('section label select')"))
-    if (foreground) await call('Page.bringToFront')
+    if (foreground) {
+      await call('Page.bringToFront')
+      if (process.platform==='darwin' && !await evaluate('document.hasFocus()')) {
+        // Activate only the child test process, never the user's browser.
+        execFileSync('osascript',['-l','JavaScript','-e',
+          `ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${browser.pid}).activateWithOptions(2)`])
+      }
+      await until(()=>evaluate('!document.hidden && document.hasFocus()'),10)
+    }
     const duration=Number(process.env.SAMPLE_MS??0)
     assert(Number.isSafeInteger(duration) && duration>=0 && duration<=240000)
     const profiling=duration && process.env.PROFILE==='1'
@@ -132,7 +155,7 @@ try {
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
         document.querySelector('main p')?.textContent || document.querySelector('[role=status]').textContent,framesSeen]`)
-      if(error && !error.startsWith('正在加载')) throw Error(error)
+      if(error && !error.startsWith('正在加载') && !error.startsWith('Loading ')) throw Error(error)
       if(event!==previous) console.log(previous=event)
       if(!samples.length) return
       if(duration && start===undefined) {

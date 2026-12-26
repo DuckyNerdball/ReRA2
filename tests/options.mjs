@@ -53,3 +53,13 @@ session.setVolumes({music:100,effects:0})
 assert.deepEqual(gains.map(g=>g.value),[.1,0])
 await close()
 console.log('D1 live gain and independent mute OK')
+
+for(const [id,archive,csf] of [['ra2','language.mix','ra2.csf'],['yuri','langmd.mix','ra2md.csf']]) {
+  const entries=[[archive,new Blob(['mix'])],[csf,new Blob(['loose'])]]
+  for (const language of ['en','zh-CN','en']) {
+    const files=new Files(id,entries,store)
+    await prepareEngine(files,{...settings,language},new AbortController().signal)
+    assert.equal(files.base.has(csf),language==='en')
+    assert(files.base.has(archive))
+  }
+}

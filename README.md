@@ -11,6 +11,8 @@ python3 tools/serve-stage.py build/local-standalone
 
 在 Chrome 打开 [本机入口](http://127.0.0.1:8938/)，选择版本和战役。无需原版安装目录或运行时编译器。浏览器需要支持 WebAssembly 和 OPFS。停止服务可按 Ctrl+C。
 
+按 **F10 → 语言 → 中文 / English → 应用**。网页界面即时切换，选择会保存。游戏文字在下次启动时切换，中文沿用资源包内的繁体中文。语音保持原版。
+
 - [构建说明](reports/AOT.md)与[本机资源和缓存记录](reports/H2/README.md)说明验证边界。
 - [逐关记录](reports/campaign.csv)、[地图](reports/D3/README.md)和[存档](reports/S1/README.md)分别跟踪开局、计分和跨进程恢复。任务通关与连续衔接仍未验收。
 - [性能实测](reports/D1/performance.md)未达到所有场景 120 FPS。当前目录不作为公开发布版本。

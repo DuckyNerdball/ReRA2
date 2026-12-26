@@ -5,24 +5,26 @@ import {rangeMounts} from './ranges.mjs'
 export const titles = {ra2:'RA2', yuri:'Yuri', 'mental-omega':'Mental Omega'}
 export const resolutions = ['800x600','1024x768','1280x720','1920x1080']
 export const defaults = {
-  resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
+  language:'zh-CN',resolution:'800x600', fullscreen:false, scale:'aspect', music:70, effects:80,
   speed:3, scroll:3, keys:{stop:'S', guard:'G', deploy:'D', selectType:'T', home:'H'}
 }
 
 export function validate(value) {
   const settings = {...defaults, ...value}
+  if (!['zh-CN','en'].includes(settings.language)) throw Error('Unsupported interface language')
+  const en=settings.language==='en'
   if (!resolutions.includes(settings.resolution) || typeof settings.fullscreen !== 'boolean' ||
-      !['aspect','integer','stretch'].includes(settings.scale)) throw Error('显示设置无效')
+      !['aspect','integer','stretch'].includes(settings.scale)) throw Error(en?'Invalid display settings':'显示设置无效')
   for (const field of ['music','effects','speed','scroll']) {
     const n = settings[field]
     if (!Number.isInteger(n) || n < 0 || n > (['speed','scroll'].includes(field)?6:100))
-      throw Error('滑块数值无效')
+      throw Error(en?'Invalid slider value':'滑块数值无效')
   }
   const used = new Set()
   for (const action of Object.keys(defaults.keys)) {
     const k = settings.keys?.[action]
     if (typeof k !== 'string' || !/^[A-Z0-9]$/.test(k) || used.has(k))
-      throw Error('快捷键必须是互不重复的字母或数字')
+      throw Error(en?'Use a different letter or number for each hotkey.':'快捷键必须是互不重复的字母或数字')
     used.add(k)
   }
   return structuredClone(settings)
@@ -33,7 +35,7 @@ export function runtimeOptions(value, {supported=resolutions, roomSpeed}={}) {
   let warning = ''
   if (!supported.includes(settings.resolution)) {
     if (!supported.length) throw Error('没有可用的分辨率')
-    warning = '当前版本暂不支持 '+settings.resolution+'，本次使用 '+supported[0]
+    warning = settings.language==='en'?settings.resolution+' is unavailable. Using '+supported[0]+'.':'当前版本暂不支持 '+settings.resolution+'，本次使用 '+supported[0]
     settings.resolution = supported[0]
   }
   settings.speed = roomSpeed ?? settings.speed
