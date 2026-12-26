@@ -1,0 +1,26 @@
+[
+  {
+    "game": "ra2",
+    "language": "zh",
+    "menuPngSha256": "ddda4a9aee9667dd31f037ecf90c121fd50f32e30d4006fcf25c2dc0cdbc4c0e",
+    "bytes": 362059
+  },
+  {
+    "game": "ra2",
+    "language": "en",
+    "menuPngSha256": "4ec195e492e4855d15391150e593834cfcc41daa43edce3ff7556c235cebc62e",
+    "bytes": 360247
+  },
+  {
+    "game": "yuri",
+    "language": "zh",
+    "menuPngSha256": "6d97f339ef1931ed450dfe2eae2776de4eefe01ac74c4302f2c6b572497f6561",
+    "bytes": 361946
+  },
+  {
+    "game": "yuri",
+    "language": "en",
+    "menuPngSha256": "243ce65b8d9580d5c47313c36291bb0cf066657a4563d5325c4a2120c1f63c2b",
+    "bytes": 360174
+  }
+]

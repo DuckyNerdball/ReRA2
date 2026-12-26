@@ -1,0 +1,106 @@
+[
+  {
+    "test": "perf",
+    "profile": "ra2",
+    "mission": "sov05u.map",
+    "elapsed": 12104,
+    "changes": 428,
+    "updatesPerSecond": 35.27759418374091,
+    "p95": 35.600000001490116,
+    "worst": 63.70000000298023,
+    "late": 427,
+    "distinctAtRaf": 405
+  },
+  {
+    "test": "opt",
+    "profile": "ra2",
+    "mission": "sov05u.map",
+    "elapsed": 12112.10000000149,
+    "changes": 419,
+    "updatesPerSecond": 34.510943601848446,
+    "p95": 37.899999998509884,
+    "worst": 66.89999999850988,
+    "late": 418,
+    "distinctAtRaf": 395
+  },
+  {
+    "test": "front",
+    "profile": "ra2",
+    "mission": "sov05u.map",
+    "elapsed": 12079.39999999851,
+    "changes": 416,
+    "foreground": true,
+    "visible": [
+      true,
+      1920,
+      1080,
+      1
+    ],
+    "rafHz": 120.48192771080113,
+    "rafCount": 1450,
+    "changedAtRafPerSecond": 33.942083216057966,
+    "updatesPerSecond": 34.356011060156234,
+    "p95": 37.79999999701977,
+    "worst": 68.79999999701977,
+    "late": 386,
+    "distinctAtRaf": 410
+  },
+  {
+    "test": "perf",
+    "profile": "yuri",
+    "mission": "all02umd.map",
+    "elapsed": 12236.89999999851,
+    "changes": 419,
+    "updatesPerSecond": 34.15897817258055,
+    "p95": 51.79999999701977,
+    "worst": 122.39999999850988,
+    "late": 348,
+    "distinctAtRaf": 358
+  },
+  {
+    "test": "opt",
+    "profile": "yuri",
+    "mission": "all02umd.map",
+    "elapsed": 12142.60000000149,
+    "changes": 408,
+    "updatesPerSecond": 33.51835685931761,
+    "p95": 48.29999999701977,
+    "worst": 144.80000000447035,
+    "late": 337,
+    "distinctAtRaf": 358
+  },
+  {
+    "test": "ix",
+    "profile": "yuri",
+    "mission": "all02umd.map",
+    "elapsed": 12071.5,
+    "changes": 417,
+    "updatesPerSecond": 34.46133454831628,
+    "p95": 49,
+    "worst": 126.40000000596046,
+    "late": 347,
+    "distinctAtRaf": 356
+  },
+  {
+    "test": "front",
+    "profile": "yuri",
+    "mission": "all02umd.map",
+    "elapsed": 12154.5,
+    "changes": 407,
+    "foreground": true,
+    "visible": [
+      true,
+      1920,
+      1080,
+      1
+    ],
+    "rafHz": 120.48192771080113,
+    "rafCount": 1400,
+    "changedAtRafPerSecond": 29.207289481262084,
+    "updatesPerSecond": 33.40326627997861,
+    "p95": 52.70000000298023,
+    "worst": 131.60000000149012,
+    "late": 336,
+    "distinctAtRaf": 355
+  }
+]
