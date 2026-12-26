@@ -197,38 +197,48 @@ DETACH_MISS = (ARMY_TRACES[-2] + (0x6d2ed6,) + (0x6d2ed0,0x6d2ed6)*7 + ARMY_TRAC
 DETACH_DIGEST = '05ed917f4efe7be469ae1f3430ee0cb2d869b7471853b35edbd9e9c95f082c83'
 
 
-PATH_CHECK = ARMY_TRACES[0]
-PATH_DIGEST = '43f21d8d0fa4b0f177aa1950bddefb5a3c355972fed78282893f578db99910a4'
+PATH_CHECK = ARMY_TRACES[0][2:]
+PATH_DIGEST = '7061bb8d5631e8dd2ad8f6adc57cc739dd1866c64c4cb5db4459bdb93b29527c'
 
 
 def path_check(bodies):
-    if not set(PATH_CHECK) <= bodies.keys():
+    if not set(ARMY_TRACES[0] + (0x59477b,)) <= bodies.keys():
         return ''
-    source = ''.join(bodies[pc] for pc in PATH_CHECK)
+    source = ''.join(bodies[pc] for pc in ARMY_TRACES[0]) + bodies[0x59477b]
     if sha256(source.encode()).hexdigest() != PATH_DIGEST:
         return ''
     # All eight getter calls use the same slot and read only the object.
     # A return address aliasing either read region could change later calls.
     return """
-static inline bool path_check(X86 *c) {
+static inline int path_check(X86 *c, uint32_t &last) {
     const uint32_t obj=c->r[5], sp=c->r[4];
-    if(obj==c->r[6] || sp<0x10004 || sp>GUEST_SIZE)return false;
+    if(sp<0x10004 || sp>GUEST_SIZE)return false;
     auto separate=[sp](uint32_t a,uint32_t n){
         return a>=0x10000 && a<=GUEST_SIZE-n && (a>=sp || a+n<=sp-4);
     };
-    if(!separate(obj,0x5ac) || rd32(obj+0x588))return false;
+    if(!separate(obj,0x5ac))return false;
     const uint32_t vt=rd32(obj);
     if(!separate(vt,0x170) || rd32(vt+0x16c)!=0x594770)return false;
-    const uint32_t kind=rd32(obj+0x98);
+    uint32_t kind=rd32(obj+0x98);
+    // The fallback block includes RET, so both getter paths cost two blocks.
+    if(kind==0xffffffffu)kind=rd32(obj+0xa0);
+    c->r[0]=kind; c->r[1]=obj; c->r[2]=vt;
+    // Each test overwrites all arithmetic flags. Execute the actual final
+    // compare and leave the last call's return address on the guest stack.
     switch(kind){
-        case 0xffffffff: case 7: case 8: case 9: case 17:
-        case 11: case 25: case 5: return false;
+        case 7: last=0x5034ab; wr32(sp-4,last); hot_005034ab(c); return 4;
+        case 8: last=0x5034bf; wr32(sp-4,last); hot_005034bf(c); return 8;
+        case 9: last=0x5034cf; wr32(sp-4,last); hot_005034cf(c); return 12;
+        case 17: last=0x5034df; wr32(sp-4,last); hot_005034df(c); return 16;
+        case 11: last=0x5034ff; wr32(sp-4,last); hot_005034ff(c); return 20;
+        case 25: last=0x50350f; wr32(sp-4,last); hot_0050350f(c); return 24;
+        case 5: last=0x50351f; wr32(sp-4,last); hot_0050351f(c); return 28;
     }
     wr32(sp-4,0x5035e6);
-    c->r[0]=kind; c->r[1]=obj; c->r[2]=vt;
     hot_005035e6(c);
     hot_00503603(c);
-    return true;
+    last=0x503603;
+    return 33;
 }
 """
 
@@ -394,11 +404,11 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if pc in DETACH_MISS or pc in PATH_CHECK or pc in SCAN_BLOCKS:
+            if pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
-            for trace in (ARMY_TRACES + PATH_TRACES if path_queries else ARMY_TRACES):
+            for trace in (ARMY_TRACES[1:] + PATH_TRACES if path_queries else ARMY_TRACES):
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
             for loop in PIXEL_LOOPS:
@@ -432,6 +442,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         head, last = trace[0], trace[-1]
         budget = len(trace)
         index = cases.index(f'case {head}: L{head}:')+1
+        if emit is path_check:
+            cases.insert(index, f'if(i<={8192-budget}) {{uint32_t last; int n=path_check(&cpu,last); if(n) {{previous=last; i+=n-1; continue;}}}}')
+            continue
         cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     main = replace_once(main,'        struct Block {',

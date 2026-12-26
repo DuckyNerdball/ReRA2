@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
-from hot_blocks import DETACH_MISS, PATH_CHECK, SCAN_BLOCKS, detach_miss, path_check, reference_scans
+from hot_blocks import ARMY_TRACES, DETACH_MISS, PATH_CHECK, SCAN_BLOCKS, detach_miss, path_check, reference_scans
 
 src = ROOT/'build/standalone-src/src/ra2/main'
 bodies = {}
 for file, pcs in json.loads((src/'manifest.json').read_text()).items():
-    selected = set(pcs).intersection(DETACH_MISS + PATH_CHECK + SCAN_BLOCKS)
+    selected = set(pcs).intersection(DETACH_MISS + ARMY_TRACES[0] + (0x59477b,) + SCAN_BLOCKS)
     if not selected:
         continue
     text = (src/file).read_text()
@@ -59,8 +59,10 @@ void recomp_jump(X86*c,uint32_t t){c->eip=t;}
 '''
 reference = 'void original(X86*c){\n' + '\n'.join(
     f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in DETACH_MISS) + '\n}'
-reference += '\nvoid path_original(X86*c){\n' + '\n'.join(
-    f'assert(c->eip=={pc}); fn_{pc:08x}(c);' for pc in PATH_CHECK) + '\n}'
+for pc in PATH_CHECK[3:28:4]:
+    prefix += f'#define hot_{pc:08x} fn_{pc:08x}\n'
+reference += 'int path_original(X86*c,uint32_t &last){int n=0; for(;;){switch(c->eip){\n' + '\n'.join(
+    f'case {pc}: last={pc}; fn_{pc:08x}(c); ++n; break;' for pc in sorted(set(PATH_CHECK + (0x59477b,)))) + 'default: return n;}}}'
 checks = r'''
 int main(){
     const uint32_t sp=0xc00000, obj=0x840000, table=0x810000, target=0x920000;
@@ -100,35 +102,34 @@ int main(){
     wr32(obj,table);
     wr32(table+0x16c,0x594770);
     wr32(obj+0x5a8,target);
-    X86 entry={{1,2,3,4,sp,obj,target,8},0x503453,1,1,1,1,1,1};
+    X86 entry={{1,2,3,4,sp,obj,target,8},0x5034a0,1,1,1,1,1,1};
     auto fallback=[](X86 state){
         X86 original=state;
         uint32_t a=state.r[4]-4, saved=rd32(a);
-        assert(!path_check(&state));
+        uint32_t last=0; assert(!path_check(&state,last));
         assert(!memcmp(&original,&state,sizeof(X86)) && rd32(a)==saved);
     };
-    for(uint32_t kind: {5u,7u,8u,9u,11u,17u,25u,0xffffffffu}){
-        wr32(obj+0x98,kind);
-        fallback(entry);
-    }
-    for(uint32_t kind: {0u,1u,6u,10u,16u,18u,24u,26u,0xfffffffeu}){
-        wr32(obj+0x98,kind);
+    for(bool alternate: {true,false}){
+      for(uint32_t kind: {0u,1u,5u,6u,7u,8u,9u,10u,11u,16u,17u,18u,24u,25u,26u,0xfffffffeu,0xffffffffu}){
+        wr32(obj+0x98,alternate?0xffffffffu:kind);
+        wr32(obj+0xa0,kind);
         for(unsigned byte=0;byte<256;byte++){
             wr32(target+0xc14,byte);
             X86 a=entry,b=entry;
+            uint32_t original_pc=0,fast_pc=0;
             wr32(sp-4,0xaaaaaaaa);
-            path_original(&a);
+            int n=path_original(&a,original_pc);
             uint32_t expected=rd32(sp-4);
             wr32(sp-4,0xaaaaaaaa);
-            assert(path_check(&b));
+            assert(n>0 && n<=33 && path_check(&b,fast_pc)==n && fast_pc==original_pc);
             assert(!memcmp(&a,&b,sizeof(X86)) && rd32(sp-4)==expected);
         }
+      }
     }
     for(uint32_t addr: {obj+0x99,table+0x16e}){
         X86 state=entry; state.r[4]=addr+4; fallback(state);
     }
-    X86 self=entry; self.r[6]=obj; fallback(self);
-    wr32(obj+0x588,1); fallback(entry); wr32(obj+0x588,0);
+
     wr32(table+0x16c,0x594771); fallback(entry); wr32(table+0x16c,0);
     wr32(obj+0x98,0); wr32(obj+0x5a8,0);
     wr32(0xac0d64,0x800000);
