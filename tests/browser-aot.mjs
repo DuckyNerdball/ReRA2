@@ -218,6 +218,13 @@ try {
       }
       await until(()=>evaluate('!document.hidden && document.hasFocus()'),10)
     }
+    // An unattended Mac can suspend hidden tabs even in headless Chrome.
+    // Never emulate focus for foreground display measurements.
+    if (process.env.ARMY_SAVE && !foreground) {
+      await call('Emulation.setFocusEmulationEnabled',{enabled:true})
+      await until(()=>evaluate('!document.hidden'),10)
+      console.log('ARMY headless simulation, focus emulated')
+    }
     const duration=Number(process.env.SAMPLE_MS??0)
     assert(Number.isSafeInteger(duration) && duration>=0 && duration<=240000)
     const profiling=duration && process.env.PROFILE==='1'
