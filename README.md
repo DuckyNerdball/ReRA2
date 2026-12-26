@@ -1,5 +1,23 @@
 # ReRA2
 
+## 从本地源码构建
+
+本机独立源码包在 `build/standalone-src`，匹配的游戏数据和网页在 `build/game-data`。
+使用 Python 3.11+ 和 Emscripten 7.0.5。编译阶段只需要源码包和工具链。
+详细说明见[独立构建步骤](docs/source-kit.md)。生成的翻译源码和资源均保留在本机，单独克隆 Git 仓库不包含这两份输入。
+
+在本仓库目录中重新导出时，使用尚不存在的输出目录。第一步从已验证站点提取当前版本数据，
+第二步从本地翻译源码和运行库收集构建文件，读取资源清单中的目标摘要。两步均不复制旧 Wasm。
+
+```sh
+python3 tools/source_site.py build/local-standalone build/game-data --extract-data
+python3 tools/source_kit.py build/standalone-src --stage build/game-data
+cd build/standalone-src
+python3 tools/source_build.py ../source-wasm -j 5
+python3 tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
+node tools/audit-stage.mjs ../source-site --offline --all-choices
+```
+
 ## 本地独立 Wasm 验证包
 
 本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。新开苏军第一关和恢复带该关标识的战役存档时使用专用优化模块。未标识关卡的存档继续使用通用模块。

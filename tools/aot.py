@@ -123,10 +123,10 @@ def move_feedback(src, parts, game, tmp):
     return patched
 
 
-def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False):
+def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False, peer=False, static_arena=False, fast_yuri=False, fast_army=False, core=CORE):
     if fast_army:
         fast_ra2 = static_arena = True
-    flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',CORE/'vendor/recomp-kit/runtime','-I',CORE/'runtime']
+    flags = ['em++',f'-O{optimize}','-fno-strict-aliasing','-std=c++20','-I',core/'vendor/recomp-kit/runtime','-I',core/'runtime']
     if fast_yuri and (fast_ra2 or not static_arena):
         raise ValueError("Yuri hot dispatch requires its own static arena build")
     if static_arena:
@@ -163,7 +163,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
             if fast_army:
                 hot = hot | army_blocks(parts)
-            specialize(src,parts,main.read_text(),CORE/'vendor/recomp-kit/runtime',Path(tmp),hot)
+            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot)
             src = Path(tmp)
         paths = [main, ROOT/'web/ddraw.cpp', *(src/name for name in parts)]
         if peer:
