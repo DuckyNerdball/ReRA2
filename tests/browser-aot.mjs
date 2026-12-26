@@ -377,9 +377,27 @@ try {
       document.addEventListener('primary-update',e=>{
         if(e.detail.tick<100000) window.tickSeen=Math.max(window.tickSeen,e.detail.tick)
       })
-      const map=document.querySelector('.match-options select')
+      const [type,map]=document.querySelectorAll('.battlefield select')
+      if(type.options.length<7)throw Error('missing game types')
       if(!map.selectedOptions[0].text.includes('Urban Rush'))throw Error('map')
-      document.querySelector('.start-battle').click()`)
+      if(${process.env.RANDOM_BATTLE==='1'}) {
+        document.querySelector('.random-map').click()
+        const players=document.querySelector('.generator label:last-of-type select')
+        players.value='8'
+        players.onchange()
+        document.querySelector('.generator .start-battle').click()
+        if(map.value!=='-1' || !document.querySelector('.battlefield canvas'))throw Error('random map')
+        const [enemies,allies]=document.querySelectorAll('.match-options select')
+        enemies.value=allies?'4':'7'
+        enemies.onchange()
+        if(allies) {
+          allies.value='3'
+          allies.onchange()
+          if(allies.value!=='3'||enemies.value!=='4')throw Error('team counts')
+        }
+        if(document.querySelectorAll('.roster .player:not(.columns):not([hidden])').length!==8)throw Error('roster')
+      }
+      document.querySelector('.battlefield .start-battle').click()`)
     await until(async()=>{
       const [tick,state,error]=await evaluate("[window.tickSeen,document.querySelector('main div')?.dataset.event,document.querySelector('main p')?.textContent || (!document.body.classList.contains('playing') && document.querySelector('[role=status]').textContent)]")
       if(error) throw Error(error)
