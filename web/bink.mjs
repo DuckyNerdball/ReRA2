@@ -19,12 +19,12 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
     case 'SetSoundSystem@8': return reply(Number(imports[id]==='binkw32.dll!_BinkOpenDirectSound@4'),2)
     case 'OpenDirectSound@4': return reply(id,1)
     case 'Open@8': {
-      if (!session.video) {
+      const file=arg(1)&0x800000 ? handles.get(id) : session.video ? await files.open(str(id)) : null
+      const movie=session.video ? await session.decode(file) : file && await session.decodeMenu?.(file)
+      if (!movie) {
         session.skipped=true
         return reply(0,2)
       }
-      const file=arg(1)&0x800000 ? handles.get(id) : await files.open(str(id))
-      const movie=await session.decode(file)
       const p=alloc(256)
       const state={...movie,n:1,start:now(),volume:32768}
       clips.set(p,state)
@@ -88,6 +88,68 @@ export function bink({session,imports,handles,files,mem,arg,alloc,put,str,now,x}
       return reply(0,7)
     }
     default: throw Error('unresolved Bink '+fn)
+    }
+  }
+}
+
+// Private staging may supply a browser-decodable version of the one silent
+// loop in langmd.mix. The guest still opens, positions and blits the frames.
+export function menuDecoder(path,signal) {
+  let source,failed=false
+  return async file=>{
+    if (failed || file.tell()!==75361138 || await file.size()!==84643142) return
+    const video=document.createElement('video')
+    const w=632,h=570
+    video.muted=video.loop=video.playsInline=true
+    let timer
+    function close() {
+      signal.removeEventListener('abort',close)
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+    try {
+      if (!source) {
+        const url=new URL(path,document.baseURI)
+        if (url.origin!==location.origin) throw Error('Invalid menu video URL')
+        const response=await fetch(url,{signal,redirect:'error'})
+        if (!response.ok) throw Error('Menu video unavailable')
+        const blob=new Blob([await response.arrayBuffer()],{type:'video/webm'})
+        signal.throwIfAborted()
+        source=URL.createObjectURL(blob)
+        signal.addEventListener('abort',()=>URL.revokeObjectURL(source),{once:true})
+      }
+      signal.throwIfAborted()
+      signal.addEventListener('abort',close,{once:true})
+      video.src=source
+      await Promise.race([video.play(),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Menu video timeout')),4000)
+      })])
+      if (video.videoWidth!==w || video.videoHeight!==h) throw Error('Invalid menu video dimensions')
+      const canvas=document.createElement('canvas')
+      canvas.width=w
+      canvas.height=h
+      const context=canvas.getContext('2d',{alpha:false,willReadFrequently:true})
+      const bytes=new Uint8Array(w*h*2)
+      function frame() {
+        if (video.readyState<2) return bytes
+        context.drawImage(video,0,0)
+        const {data}=context.getImageData(0,0,w,h)
+        for (let i=0,j=0;i<data.length;i+=4) {
+          const pixel=(data[i]&248)<<8 | (data[i+1]&252)<<3 | data[i+2]>>3
+          bytes[j++]=pixel
+          bytes[j++]=pixel>>8
+        }
+        return bytes
+      }
+      return {w,h,rate:15,divisor:1,frames:431,audio:[],frame,close}
+    } catch (e) {
+      close()
+      signal.throwIfAborted()
+      failed=true
+      console.warn('Menu animation skipped',e)
+    } finally {
+      clearTimeout(timer)
     }
   }
 }

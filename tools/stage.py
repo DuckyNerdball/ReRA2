@@ -166,6 +166,8 @@ def offline_index(output, index):
         paths = [*shell, config, *config.parent.glob('campaign/*.json'),
                  *(code/name for name in json.loads((code/'checksums.json').read_bytes())),
                  code/'checksums.json']
+        if data.get('menuClip'):
+            paths.append(output/data['menuClip'])
         files = {p.relative_to(output).as_posix():sha256(p.read_bytes()).hexdigest() for p in paths}
         size = sum(p.stat().st_size for p in paths) + sum(o['size'] for o in data['menu']['objects'].values())
         path = output/('offline-'+game+'.json')
@@ -173,7 +175,7 @@ def offline_index(output, index):
         profile['offline'] = dict(digest=sha256(path.read_bytes()).hexdigest(), size=size)
 
 
-def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None):
+def stage(packages, dest, release, include_video=False, evidence=(), traces=None, callback_base=None, yuri_base=None, mo_dirs=None, menu_clip=None):
     if dest.exists() or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', release):
         raise ValueError('use a new destination and simple release identifier')
     with (ROOT/'docs/plan/assets.csv').open() as source:
@@ -190,6 +192,14 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
         for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
+        if menu_clip:
+            if 'yuri' not in index or menu_clip.read_bytes()[:4]!=bytes.fromhex('1a45dfa3'):
+                raise ValueError('Expected a local Yuri WebM menu clip')
+            shutil.copyfile(menu_clip,output/'menu-yuri.bin')
+            path=output/index['yuri']['config']
+            config=json.loads(path.read_bytes())
+            config['menuClip']='./menu-yuri.bin'
+            write(path,config)
         offline_index(output,index)
         if mo_dirs:
             from mental_omega import audit
@@ -222,6 +232,7 @@ if __name__ == '__main__':
     p.add_argument('--yuri-base',type=Path,help='earlier openings with identical Yuri blocks')
     p.add_argument('--mo-dirs', nargs=2, type=Path, metavar=('BASE','PATCH'),
                    help='inspect local 3.3.0 and 3.3.6 directories for a non-playable status card')
+    p.add_argument('--menu-clip',type=Path,help='private silent Yuri menu loop from menu_clip.py')
     args = p.parse_args()
     rows = [json.loads(line) for path in args.evidence for line in path.read_text().splitlines() if line.strip()]
-    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs)
+    stage(args.packages,args.dest,args.release,args.video,rows,args.traces,args.ra2_callback_base,args.yuri_base,args.mo_dirs,args.menu_clip)

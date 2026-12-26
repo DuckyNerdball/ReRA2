@@ -2,6 +2,7 @@ import {mouseState,mouseMessage} from './input.mjs'
 import {installCampaign,emblemMessage} from './campaign.mjs'
 import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates} from './rgb565.mjs'
+import {menuDecoder} from './bink.mjs'
 import {bindMedia} from './media.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
@@ -57,16 +58,15 @@ function display(container,session,signal,settings) {
       resize()
       canvas.focus()
     }
-    if (session.started?.()) {
-      delete container.dataset.loading
-      delete session.started
-    }
     const stats=session.timings
     const before=stats?performance.now():0
     const dirty=update(bytes,pitch,area)
     const converted=stats?performance.now():0
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
+      // Initial primary clears are black. Reveal the guest's own splash
+      // and scenario progress as soon as it paints, before simulation starts.
+      if (container.dataset.loading && bytes.some(b=>b!==0)) delete container.dataset.loading
     }
     if (stats) {
       stats.rgbMs+=converted-before
@@ -140,10 +140,6 @@ async function execute({parent,child},session,files,signal) {
     x._initialize?.()
     const host=startup(x,meta,image,files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
-    if (!meta.launcher && (session.battle || session.match)) {
-      const frame=meta.game==='ra2'?0xa40d2c:0xa8ed84
-      session.started=()=>host.get(frame)>0 && host.get(frame)<100000
-    }
     if (!meta.launcher && session.report) {
       session.timings={rgbMs:0,paintMs:0,wasmMs:0,yieldMs:0,largeUpdates:0}
       const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
@@ -259,11 +255,18 @@ export async function run({id,config,audioContext,module,files,container,signal,
   if (['#measure','#redraw'].includes(location.hash)) {
     session.report=detail=>container.dispatchEvent(new CustomEvent('primary-update',{detail,bubbles:true}))
   }
+  if (id==='yuri' && config.menuClip && !files.modPaths?.has('langmd.mix')) {
+    session.decodeMenu=menuDecoder(config.menuClip,signal)
+  }
   if (campaign) await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)
   signal.throwIfAborted()
   display(container,session,signal,settings)
-  const close=bindMedia(session,audioContext.take())
+  const stopAudio=bindMedia(session,audioContext.take())
+  const close=()=>{
+    for (const clip of session.movies) clip.close()
+    return stopAudio()
+  }
   session.setVolumes(settings)
   signal.addEventListener('abort',close,{once:true})
   execute(programs,session,files,signal).finally(close).then(()=>{
