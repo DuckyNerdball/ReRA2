@@ -37,6 +37,22 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('runtime.mjs','launcher.mjs','startup.mjs'):
         (stage/name).unlink()
         shutil.copyfile(Path('web')/name,stage/name)
+    if os.environ.get('ARMY_SAVE'):
+        if game!='ra2' or movies or os.environ.get('MISSION')!='sov01t.map' or os.environ.get('OFFLINE_TEST_DIR'):
+            raise ValueError('use a disposable RA2 SOV01T profile')
+        shutil.copyfile(os.environ['ARMY_SAVE'],stage/'army.bin')
+        shutil.copyfile('tests/army-browser.mjs',stage/'army-browser.mjs')
+        (stage/'conscript-move.mjs').write_text(Path('tests/conscript-move.mjs').read_text().replace('../web/','./'))
+        runtime=stage/'runtime.mjs'
+        text=runtime.read_text()
+        for marker,hook in [
+            ('  if (campaign) await installCampaign', "  campaign=await (await import('./army-browser.mjs')).restoreArmy(files,session)"),
+            ('      if(pc===0x20504 && stats)', '      if(!meta.launcher && !session.campaignPoll)session.measureArmy(host,x,pc,host.get(address))')
+        ]:
+            if text.count(marker)!=1:
+                raise ValueError('unrecognized runtime')
+            text=text.replace(marker,hook+'\n'+marker)
+        runtime.write_text(text)
     if os.environ.get('REDRAW')=='1':
         flag = int(os.environ.get('DIRTY','0'))
         if flag not in (0,1,2):

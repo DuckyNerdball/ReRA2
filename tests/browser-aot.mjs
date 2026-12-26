@@ -259,6 +259,20 @@ try {
       const hit=await evaluate('document.elementFromPoint('+point.join(',')+')?.outerHTML.slice(0,160)')
       throw Error('Campaign click missed '+point.join(',')+' '+hit)
     }
+    if(process.env.ARMY_SAVE){
+      let seen=0
+      const result=await until(async()=>{
+        const [error,lines,done]=await evaluate(`[document.querySelector('main p')?.textContent ||
+          (!document.body.classList.contains('playing') && document.querySelector('[role=status]')?.textContent),
+          window.army?.lines.slice(${seen})??[],window.army?.done]`)
+        if(error && !error.startsWith('Loading '))throw Error(error)
+        for(const line of lines){console.log(...line);seen++}
+        if(done)return evaluate('({top:army.top,total:army.total,timings:army.timings,focusLost})')
+      },1800)
+      if(foreground)assert(!result.focusLost)
+      console.log('ARMY',JSON.stringify(result))
+      return
+    }
     let previous,start,dragTick,positioned
     const frames=await until(async()=>{
       const [event,error,samples]=await evaluate(`[document.querySelector('main div')?.dataset.event,
@@ -495,7 +509,7 @@ try {
     for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'F10',code:'F10',windowsVirtualKeyCode:121})
     await until(()=>evaluate("document.querySelector('dialog').open"))
   }
-  for(const enabled of [true,false]) {
+  for(const enabled of (process.env.ARMY_SAVE?[]:[true,false])) {
     await openOptions()
     assert(await evaluate(`(()=>{
       const f=document.querySelector('form')
@@ -514,7 +528,7 @@ try {
     await until(()=>evaluate(`!document.querySelector('dialog').open && (!!document.fullscreenElement || document.documentElement.classList.contains('window-fill'))===${enabled}`))
     if(enabled) console.log(await evaluate("document.fullscreenElement?'native fullscreen':'window fallback'"))
   }
-  console.log('F10, music preference and display mode OK')
+  if(!process.env.ARMY_SAVE) console.log('F10, music preference and display mode OK')
   }
   socket.close()
 } finally {
