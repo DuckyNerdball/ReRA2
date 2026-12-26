@@ -5,6 +5,8 @@ import {defaults} from '../web/launcher.mjs'
 import {Files} from '../web/files.mjs'
 
 const bytes=Buffer.from('[Options]\r\nGameSpeed=3\r\nName=\x81\x89\r\n[LAN]\r\nGameSpeed=0\r\n','latin1')
+assert.equal(defaults.speed,4)
+assert.match(Buffer.from(engineIni(bytes,defaults)).toString('latin1'),/GameSpeed=2\r\n/)
 const settings={...defaults,speed:5,scroll:0,resolution:'1280x720'}
 const modified=engineIni(bytes,settings)
 const text=Buffer.from(modified).toString('latin1')

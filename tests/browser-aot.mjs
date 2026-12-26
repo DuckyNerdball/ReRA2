@@ -72,10 +72,17 @@ try {
       catch { return false }
     })
   }
-  if (resolution!=='800x600') {
+  if (resolution!=='800x600' || process.env.SPEED) {
+    const speed=Number(process.env.SPEED??4)
+    assert(Number.isInteger(speed)&&speed>=0&&speed<=6)
     await until(()=>evaluate("document.querySelector('#options')?.onclick!=null"))
     await evaluate(`document.querySelector('#options').click()
       document.querySelector('form').resolution.value='${resolution}'
+      if (${!!process.env.SPEED}) {
+        const input=document.querySelector('form').speed
+        input.value='${speed}'
+        input.dispatchEvent(new Event('input'))
+      }
       document.querySelector('form').requestSubmit()`)
     await until(()=>evaluate("!document.querySelector('dialog').open"))
   }

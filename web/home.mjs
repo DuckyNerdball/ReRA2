@@ -55,6 +55,7 @@ export async function home({index,store,run,chooseDirectory}) {
     get('output').textContent=''
   }
   for (const button of languages) button.onclick=()=>chooseLanguage(button.dataset.lang)
+  controls.speed.oninput=()=>{get('#speedValue').textContent=controls.speed.value}
   function fill(values) {
     chooseLanguage(values.language)
     get('output').textContent = ''
@@ -62,6 +63,7 @@ export async function home({index,store,run,chooseDirectory}) {
       if (name==='fullscreen') controls.fullscreen.checked = value
       else if (controls.namedItem(name)) controls.namedItem(name).value = value
     }
+    controls.speed.oninput()
   }
   function options() {
     get("#leave").hidden=!active

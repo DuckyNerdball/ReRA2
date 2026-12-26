@@ -45,6 +45,7 @@ dialog::backdrop{background:#04060bba;backdrop-filter:blur(6px)}
 dialog h2{font-size:1.6rem}
 dialog section{padding:.5rem;border:1px solid #ffffff29}
 .language button[aria-pressed=true]{background:#e3e7ec;color:#171920;font-weight:600}
+.slider{display:flex;align-items:center;gap:.55rem;font-variant-numeric:tabular-nums}
 label,.language,details{margin:.6rem 0}
 footer{margin-top:1rem;flex-wrap:wrap}
 p,output{color:#f7c890;overflow-wrap:anywhere;margin:0}
@@ -81,7 +82,7 @@ main canvas{outline:none}
 <label><span data-en="Scaling">画面缩放</span><select name="scale"><option value="aspect" data-en="Keep aspect ratio">保持比例</option><option value="integer" data-en="Integer scaling">整数缩放</option><option value="stretch" data-en="Stretch">拉伸</option></select></label>
 <label><span data-en="Music">音乐音量</span><input type="range" name="music"></label>
 <label><span data-en="Effects and voices">音效与语音音量</span><input type="range" name="effects"></label>
-<label><span data-en="Single-player speed">单机游戏速度</span><input type="range" max="6" name="speed"></label>
+<label><span data-en="Single-player speed">单机游戏速度</span><span class="slider"><input type="range" min="0" max="6" name="speed"><b id="speedValue"></b></span></label>
 <label><span data-en="Map scroll speed">地图滚动速度</span><input type="range" max="6" name="scroll"></label>
 <small data-en="Game text, resolution, game speed and scroll speed take effect next time you start the game. Press F10 for options in fullscreen.">游戏文字（繁体中文或英文）、分辨率、单机游戏速度和滚动速度在下次启动游戏时生效。全屏时按 F10 打开设置。</small>
 <details><summary data-en="Customize hotkeys">自定义快捷键</summary></details>
