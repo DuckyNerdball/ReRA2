@@ -19,13 +19,13 @@ function run(source) {
     for(const file of ['launcher','meta.json','pe.bin','server.bin','debug.wasm'])
       symlinkSync(join(pkg,file),join(root,file))
     writeFileSync(join(root,'mount.json'),JSON.stringify(mount))
-    const env={SKIRMISH:'1',MEDIA:'skip',FRAME_LOG:join(root,'result.json')}
+    const env={DRAG_TEST:process.env.DRAG_TEST,SKIRMISH:'1',MEDIA:'skip',FRAME_LOG:join(root,'result.json')}
     if(source) {
       env.FRAME_REPLAY=join(root,'local.json')
       writeFileSync(env.FRAME_REPLAY,JSON.stringify(source))
     }
     execFileSync(process.execPath,[fileURLToPath(new URL('startup.mjs',import.meta.url)),root],
-      {env,timeout:180000})
+      {env,timeout:180000,stdio:process.env.DRAG_TEST?'inherit':'pipe'})
     return JSON.parse(readFileSync(env.FRAME_LOG))
   } finally {rmSync(root,{recursive:true,force:true})}
 }
@@ -35,6 +35,14 @@ function first(a,b) {
 }
 const live=run()
 assert.equal(live.game,game)
+if(process.env.DRAG_TEST) {
+  assert.equal(live.rows.length,145)
+  const moves=live.commands.filter(c=>c.frame===33 && c.bytes.startsWith('04') && c.bytes.slice(24,26)==='02')
+  console.log(JSON.stringify({game,wasm,frames:live.rows.length,moveOrders:moves.length,
+    selectedUnits:new Set(moves.map(c=>c.bytes.slice(14,22))).size}))
+  assert(new Set(moves.map(c=>c.bytes.slice(14,22))).size>=2,'no group move')
+  process.exit(0)
+}
 assert.equal(live.commands.length,1)
 assert.equal(live.rows.length,145)
 const {commands,seeds}=live

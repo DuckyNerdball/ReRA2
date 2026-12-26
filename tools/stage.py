@@ -77,8 +77,13 @@ def previous_openings(base, package, game, evidence, mounted, wasm):
         if (base/name).read_bytes() != (package/name).read_bytes():
             raise ValueError('callback patch changed '+name)
     before, after = (json.loads((p/'src/manifest.json').read_bytes()) for p in (base, package))
-    if not (before.keys() < after.keys() if game=='ra2' else before==after):
+    added = after.keys() - before.keys()
+    if not before.keys() <= after.keys() or (game=='ra2' and not added):
         raise ValueError('expected an additive callback patch')
+    if game=='yuri' and added:
+        selection='blocks_004ac2b0_callback.cpp'
+        if added!={selection} or 0x4ac2b0 not in after[selection]:
+            raise ValueError('unexpected Yuri selection patch')
     for name, pcs in before.items():
         if (after[name] != pcs or
             (base/'src'/name).read_bytes() != (package/'src'/name).read_bytes()):
@@ -237,7 +242,7 @@ if __name__ == '__main__':
                    help='JSON lines produced by tests/campaign-batch.mjs')
     p.add_argument('--traces',type=Path,help='directory of cold staged campaign traces')
     p.add_argument('--ra2-callback-base',type=Path,help='retain earlier menu choices after adding callback blocks')
-    p.add_argument('--yuri-base',type=Path,help='earlier openings with identical Yuri blocks')
+    p.add_argument('--yuri-base',type=Path,help='earlier openings with retained Yuri blocks')
     p.add_argument('--mo-dirs', nargs=2, type=Path, metavar=('BASE','PATCH'),
                    help='inspect local 3.3.0 and 3.3.6 directories for a non-playable status card')
     p.add_argument('--menu-clip',type=Path,help='private silent Yuri menu loop from menu_clip.py')

@@ -73,7 +73,10 @@ export function frameSample(game,host,seeds) {
 // At the pinned 1024x768 starting locations, deploy the MCV or move a tank.
 export function drive(game,session,delay=0) {
   const [a,b]=game==='ra2'?[405,269]:[400,372]
-  const inputs=[[65,a,b,0],[74,a,b,1],
+  const inputs=process.env.DRAG_TEST ?
+    [[8,100,90,0],[11,100,90,1],[14,450,350,1],[16,800,620,1],[19,800,620,2],
+      [26,400,510,0],[30,400,510,1],[33,400,510,2]] :
+    [[65,a,b,0],[74,a,b,1],
     [79,a,b,2],...(game==='ra2'?[[105,a,b,1],[110,a,b,2]]:[[90,276,460,0],[105,276,460,1],[110,276,460,2]])]
   inputs.at(-1)[0]-=delay
   let held=false

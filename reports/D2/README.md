@@ -115,3 +115,11 @@ python3 tools/stage.py build/selection-local build/selection-ra2 build/next-yuri
 # Serve the new tree locally on 8942 before this test.
 LANGUAGE=en BOX_SELECT=1 MISSION=all01t.map node tests/browser-aot.mjs ra2 8942 1920x1080
 ```
+
+### 框选排序回调回归
+
+用 tools/selection.py --drag 补齐两个版本的框选比较函数。分别执行
+`DRAG_TEST=1 node tests/frame-replay.mjs build/drag-ra2` 和
+`DRAG_TEST=1 node tests/frame-replay.mjs build/drag-yuri`，两个版本各有 13 个不同单位收到移动命令，推进至第 145 帧，见 drag-selection.jsonl。
+campaign-batch.mjs --sample 仅复测 3+2 关的开局和自动保存，见 drag.jsonl。
+其余 35 关沿用此前记录。程序哈希改变，旧存档保留在旧版本空间。
