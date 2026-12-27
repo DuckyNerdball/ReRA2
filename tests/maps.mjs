@@ -69,7 +69,7 @@ try {
   const mo=await importMaps(store,'mo',[file('Map.MAP',yr),file('wrong.yrm'),file('wrong.mpr')])
   assert.equal(mo[0].path,'map.map')
   assert(mo.slice(1).every(r=>r.error))
-  assert((await importMaps(store,'yuri',[file('mission.map',text.replace('MultiplayerOnly=yes','MultiplayerOnly=no')),file('wrong.mpr')])).every(r=>r.error))
+  assert((await importMaps(store,'yuri',[file('mission.map',text.replace('MultiplayerOnly=yes','MultiplayerOnly=no')),file('wrong.mix')])).every(r=>r.error))
   assert.equal((await importMaps(store,'yuri',[file('ALL01UMD.MAP')]))[0].path,'all01umd.yrm')
   assert.match((await importMaps(store,'yuri',[file('duplicate.yrm')]))[0].error,/已存在/)
   const scripted=yr+'\n[Triggers]\n01000000=Americans,<none>,Give Player 1,0,1,1,1,0'

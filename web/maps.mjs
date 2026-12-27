@@ -1,13 +1,16 @@
 // User maps are ordinary loose files. The guest keeps its own MIX / PKT catalog.
 import {modes} from './battle-maps.mjs'
+import {unpackMaps} from './map-pack.mjs'
 const extensions={ra2:'.mpr',yuri:'.yrm',mo:'.map'}
 export function extension(id) {
   if (!Object.hasOwn(extensions,id)) throw Error('未知版本')
   return extensions[id]
 }
-// Normalize loose YR maps to .yrm so they cannot shadow campaign .map files.
+// Store one canonical loose file per map, never a package or campaign override.
 export function importExtensions(id) {
-  return id==='yuri'?['.yrm','.map']:[extension(id)]
+  if(id==='ra2')return ['.mpr','.map','.mmx']
+  if(id==='yuri')return ['.yrm','.mpr','.map','.mmx','.yro']
+  return [extension(id)]
 }
 export function customModes(game,info){
   if(info.error || info.requiresYuri)return []
@@ -110,24 +113,50 @@ function dimensions(section) {
   return [w,h]
 }
 
+// Check object identifiers only where a map actually places objects. Names
+// in comments, display strings and unused rules overrides are not dependencies.
+const yuriObjects={
+  units:new Set(`AMBU BCAB BFRT BSUB CAOS CBLC CIVP DDBX DISK DOLY FTRK JEEP MIND
+    PCV ROBO SCHD SCHP SMIN SMON TELE UTNK YCAB YDUM YHVR YTNK`.split(/\s+/)),
+  infantry:new Set(`ARND BORIS BRUTE CAML CLNT DNOA DNOB EINS GGI INIT LUNR MUMY RMNV
+    SLAV STLN VIRUS WWLF YADOG YDOG YENGINEER`.split(/\s+/)),
+  structures:new Set(`CABARR01 CABARR02 CABUNK03 CABUNK04 CAEAST01 CAEAST02 CAEGYP01 CAEGYP02 CAEGYP03 CAEGYP04 CAEGYP05 CAEGYP06 CALA01
+    CALA02 CALA03 CALA04 CALA05 CALA06 CALA07 CALA08 CALA09 CALA10 CALA11 CALA12 CALA13 CALA14
+    CALA15 CALOND01 CALOND02 CALOND03 CALOND04 CALOND05 CALOND06 CALUNR01 CALUNR02 CAMACH CAMOON01 CAMORR01 CAMORR02
+    CAMORR03 CAMORR04 CAMORR05 CAMORR06 CAMORR07 CAMORR08 CAMORR09 CAMORR10 CAPARK04 CAPARK05 CAPARK06 CAPOWR CASANF01
+    CASANF02 CASANF03 CASANF04 CASANF05 CASANF06 CASANF07 CASANF08 CASANF09 CASANF10 CASANF11 CASANF12 CASANF13 CASANF14
+    CASANF15 CASANF16 CASANF17 CASANF18 CASEAT01 CASEAT02 CASIN03E CASIN03S CASLAB CASYDN01 CASYDN02 CASYDN03 CATIME
+    CATIME01 CATIME02 CATRAN01 CATRAN02 CATRAN03 CAURB01 CAURB02 CAURB03 GAFWLL GAROBO NABNKR NAINDP
+    NATBNK YABRCK YACNST YACOMD YADEPT YAGGUN YAGNTC YAGRND YAPOWR YAPPET YAPPPT YAPSYT YAREFN
+    YAROCK YATECH YAWEAP YAYARD`.split(/\s+/)),
+  aircraft:new Set(`BPLN CMISL SPYP`.split(/\s+/))
+}
+const retailHouses=new Set('AMERICANS ALLIANCE FRENCH GERMANS BRITISH AFRICANS ARABS CONFEDERATION RUSSIANS YURICOUNTRY'.split(' '))
+const omegaHouses=new Set('UNITEDSTATES EUROPEANS PACIFIC USSR LATIN CHINESE PSICORPS SCORPIONCELL HEADQUATERS GUILD1 GUILD2 GUILD3'.split(' '))
+const omegaObjects=new Set('FACNST FAPOWR FABARR FAWEAP FAREFN FAYARD FATECH FABTRC FABLST FAFILD FAINHI YARAIL YAHADE YAVULT'.split(' '))
+
 export function parseMap(id,text,preview=false) {
   extension(id)
   requireMap(!text.includes('\0'))
   const sections=new Map()
-  let current,triggers=false,requiresYuri=false
+  let current,section,requiresYuri=false
   for (const raw of text.split(/\r?\n/)) {
     const line=raw.split(';',1)[0].trim()
     if (line.startsWith('[')) {
-      const section=line.slice(1,-1).trim().toLowerCase()
-      triggers=id==='mo' && section==='triggers'
+      section=line.slice(1,-1).trim().toLowerCase()
       current=null
       if (!['basic','map','waypoints','isomappack5','preview','previewpack','digest'].includes(section)) continue
       requireMap(line.endsWith(']') && !sections.has(section))
       sections.set(section,current=new Map())
-    } else if (triggers && /^[^=]+=\s*Americans\s*,/i.test(line)) {
-      // MO 3.3.6 aborts when resolving this retail house as a trigger owner.
-      // The same word elsewhere (comments, labels, Owner lists) is harmless.
-      requiresYuri=true
+    } else if (line && /^(triggers|structures|units|infantry|aircraft)$/.test(section) && line.includes('=')) {
+      const [owner,type]=line.slice(line.indexOf('=')+1).split(',',2).map(v=>v.trim().toUpperCase())
+      const placed=section!=='triggers'
+      if(id==='ra2' && (owner==='YURICOUNTRY' || (placed && yuriObjects[section].has(type))))
+        throw Error('地图需要尤里的复仇')
+      if(id!=='mo' && (omegaHouses.has(owner) || (placed && omegaObjects.has(type))))
+        throw Error('地图需要心灵终结')
+      // MO 3.3.6 aborts when resolving this retail trigger owner.
+      if(id==='mo' && section==='triggers' && retailHouses.has(owner))requiresYuri=true
     } else if (line && current) {
       const pos=line.indexOf('=')
       const key=line.slice(0,pos).trim().toLowerCase()
@@ -230,15 +259,12 @@ export function importMaps(store,id,files) {
   const ext=extension(id)
   return exclusive(id,async()=>{
     const rows=await listMaps(store,id),results=[]
-    for (const file of files) {
-      const name=file.name
+    async function add(file,stemName,name){
       try {
-        const suffix=importExtensions(id).find(s=>name.toLowerCase().endsWith(s))
-        if (!suffix || /[\\/]/.test(name)) throw Error('请选择 '+importExtensions(id).join(' / ')+' 地图')
         const info=await inspect(id,file,true)
         const same=rows.find(row=>row.digest===info.digest)
         if (same) throw Error('已存在 '+same.path)
-        const stem=name.slice(0,-suffix.length).toLowerCase().replace(/[^a-z0-9_-]+/g,'_').slice(0,36) || 'map'
+        const stem=stemName.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').slice(0,36) || 'map'
         let path=stem+ext
         // The pinned YR installation contains game.yrm at its root.
         for (let i=2;path==='game.yrm' || rows.some(row=>row.path===path);i++) path=stem+'_'+i+ext
@@ -252,6 +278,20 @@ export function importMaps(store,id,files) {
         rows.push({path,digest:info.digest})
         results.push({name,path})
       } catch (e) { results.push({name,error:e.message}) }
+    }
+    for (const file of files) {
+      const name=file.name
+      try {
+        const suffix=importExtensions(id).find(s=>name.toLowerCase().endsWith(s))
+        if (!suffix || /[\\/]/.test(name)) throw Error('请选择 '+importExtensions(id).join(' / ')+' 地图')
+        if(suffix==='.mmx'||suffix==='.yro'){
+          for(const row of await unpackMaps(file)){
+            const label=name+' / '+row.name
+            if(row.error)results.push({name:label,error:row.error})
+            else await add(row.file,row.name,label)
+          }
+        }else await add(file,name.slice(0,-suffix.length),name)
+      }catch(e){results.push({name,error:e.message})}
     }
     return results
   })

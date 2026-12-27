@@ -8,6 +8,10 @@ function button(title,onclick) {
 const mapMessages=new Map([
   ['未知版本','Unknown game version'],
   ['地图数据损坏或不完整','Map data is corrupt or incomplete'],
+  ['地图包损坏或缺少多人地图目录','Invalid or unsupported multiplayer map pack'],
+  ['地图包超过 64 MiB','Map pack exceeds 64 MiB'],
+  ['地图需要尤里的复仇','Open this map in Yuri’s Revenge'],
+  ['地图需要心灵终结','Open this map in Mental Omega'],
   ['需要多人遭遇战地图','Choose a multiplayer skirmish map'],
   ['该版本不支持此地形','This game does not support this terrain'],
   ['出生点缺号、重叠或越界','Start positions are missing, overlapping or out of bounds'],
@@ -88,11 +92,12 @@ export function mapButton(store,game,language='zh-CN',play,reason,playYuri) {
     icon.setAttribute('aria-hidden','true')
     drop.append(icon,node('strong','',t('Drop maps here','拖入地图文件')),
       node('span','',t('or click to browse','或点击选择文件')),
-      node('small','',extensions.join(' · ').toUpperCase()+'   /   '+t('8 MiB per map','每张上限 8 MiB')))
+      node('small','',extensions.join(' · ').toUpperCase()))
     const list=node('div','map-files'),panel=node('aside','map-preview')
     const readout=node('div','readout'),status=node('output','')
     status.setAttribute('aria-live','polite')
-    const instructions=play?t('Select Play to set up a skirmish.','点击「游玩」进入遭遇战设置。'):reason
+    const instructions=play?t('Select Play to set up a skirmish, or choose this map when hosting a multiplayer game.',
+      '点击「游玩」进入遭遇战，也可以在多人游戏建房后选择这张地图。'):reason
     const hint=node('small','',instructions)
     readout.append(status,hint)
     area.append(drop,list,panel)
@@ -161,7 +166,8 @@ export function mapButton(store,game,language='zh-CN',play,reason,playYuri) {
       rows=await listMaps(store,id)
       launch.disabled=true
       launch.textContent=playLabel
-      hint.textContent=rows.length?instructions:t('Import a map to get started.','请先导入一张地图。')
+      hint.textContent=rows.length?instructions:id==='mo'?t('Import a multiplayer map (up to 8 MiB).','请导入多人地图，每张上限 8 MiB。'):
+        t('Import multiplayer maps (8 MiB each) or map packs (64 MiB each).','请导入多人地图（每张上限 8 MiB）或地图包（每包上限 64 MiB）。')
       selected=undefined
       panel.replaceChildren()
       list.replaceChildren()

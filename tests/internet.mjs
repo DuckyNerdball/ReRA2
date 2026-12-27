@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
-async function run(game,directory,installed,custom) {
+async function run(game,directory,installed,custom,archive) {
   const clients=[]
   const testId=crypto.randomUUID().slice(0,6)
   let offline=false
@@ -50,14 +50,19 @@ async function run(game,directory,installed,custom) {
     }
     const menu=pick(i,'section:not([hidden])')
     if(custom && !i){
-      const {generate}=await import('/random-map.mjs')
-      const {text}=generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed:314})
       const win=view.contentWindow,drop=new win.DataTransfer()
-      drop.items.add(new win.File([text],game==='ra2'?'host.mpr':'host.map'))
+      if(archive){
+        drop.items.add(new win.File([Uint8Array.from(atob(archive),ch=>ch.charCodeAt(0))],game==='ra2'?'host.mmx':'host.yro'))
+      }else{
+        const {generate}=await import('/random-map.mjs')
+        const {text}=generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed:314})
+        drop.items.add(new win.File([text],game==='ra2'?'host.mpr':'host.map'))
+      }
       menu.querySelector('[id^=maps]').click()
       await until(()=>!pick(i,'.map-area').inert,'map library')
       pick(i,'.map-console').dispatchEvent(new win.DragEvent('drop',{dataTransfer:drop}))
       await until(()=>pick(i,'.play-map:enabled'),'import')
+      if(archive && doc.querySelectorAll('.map-files strong').length!==2)throw Error('Expected two maps')
       pick(i,'.map-console').close()
     }
     const multi=menu.querySelector('.multiplayer')
@@ -156,6 +161,7 @@ async function run(game,directory,installed,custom) {
   if(custom){
     pick(1,'section:not([hidden]) [id^=maps]').click()
     await until(()=>pick(1,'.map-files strong')?.textContent===chosen,'persistent guest map')
+    if(clients[1].doc.querySelectorAll('.map-files strong').length!==1)throw Error('Unexpected guest files')
     pick(1,'.play-map').click()
     await until(()=>pick(1,'.match[open] .map-list option:checked')?.text.endsWith(chosen),'reuse guest map')
     clients[1].frame=0
@@ -167,7 +173,14 @@ async function run(game,directory,installed,custom) {
 }
 
 // Web and download launchers under the test origin would otherwise share maps.
-const custom=process.argv.includes('--custom')
+let archive
+if(process.argv.includes('--pack')){
+  const {pack}=await import('./pack-fixture.mjs')
+  const {generate}=await import('../web/random-map.mjs')
+  archive=pack([314,315].map(seed=>({name:'Arena'+seed,
+    text:generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed}).text}))).toString('base64')
+}
+const custom=!!archive || process.argv.includes('--custom')
 const isolate=custom?`if(window.name==='seat0'||window.name==='seat1'){
   const get=navigator.storage.getDirectory.bind(navigator.storage),seat=window.name
   navigator.storage.getDirectory=async()=>(await get()).getDirectoryHandle(seat,{create:true})
@@ -240,7 +253,7 @@ try {
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
-      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom])+')'
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
       const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,game==='mental-omega'?410000:280000,undefined,isolate)
       console.log({host,guest,...result})
