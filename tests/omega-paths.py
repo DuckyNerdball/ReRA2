@@ -58,7 +58,13 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
     wr32(obj+0x470,8464); wr32(8464+0x10,0x4e0550);
     wr32(obj+0x66c,8672); wr32(8672+0x10,0x45a610);
     if(pc==0x44ea15) a.r[0]=4;
-    if(pc==0x44e904) { wr32(target+4,9000); wr32(9000+0xc,0x410210); }
+    if(pc==0x44e904) {
+        wr32(target,9216); wr32(target+4,9000); wr32(9000+0xc,0x410210);
+        wr32(9216+0x2c,seed==8?0x46b550:0x426580);
+    }
+    if(pc==0x422bc0)wr32(8192+0x48,seed==8?0x5f65a0:0x422be0);
+    if(seed==9)wr32(obj+0xcc,4096);
+    wr32(obj+0x9c,113); wr32(obj+0xa0,131); wr32(obj+0xa4,137);
     wr32(obj+0x520,4096); wr32(obj+0x304+4*seed,target);
     if(seed==2)wr32(obj+0x34,target);
     if(seed==3)wr32(obj+0x114+4,4096);

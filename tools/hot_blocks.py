@@ -745,7 +745,8 @@ OMEGA_REGIONS = (
     (0x707b29,0x707b39,0x707b4e,0x707b64,0x707b8b,0x707bb2,0x707bc0,0x707bce),
     (0x314a910,0x314a93b),
     (0x315d300,0x315d312,0x315d31c),
-    (0x757a4a,0x757a9a,0x757aa4,0x757ac9,0x757b27,0x757b2a,0x757b57),
+    (0x7579f0,0x7579f1,0x757a17,0x757a34,0x757a4a,0x757a9a,0x757aa4,0x757ac9,
+     0x757b27,0x757b2a,0x757b57,0x757b64,0x757ba0),
 )
 
 
@@ -753,17 +754,21 @@ OMEGA_REGIONS = (
 # runs the original translation. A branch, changed vtable or unexpected
 # return leaves the actual target pending at an ordinary block boundary.
 REGION_AT = {region[0]: region for region in OMEGA_REGIONS}
+# Attached animations and free objects use different virtual getters.
+ATTACHED_POSITION = (0x41be00,0x422be0,0x422c39,0x5f65a0,0x422c45,0x41be0e)
 OMEGA_PATHS = (
     (0x7077c0,0x65aac0,*REGION_AT[0x5f5230],0x65aad4,0x65aae0,0x65aafa,0x65ab05,0x7077d8,0x7077e2,
      0x4734b0,0x4734b9,0x4734f6,*REGION_AT[0x7077ee],0x707a9a,0x41c010,0x707aa4,
      0x707ac2,0x707ad3,*((0x707acd,0x707ad3)*7),0x707ad9,0x707ae7,0x707aed,0x707afb),
     (*REGION_AT[0x707b29],0x707c64,0x4e0550,0x4e056f,0x707c7e,0x707ca4),
-    (*REGION_AT[0x44e904][:-2],0x44ea07,0x44ea0b,0x410210),
+    (*REGION_AT[0x44e904][:-2],0x44ea07,0x44ea0b,0x410210,0x426580,0x41021d),
     (0x44ea15,0x44ea1a,0x44ea26,*((0x44ea22,0x44ea26)*7),0x44ea2f,
      0x44ea52,0x44ea60,0x44ea71,0x44ea6b,0x44ea71,0x44ea6b,0x44ea71,0x44ea77,
      0x45a610,0x45a62f,0x44ea92,0x44eab8,0x44eb02),
     (0x5f6bd0,0x41be00,0x5f65a0,0x41be0e,0x5f6be6,0x41be00,0x5f65a0,0x41be0e,0x5f6bf7),
     (0x41be00,0x5f65a0,0x41be0e),
+    (0x422bc0,0x5f6bd0,*ATTACHED_POSITION,0x5f6be6,*ATTACHED_POSITION,0x5f6bf7,0x422bc8),
+    ATTACHED_POSITION[1:-1],
     REGION_AT[0x5f5230],
 )
 
@@ -830,6 +835,9 @@ def fuse_regions(text, pcs, targets):
         def branch(match):
             pc = int(match[1],16)
             if pc not in region:
+                # Exit the local-register helper before following an external jump.
+                if region[0] == 0x7579f0:
+                    return f'c->eip={pc}u; return;'
                 return match[0]
             return (f'c->eip={pc}u; if (!moBudget) return; '
                     f'--moBudget; moLast={pc}u; goto local_{pc:x};')
@@ -845,8 +853,120 @@ def fuse_regions(text, pcs, targets):
                 raise ValueError(f'unexpected call in jump region at {pc:#x}')
             block = re.sub(r'recomp_jump\(c, 0x([0-9a-f]+)u\); return;',branch,block)
             parts.append(f'local_{pc:x}: {block} return;')
-        text = text[:head] + '\n'.join(parts) + text[tail:]
+        code = '\n'.join(parts)
+        if region[0] == 0x7579f0:
+            # Keep voxel coordinates, flags and budget local through the nested
+            # span loops. All exits, including a slice boundary, commit once.
+            if set(re.findall(r'c->(\w+)',code)) - {'r','eip','eflags_cf','eflags_zf',
+                                                    'eflags_sf','eflags_of','eflags_pf','eflags_af'}:
+                raise ValueError('non-integer voxel state')
+            code = '''
+    X86 state;
+    constexpr auto bytes=__builtin_offsetof(X86,eflags_df);
+    __builtin_memcpy(&state,c,bytes);
+    unsigned budget=moBudget, last=moLast;
+    [&](X86 *c) {
+''' + code.replace('moBudget','budget').replace('moLast','last') + '''
+    }(&state);
+    __builtin_memcpy(c,&state,bytes);
+    moBudget=budget; moLast=last;
+'''
+        text = text[:head] + code + text[tail:]
     return text
+
+
+# The building callback traverses two base classes and two Ares hooks.
+# Only the no-match path with empty lists has no writes outside the stack.
+BUILDING_MISS = ((0x44e8f0,) + OMEGA_PATHS[0] +
+    (0x707b09,0x315d300,0x315d31c,0x20520,0x5707b09,0x707b19,0x314a910,0x314a93b,0x20520)
+    + OMEGA_PATHS[1] + OMEGA_PATHS[2] + OMEGA_PATHS[3])
+# Other target types skip the check of the eight type-specific slots.
+BUILDING_OTHER = (BUILDING_MISS[:BUILDING_MISS.index(0x426580)] +
+                  (0x46b550,0x41021d,0x44ea15) + BUILDING_MISS[BUILDING_MISS.index(0x44ea52):])
+BUILDING_DIGEST = '875ced308e4d59de3275ed832a0e797355817d32a9b141f203d9c24f023803a7'
+
+
+def building_miss(src, parts, targets):
+    if (len(BUILDING_MISS),len(BUILDING_OTHER)) != (122,105):
+        return ''
+    if not targets.issuperset((*BUILDING_MISS,0x46b550)) or 'extension.cpp' not in parts:
+        return ''
+    required = set(BUILDING_MISS + BUILDING_OTHER) - {0x20520}
+    if any(pc+0x5000000 in targets for pc in required-{0x707b09,0x707b19}):
+        return ''
+    digest = sha256((src/'extension.cpp').read_bytes())
+    for name, pcs in sorted(parts.items()):
+        selected = required.intersection(pcs)
+        if not selected:
+            continue
+        text = (src/name).read_text()
+        for pc in sorted(selected):
+            pos = text.index(f'void fn_{pc:08x}(')
+            end = text.index('\n',pos) if pc in (0x707b09,0x707b19) else text.index('\n}',pos)+2
+            digest.update(text[pos:end].encode())
+    if digest.hexdigest() != BUILDING_DIGEST:
+        return ''
+    return """
+extern "C" uint32_t guestCapacity();
+static inline unsigned building_miss(X86 *c) {
+    // MO allocates objects above the core header's default 256 MiB.
+    const uint32_t capacity=guestCapacity();
+    const uint32_t sp=c->r[4], obj=c->r[1];
+    if(sp<108 || sp>capacity-12 || !rd8(sp+8))return 0;
+    // A temporary stack write must never be observed through any pointer.
+    auto separate=[sp,capacity](uint32_t a,uint32_t len){
+        return a>=0x10000 && a<=capacity-len && (a>=sp+12 || a+len<=sp-108);
+    };
+    const uint32_t target=rd32(sp+4);
+    if(!separate(obj,0x680) || !separate(target,0x119) ||
+       !separate(0xa8e7ac,4) || rd32(0xa8e7ac))return 0;
+    auto slot=[&](uint32_t a,uint32_t off,uint32_t pc){
+        return separate(a,off+4) && rd32(a+off)==pc;
+    };
+    // Verify virtual targets, object type and vector lengths before committing.
+    const uint32_t members=rd32(obj+0xe4), type=rd32(obj+0x520);
+    if(rd32(obj+0xe8)!=1 || !separate(members,4) || rd32(members)==target ||
+       !separate(type,0x16ae) || rd8(type+0x16ad) ||
+       !slot(rd32(obj),0xc4,0x41c010) || !slot(rd32(obj+0x470),0x10,0x4e0550) ||
+       !slot(rd32(obj+0x66c),0x10,0x45a610) || !slot(rd32(target+4),0xc,0x410210) ||
+       !separate(rd32(target),0x30))return 0;
+    const auto kind=rd32(rd32(target)+0x2c);
+    if(kind!=0x426580 && kind!=0x46b550)return 0;
+    if(kind==0x426580 && rd8(target+0x118))return 0;
+    if(rd32(obj+0x118) || rd8(obj+0x1d8) || rd32(obj+0x274) ||
+       rd32(obj+0x294) || rd32(obj+0x2bc) || rd32(obj+0x2d0) || rd32(obj+0x468) ||
+       rd32(obj+0x480) || rd32(obj+0x67c))return 0;
+    auto ref=[=](unsigned i){return rd32(obj+i)==target;};
+    if(ref(0x34)||ref(0x30)||ref(0x88)||ref(0x2d4)||ref(0x2e0)||ref(0x2cc)||
+       ref(0x278)||ref(0x428)||ref(0x2e4)||ref(0x1cc)||ref(0x11c)||ref(0x1d0)||
+       ref(0x1d4)||ref(0x2c8)||ref(0x130)||ref(0x2b4)||ref(0x2b8)||ref(0x21c)||
+       ref(0x324)||ref(0x500)||ref(0x218)||ref(0x2c0)||ref(0x2a8)||ref(0x2ac)||
+       ref(0x2b0)||ref(0x434)||ref(0x12c)||ref(0x540)||ref(0x548)||ref(0x524)||
+       ref(0x600)||ref(0x614)||ref(0x57c)||ref(0x520))return 0;
+    for(unsigned i=0;i<8;i++)if(ref(0x304+4*i))return 0;
+    if(kind==0x426580)for(unsigned i=0;i<8;i++)if(ref(0x5c8+4*i))return 0;
+    for(unsigned i=0;i<3;i++)if(ref(0x5ec+4*i))return 0;
+
+    // CMP 0,0 supplies both the final flags and the second hook snapshot.
+    c->eflags_cf=c->eflags_of=c->eflags_sf=c->eflags_af=0;
+    c->eflags_zf=c->eflags_pf=1;
+    const auto flags=x86_get_eflags(c);
+    x86_set_eflags(c,flags);
+    // Preserve popped stack words, including the second hook frame partly
+    // overwritten by the final vector calls. The local gap stays untouched.
+    wr32(sp+8,target);
+    wr32(sp-4,c->r[3]); wr32(sp-8,c->r[5]); wr32(sp-12,c->r[6]); wr32(sp-16,c->r[7]);
+    wr32(sp-20,sp+8); wr32(sp-24,0x44ea92); wr32(sp-28,obj);
+    wr32(sp-44,c->r[3]); wr32(sp-48,target); wr32(sp-52,obj); wr32(sp-56,c->r[7]);
+    wr32(sp-60,sp-16); wr32(sp-64,0x707c7e); wr32(sp-68,obj+0x470); wr32(sp-72,0);
+    wr32(sp-76,sp-56); wr32(sp-80,target); wr32(sp-84,obj); wr32(sp-88,rd32(obj+0x1d0));
+    wr32(sp-92,flags); wr32(sp-96,0x707b19); wr32(sp-100,1174);
+    wr32(sp-104,sp-96); wr32(sp-108,0x20520);
+    c->r[0]=c->r[2]=0; c->r[1]=obj+0x66c;
+    c->eip=rd32(sp); c->r[4]=sp+12;
+    return kind==0x426580 ? @FULL@ : @OTHER@;
+}
+""".replace('@FULL@',str(len(BUILDING_MISS))).replace('@OTHER@',str(len(BUILDING_OTHER)))
 
 
 def chain_hooks(text, targets, bindings):
@@ -986,7 +1106,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     if chains is not None:
         paths, bodies = path_bodies(src, parts, chains)
     bindings = []
+    miss = ''
     if chains is not None and 'extension.cpp' in parts:
+        miss = building_miss(src, parts, chains)
         bindings = [int(n) for n in re.findall(r'^\{\d+,(\d+)\},', (src/'extension.cpp').read_text(), re.M)]
     for name, pcs in parts.items():
         text = (src/name).read_text()
@@ -1001,6 +1123,12 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 unit = chain_hooks(unit, chains, bindings)
             unit = chain_transfers(unit, chains, calls)
             unit = add_paths(unit, pcs, paths, bodies)
+            if bindings and miss and BUILDING_MISS[0] in pcs:
+                marker = 'void fn_0044e8f0(X86 *RECOMP_CTX c) {'
+                charge = len(BUILDING_MISS)-1
+                unit = replace_once(unit, marker, miss + marker +
+                    f'\n    if(moBudget>={charge}) if(auto n=building_miss(c)) {{'
+                    ' moBudget-=n-1; moLast=0x44eb02; return; }')
         (work/name).write_text(unit)
         for pc in sorted(hot.intersection(pcs)):
             signature = f'void fn_{pc:08x}('

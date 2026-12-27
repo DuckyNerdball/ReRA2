@@ -62,6 +62,14 @@ code+=r"""
     wr32(2048+0x304+4*seed,1024);
     wr8(2048,8); wr8(2049,3); wr8(2050,9); wr8(2051,4);
     wr8(0xb41181,37);
+    if(pc==0x7579f0){
+        // Two rows, two layers, one empty span and both depth outcomes.
+        wr32(256,3000); wr32(256+8,2048); wr32(256+0x10,1); wr32(256+0x14,2);
+        wr8(256+0x30,seed?2:0); wr8(256+0x31,2); wr8(256+0x32,5);
+        wr32(3004,0xffffffffu);
+        wr8(2048,2); wr8(2049,3); wr8(2050,9); wr8(2051,4);
+        wr16(256+0x2a,0x100); wr16(256+0x2e,0x100);
+    }
     X86 b=a;
     uint8_t initial[8192],result[8192],planes[0x24000],before[0x24000];
     uint8_t tile[512], original[512];
