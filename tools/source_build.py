@@ -1,4 +1,4 @@
-"""Compile the private source kit using only Python and Emscripten."""
+"""Compile the checked-in sources using only Python and Emscripten."""
 import argparse
 from hashlib import sha256
 import json
@@ -17,6 +17,10 @@ TARGETS = {
 }
 
 
+def sources():
+    return ROOT/'generated' if (ROOT/'generated').is_dir() else ROOT
+
+
 def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=False, bulk=None, lookahead=False):
     if lookahead and (not development or 'ra2' not in names or path_queries is False):
         raise ValueError('movement lookahead requires RA2 development with path queries')
@@ -32,8 +36,8 @@ def build(output, names, jobs, development=False, path_queries=None, scans=False
         raise ValueError('experimental optimizations require a development build of ra2')
     if jobs < 1:
         raise ValueError('jobs must be positive')
-    expected = json.loads((ROOT / 'targets.json').read_text())
-    static = ROOT / 'static'
+    expected = json.loads((sources() / 'targets.json').read_text())
+    static = sources() / 'static'
     layout = json.loads((static / 'layout.json').read_text())
     if layout['modules'].keys() != expected.keys():
         raise ValueError('static definitions do not match target list')
@@ -48,7 +52,7 @@ def build(output, names, jobs, development=False, path_queries=None, scans=False
     for name in names:
         omega = name == 'omega'
         game, launcher, flags = ('yuri', False, {'static_arena': True, 'fast_yuri': True}) if omega else TARGETS[name]
-        src = ROOT / 'src' / ('omega' if omega else game) / ('launcher' if launcher else 'main')
+        src = sources() / 'src' / ('omega' if omega else game) / ('launcher' if launcher else 'main')
         bulk_enabled = not launcher and bulk is not False
         report = require_complete(src)
         print('Compiling', name, report['blocks'], 'audited blocks', flush=True)
@@ -114,5 +118,5 @@ if __name__ == '__main__':
     parser.add_argument('--render-probe', action='store_true',
                         help='export native redraw for isolated main-module diagnostics')
     args = parser.parse_args()
-    build(args.output.resolve(), args.target or list(json.loads((ROOT / 'targets.json').read_text())), args.j, args.development, args.path_queries, args.reference_scans, args.render_probe,
+    build(args.output.resolve(), args.target or list(json.loads((sources() / 'targets.json').read_text())), args.j, args.development, args.path_queries, args.reference_scans, args.render_probe,
           args.audio_loops, args.profile_names, args.limit_inlining, args.pixel_loops, args.bulk_strings, args.path_lookahead)

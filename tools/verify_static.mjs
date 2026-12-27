@@ -1,13 +1,14 @@
 // Verify the translated ABI without loading the original files or game assets.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFileSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const [output, ...options]=process.argv.slice(2)
 if (!output || options.some(o=>o!=='--pin')) throw Error('Usage: node tools/verify_static.mjs OUTPUT [--pin]')
-const root=fileURLToPath(new URL('../',import.meta.url))
+const project=fileURLToPath(new URL('../',import.meta.url))
+const root=existsSync(join(project,'generated'))?join(project,'generated'):project
 const read=(dir,path)=>readFileSync(join(dir,path))
 const json=(dir,path)=>JSON.parse(read(dir,path))
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')

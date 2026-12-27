@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = ROOT.parent / 'RecompCore'
+CORE = ROOT/'core' if (ROOT/'core').is_dir() else ROOT.parent/'RecompCore'
 EXPORTS = ('initGuest guestCapacity run reply stack last attach retval enterGuest selectThread spawnThread '
            'ddCreate ddInvoke ddPixels ddFill ddCopy ddFlip').split()
 

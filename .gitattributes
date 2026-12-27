@@ -1,0 +1,5 @@
+generated/**/*.cpp text eol=lf -diff
+generated/**/*.inc text eol=lf -diff
+generated/**/manifest.json text eol=lf -diff
+*.sh text eol=lf
+*.bat text eol=crlf
