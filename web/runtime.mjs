@@ -497,9 +497,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   if(config.omega){
     session.omega=config.omega
     if(campaign.kind==='new')session.battle={slot:'ALL1',difficulty:campaign.difficulty}
-    else session.match={game:'yuri',kind:'skirmish',omega:true,map:campaign.map,mode:1,
-      speed:settings.speed,credits:10000,units:5,shortGame:true,crates:false,superWeapons:false,redeploy:true,
-      players:session.omega.players}
+    else session.match={...session.omega.campaign,game:'yuri',omega:true,mode:1}
   }else if(campaign)await installCampaign(files,session,campaign)
   await prepareEngine(files,settings,signal)
   signal.throwIfAborted()

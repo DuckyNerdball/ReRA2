@@ -20,12 +20,19 @@ def digest(path):
 def check(source, package):
     site = package / 'site'
     versions = json.loads((site / 'versions.json').read_bytes())
-    assert not versions.get('mental-omega', {}).get('omega')
-    assert not (site / 'omega').exists()
+    assert versions['ra2']['onlineOrigin'] == versions['yuri']['onlineOrigin']
+    omega = versions.get('mental-omega', {})
+    extended = bool(omega.get('omega'))
+    assert (site / 'omega').exists() == extended
+    if extended:
+        assert (site / 'omega/debug.wasm').is_file()
+        assert not (site / 'omega/files').exists()
+        assert any(not f.get('base') for f in omega['required'])
+        assert any(f.get('base') for f in omega['required'])
     assert not (site / 'objects').exists()
     assert not any(f.suffix.lower() in ('.img','.exe','.dll','.mix') for f in package.rglob('*'))
     modules = [f.relative_to(site) for f in site.rglob('*.wasm')]
-    assert len(modules) == 4
+    assert len(modules) == (5 if extended else 4)
     assert all(digest(site / name) == digest(source / name) for name in modules)
     spec = importlib.util.spec_from_file_location('serve', package / 'serve.py')
     server = importlib.util.module_from_spec(spec)

@@ -4,10 +4,11 @@ import {rtcStage,stage} from './rtc-stage.mjs'
 import {runChrome} from './rtc-chrome.mjs'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {readFile,mkdtemp,link,rm} from 'node:fs/promises'
+import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
 async function run(game,directory,installed) {
   const clients=[]
+  const testId=crypto.randomUUID().slice(0,6)
   let offline=false
   const sleep=ms=>new Promise(r=>setTimeout(r,ms))
   const pick=(i,sel)=>clients[i].doc.querySelector(sel)
@@ -41,10 +42,12 @@ async function run(game,directory,installed) {
       win.showDirectoryPicker=undefined
       win.HTMLInputElement.prototype.click=function(){window.folder=this}
       pick(i,'section:not([hidden]) .pick').click()
-      await until(()=>pick(i,'section:not([hidden]) .skirmish')?.disabled===false,'installation',30)
+      await until(()=>pick(i,'section:not([hidden]) .extras .pick') || (pick(i,'section:not([hidden]) .skirmish')?.disabled===false && !pick(i,'section:not([hidden]) .panel > .pick')),'installation',30)
       delete win.HTMLInputElement.prototype.click
-      if(pick(i,'section:not([hidden]) .online'))throw Error('download has Internet entry')
     }
+    const menu=pick(i,'section:not([hidden])')
+    const multi=menu.querySelector('.multiplayer')
+    if(!multi||multi.disabled||menu.querySelector('.lan,.online'))throw Error('mode controls')
     if(directory) {
       const win=view.contentWindow,request=win.fetch.bind(win)
       client.discovery=0
@@ -55,39 +58,70 @@ async function run(game,directory,installed) {
         }
       }
       win.fetch=(url,options)=>{
+        if(url==='http://rera2.local:8942/lan/v1')return Promise.reject(Error('No mDNS publisher'))
         if(url!=='http://127.0.0.1:8942/lan/v1')return request(url,options)
         if(offline||directory==='assisted')return Promise.reject(Error('Directory disconnected'))
         return request(directory+'/lan/v1',options)
       }
-      pick(i,'section:not([hidden]) .lan').click()
+      multi.click()
       await until(()=>room(i,'button.action:enabled'),'LAN directory')
-      room(i,'input[name=player]').value='联机_'+i
+      room(i,'input[name=player]').value='联机_'+testId+'_'+i
       continue
     }
-    const online=pick(i,'section:not([hidden]) .online')
-    if(!online||online.disabled||!pick(i,'section:not([hidden]) .lan'))throw Error('mode controls')
-    online.click()
+    multi.click()
+    const tab=network=>pick(i,'.lobby[open] [role=tab][data-network='+network+']')
+    if(!tab('lan')||!tab('internet')||tab('internet').disabled)throw Error('network tabs')
+    if(i===0){
+      if(tab('lan').getAttribute('aria-selected')!=='true')throw Error('default network')
+      tab('internet').click()
+      tab('lan').click()
+      if(pick(i,'.internet')||pick(i,'.lobby .create'))throw Error('stale panel')
+      tab('internet').click()
+    }else if(tab('internet').getAttribute('aria-selected')!=='true')throw Error('remembered network')
     await until(()=>room(i,'.create:enabled'),'directory')
-    room(i,'input').value='Team_'+i
+    room(i,'input').value='Team_'+testId+'_'+i
   }
   if(directory) {
     if(clients.some(c=>c.discovery!==(directory==='assisted'?1:0)))throw Error('Incorrect discovery selection')
     room(0,'button.action').click()
     const button=(i,label)=>Array.from(clients[i].doc.querySelectorAll('.lobby button:enabled')).find(b=>b.textContent===label)
-    const join=await until(()=>button(1,'Join'),'LAN list')
+    const join=await until(()=>[...clients[1].doc.querySelectorAll('.lobby .listing')].find(row=>row.textContent.includes(testId))?.querySelector('.join:enabled'),'LAN list')
     join.click()
-    await until(()=>clients.every((c,i)=>button(i,'Ready up') && c.doc.querySelectorAll('.lobby .stack:not([hidden]) .box .seat').length===2),'LAN roster')
+    await until(()=>clients.every((c,i)=>button(i,'Ready up') && c.doc.querySelectorAll('.lobby [role=tabpanel] > .stack:not([hidden]) .box .seat').length===2),'LAN roster')
     for(const i of [0,1])button(i,'Ready up').click()
   } else {
     room(0,'.create').click()
     await until(()=>room(0,'.start:disabled'),'create')
+    if(room(0,'.leave')||room(0,'.back').textContent!=='Back')throw Error('room navigation')
+    room(0,'.back').click()
+    await until(()=>room(0,'.create:enabled') && !pick(0,'.lobby.in-room'),'back to Internet')
+    room(0,'.create').click()
+    await until(()=>room(0,'.start:disabled'),'recreate')
     room(1,'.refresh').click()
-    const join=await until(()=>room(1,'.join:enabled'),'list')
+    const join=await until(()=>room(1,'.listing strong') && [...clients[1].doc.querySelectorAll('.internet .listing')].find(row=>row.querySelector('strong').textContent.startsWith('Team_'+testId+'_0’'))?.querySelector('.join:enabled'),'list')
     join.click()
-    await until(()=>clients.every((c,i)=>room(i,'button.ready')&&c.doc.querySelectorAll('.internet .stack:not([hidden]) .seat').length===2),'roster')
+    await until(()=>clients.every((c,i)=>room(i,'button.ready')&&c.doc.querySelectorAll('.internet [role=tabpanel] > .stack:not([hidden]) .seat').length===2),'roster')
     for(const i of [0,1])room(i,'button.ready').click()
   }
-  const start=await until(()=>room(0,'.start:enabled'),'ready')
+  await until(()=>room(0,'.start:enabled'),'ready')
+  const picker=room(0,'select.room-map')
+  if(!picker || picker.options.length<2 || room(1,'select.room-map') || !room(0,'select.room-mode'))throw Error('Map permissions')
+  picker.selectedIndex=1
+  const chosen=picker.selectedOptions[0].text
+  picker.dispatchEvent(new Event('change'))
+  await until(()=>room(1,'strong.room-map')?.textContent===chosen &&
+    clients.every((c,i)=>!room(i,'.start:enabled') && !room(i,'span.ready') && room(i,'.meter img')?.naturalWidth),'map revision')
+  for(const i of [0,1])room(i,directory?'.orders .action':'.orders button.ready').click()
+  const start=await until(()=>room(0,'.start:enabled'),'ready after map change')
+  for(const {doc} of clients)if(!doc.querySelector('.lobby [role=tab][aria-selected=false]:disabled'))
+    throw Error('network switch available in room')
+  if(game==='mental-omega')await until(()=>clients.every(c=>c.doc.querySelector('.lobby .meter img')?.naturalWidth),'MO preview')
+  for(const {doc} of clients) {
+    const lobby=doc.querySelector('.lobby.in-room')
+    if(!lobby||lobby.clientWidth!==doc.documentElement.clientWidth||lobby.clientHeight!==doc.documentElement.clientHeight||
+      !lobby.querySelector('.meter img')?.naturalWidth||lobby.querySelectorAll('.rules .rule').length!==7)
+      throw Error('battle console layout')
+  }
   start.click()
   if(directory) {
     await until(()=>clients.every(c=>c.doc.body.classList.contains('playing')),'direct link',40)
@@ -99,28 +133,43 @@ async function run(game,directory,installed) {
       doc.querySelector('.internet .error,.lobby .error')?.textContent])
     if(problem.some(([, ,e,r])=>e||r))throw Error(JSON.stringify(problem))
     return clients.every(c=>c.frame>=40)
-  },'simulation',145)
+  },'simulation',game==='mental-omega'?240:145)
   const frames=clients.map(c=>c.frame)
   if(Math.abs(frames[0]-frames[1])>2)throw Error('ticks '+frames)
   pick(1,'main > div').dispatchEvent(new Event('gameexit'))
   await until(()=>clients.every(c=>!c.doc.body.classList.contains('playing')),'exit')
-  return {game,frames}
+  return {game,chosen,frames}
 }
 
 const root=process.env.TEST_STAGE?pathToFileURL(process.env.TEST_STAGE+'/'):stage
 const download=process.env.TEST_DOWNLOAD && pathToFileURL(process.env.TEST_DOWNLOAD+'/site/')
 const matrix=process.argv.includes('--matrix')
-if(matrix && (!download || !process.argv.includes('--lan') || process.argv.includes('--assisted')))
-  throw Error('Use --matrix with TEST_DOWNLOAD and --lan')
-const {url,dispose}=await rtcStage(null,root,download)
-
+const cross=process.argv.includes('--cross')
+if((matrix||cross) && (!download || process.argv.includes('--assisted')))
+  throw Error('Use TEST_DOWNLOAD for the local matrix')
+if(cross && (matrix||process.argv.includes('--lan')))throw Error('Use --cross alone')
+let port=0
+if((matrix||cross) && !process.argv.includes('--lan')){
+  const {ra2,yuri}=JSON.parse(await readFile(new URL('versions.json',download)))
+  if(ra2.onlineOrigin!==yuri.onlineOrigin||!/^http:\/\/127\.0\.0\.1:\d+$/.test(ra2.onlineOrigin))
+    throw Error('Tests require a loopback preview package')
+  port=Number(new URL(ra2.onlineOrigin).port)
+}
+const deployed=process.argv.includes('--deployed-lan') || process.argv.includes('--deployed-online')
+const stageServer=deployed?{url:'http://127.0.0.1:8940/',dispose(){}}:await rtcStage(null,root,download,port)
+let url=stageServer.url,launcher
 async function mixed(game,expression,count) {
   const index=JSON.parse(await readFile(new URL('versions.json',download)))
   const dir=await mkdtemp(fileURLToPath(new URL('../lan-install-',root)))
   try {
-    for(const {path,digest} of index[game].required)
-      await link(new URL('objects/sha256/'+digest.slice(0,2)+'/'+digest,root),dir+'/'+path)
-    return await runChrome('window.matchTest='+expression+';true',url,200000,async(_,call)=>{
+    const mo=game==='mental-omega'?JSON.parse(await readFile(new URL('omega/files.json',root))):null
+    const ids=new Map(mo?[...mo.base,...mo.patch]:[])
+    for(const {path,digest,base} of index[game].required){
+      if(path.includes('/'))await mkdir(dir+'/'+path.slice(0,path.lastIndexOf('/')),{recursive:true})
+      const file=mo&&!base?'omega/files/'+ids.get(path)+'.bin':'objects/sha256/'+digest.slice(0,2)+'/'+digest
+      await link(new URL(file,root),dir+'/'+path)
+    }
+    return await runChrome('window.matchTest='+expression+';true',url,game==='mental-omega'?330000:200000,async(_,call)=>{
       for(let picker=0;picker<count;picker++){
         const {result}=await call('Runtime.evaluate',{expression:`new Promise(resolve=>{
           const timeout=setTimeout(()=>{clearInterval(id);resolve(null)},30000)
@@ -132,7 +181,10 @@ async function mixed(game,expression,count) {
             delete window.folder
           },50)
         })`,awaitPromise:true})
-        if(!result.objectId)throw Error('Missing installation picker '+picker)
+        if(!result.objectId) {
+          const failure=await call('Runtime.evaluate',{expression:'Promise.race([window.matchTest,Promise.resolve()])',awaitPromise:true})
+          throw Error(failure.exceptionDetails?.exception?.description||'Missing installation picker '+picker)
+        }
         await call('DOM.setFileInputFiles',{objectId:result.objectId,files:[dir]})
       }
       const out=await call('Runtime.evaluate',{expression:'window.matchTest',awaitPromise:true,returnByValue:true})
@@ -143,7 +195,11 @@ async function mixed(game,expression,count) {
 }
 let server,directory
 try {
-  if(process.argv.includes('--assisted'))directory='assisted'
+  if(cross) {
+    launcher=await rtcStage(null,root,download,8941)
+    url=launcher.url
+  }
+  if(process.argv.includes('--deployed-lan')||process.argv.includes('--assisted'))directory='assisted'
   else if(process.argv.includes('--lan')) {
     const script=matrix?fileURLToPath(new URL('../lan.py',download)):'tools/lan.py'
     server=spawn('python3',['-B',script,'--port','0','--allow-origin',new URL(url).origin],{stdio:['ignore','pipe','inherit']})
@@ -151,12 +207,12 @@ try {
     directory=new URL(String(line).trim().split(' ').pop()).origin
   }
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
-    const pairs=matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
+    const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
       const expression='('+run+')(...'+JSON.stringify([game,directory,installed])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
-      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,200000)
+      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,game==='mental-omega'?310000:200000)
       console.log({host,guest,...result})
     }
   }
-} finally {server?.kill();await dispose()}
+} finally {server?.kill();await launcher?.dispose();await stageServer.dispose()}

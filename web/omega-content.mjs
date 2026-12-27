@@ -106,17 +106,35 @@ function mergeMap(raw,overrides){
 async function skirmish(data,modes,options,map,mode,choice,speed,signal){
   if(!map?.modes.includes(mode))throw Error('Unsupported Mental Omega map or mode')
   const rules=modes.get(mode.toUpperCase()),info=modes.get(map.id)
-  if(enabled(rules.MultiplayerOnly)||enabled(info.MultiplayerOnly))throw Error('Multiplayer only')
-  if(enabled(info.IsCoopMission))throw Error('Scripted enemy houses required')
-  const players=choice.players??[{country:0,color:6},{country:3,color:1,ai:1}]
-  if(!Array.isArray(players)||players.length<Math.max(2,+info.MinPlayers,+(rules.MinPlayersOverride??0))
-      ||players.length>map.capacity)throw Error('Invalid player count')
+  if((enabled(rules.MultiplayerOnly)||enabled(info.MultiplayerOnly)) && !choice.online)throw Error('Multiplayer only')
+  const scripted=enabled(info.IsCoopMission)
+  const roster=choice.players??[{country:0,color:6},{country:3,color:1,ai:1}]
+  const minimum=Math.max(scripted?1:2,+info.MinPlayers,+(rules.MinPlayersOverride??0))
+  if(!Array.isArray(roster)||roster.length<minimum || roster.length>map.capacity)throw Error('Invalid player count')
+  const players=roster.map(({country,color,ai,team=-1,position=-1})=>({country,color,ai,team,position}))
+  if(scripted){
+    const allowed=(max,exclude)=>Array.from({length:max},(_,i)=>i).filter(i=>!csv(exclude??'').includes(String(i)))
+    const sides=allowed(12,info.DisallowedPlayerSides),colors=allowed(13,info.DisallowedPlayerColors)
+    const used=new Set()
+    for(const [i,p] of players.entries()){
+      if(!sides.includes(p.country))p.country=sides[0]
+      if(!colors.includes(p.color)||used.has(p.color))p.color=colors.find(c=>!used.has(c))
+      used.add(p.color)
+      p.team=0
+      p.position=i
+    }
+    for(let i=0;info['EnemyHouse'+i];i++){
+      const [country,color,position]=csv(info['EnemyHouse'+i]).map(Number)
+      players.push({country,color,position,team:1,ai:integer(+rules.CoopDifficultyLevel,2)})
+    }
+    if(players.length===roster.length || players.length>8)throw Error('Invalid scripted houses')
+  }
   const colors=new Set()
   const settings={Scenario:'spawnmap.ini',SinglePlayerMode:'No',AIPlayers:players.length-1,
     ...options.get('FORCEDSPAWNINIOPTIONS')}
   const rows={Settings:settings,HouseCountries:{},HouseColors:{},HouseHandicaps:{}}
   for(const [i,player] of players.entries()){
-    if(colors.has(player.color))throw Error('Duplicate player color')
+    if(i<roster.length && colors.has(player.color))throw Error('Duplicate player color')
     colors.add(player.color)
     rows.HouseCountries['Multi'+(i+1)]=integer(player.country,11)
     rows.HouseColors['Multi'+(i+1)]=integer(player.color,12)
@@ -126,15 +144,23 @@ async function skirmish(data,modes,options,map,mode,choice,speed,signal){
   const forced={...modes.get(rules.ForcedOptions?.toUpperCase()),...modes.get(info.ForcedOptions?.toUpperCase())}
   const code=['ini/map code/'+mode+'.ini']
   const lobby=options.get('SKIRMISHLOBBY')
+  const switches={ShortGame:choice.shortGame,Crates:choice.crates,MCVRedeploy:choice.redeploy}
   for(const name of csv(lobby.CheckBoxes)){
     const field=options.get(name.toUpperCase())
-    const checked=enabled(forced[name]??field.Checked)
+    const checked=enabled(forced[name]??switches[field.SpawnIniOption]??field.Checked)
     settings[field.SpawnIniOption]=checked?'Yes':'No'
     if(checked && field.CustomIniPath)code.push(field.CustomIniPath)
   }
   for(const name of csv(lobby.DropDowns)){
     const field=options.get(name.toUpperCase()),items=csv(field.Items)
-    const index=integer(+(forced[name]??(field.SpawnIniOption==='GameSpeed'?6-speed:field.DefaultIndex)),items.length-1)
+    const value={UnitCount:choice.units,Credits:choice.credits}[field.SpawnIniOption]
+    if(value!==undefined && !Object.hasOwn(forced,name)){
+      settings[field.SpawnIniOption]=integer(value,field.SpawnIniOption==='Credits'?50000:50)
+      continue
+    }
+    const selected=field.SpawnIniOption==='GameSpeed'?6-speed:
+      name==='cmbSuperweapons'&&choice.superWeapons!==undefined?(choice.superWeapons?0:2):field.DefaultIndex
+    const index=integer(+(forced[name]??selected),items.length-1)
     if(field.DataWriteMode==='MapCode')code.push(items[index])
     else settings[field.SpawnIniOption]=field.DataWriteMode==='Index'?index:items[index]
   }
@@ -149,16 +175,20 @@ async function skirmish(data,modes,options,map,mode,choice,speed,signal){
     }
   }
   const original=await read(data,map.path,signal)
+  const effective={players,credits:+settings.Credits,units:+(info.UnitCount??settings.UnitCount),
+    shortGame:enabled(settings.ShortGame),redeploy:enabled(settings.MCVRedeploy),crates:enabled(settings.Crates),
+    superWeapons:!code.some(path=>/SWNone\.ini$/i.test(path))}
+  if(!Number.isInteger(effective.credits)||!Number.isInteger(effective.units))throw Error('Invalid starting resources')
   const raw=await text(original)
   if(!/^\[Map\]/im.test(raw)||!/^\[Basic\]/im.test(raw))throw Error('Invalid Mental Omega map')
-  return [['spawnmap.ini',mergeMap(raw,overrides)],['spawn.ini',ini(rows)]]
+  return {mounts:[['spawnmap.ini',mergeMap(raw,overrides)],['spawn.ini',ini(rows)]],effective}
 }
 
-export async function omegaContent({base,patch,yuri,signal}){
+export async function omegaContent({base,patch,yuri,signal,merged=false}){
   const [original,update,retail]=await Promise.all([
     collect(base,signal),collect(patch,signal),collect(yuri,signal,true)])
   async function parse(files,path){return sections(await text(await read(files,path,signal)))}
-  if((await parse(original,'version')).get('DTA')?.Version!=='MO 3.3.0'||
+  if((!merged && (await parse(original,'version')).get('DTA')?.Version!=='MO 3.3.0')||
      (await parse(update,'version')).get('DTA')?.Version!=='3.3.6')throw Error('Expected MO 3.3.0 and 3.3.6 patch')
   const data=new Map([...original,...update])
   const mounts=[]
@@ -210,7 +240,9 @@ export async function omegaContent({base,patch,yuri,signal}){
       const map=integer(choice.map,maps.length-1),mode=choice.mode??'Standard'
       scenario=maps[map].path
       Object.assign(campaign,{map,mode})
-      extra=await skirmish(data,catalog,options,maps[map],mode,choice,speed,signal)
+      const setup=await skirmish(data,catalog,options,maps[map],mode,choice,speed,signal)
+      extra=setup.mounts
+      Object.assign(campaign,setup.effective)
     }else throw Error('Unsupported Mental Omega request')
     const files=new Files('mo',[...mounts,...extra],await sessionFiles(store,'mo'))
     files.modPaths=new Set(extra.map(([path])=>path))

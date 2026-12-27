@@ -1,6 +1,10 @@
+import {maps,modes} from './battle-maps.mjs'
+
 // The directory handles membership and signaling only.
 const games={ra2:'Red Alert 2',yuri:'Yuri’s Revenge','mental-omega':'Mental Omega'}
-let directory='http://127.0.0.1:8942', nickname=''
+const loopback='http://127.0.0.1:8942'
+const multicast='http://rera2.local:8942'
+let nickname=''
 
 function localOrigin(value) {
   const url=new URL(value.includes('://')?value:'http://'+value)
@@ -8,112 +12,360 @@ function localOrigin(value) {
       url.href!==url.origin+'/' ||
       !/^(?:localhost|[a-z0-9-]+\.local|(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+)$/.test(url.hostname))
     throw Error('address')
+  if(!url.port)url.port=8942
   return url.origin
 }
 
-export const lobbyCSS=`
-dialog.lobby{width:min(38rem,94vw);padding:0;background:linear-gradient(130deg,color-mix(in srgb,var(--accent) 9%,#171b22),#171b22 44%);border-top:3px solid var(--accent);font-size:.96rem}
-.lobby .body{padding:clamp(1rem,4vw,1.65rem);display:grid;gap:1rem;min-width:0;grid-template-columns:100%}
-.lobby .row{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;justify-content:space-between}
-.lobby h2{margin:.25rem 0 0;font-size:1.75rem}
-.lobby .game{color:var(--accent);font-size:.78rem;letter-spacing:.1em;font-weight:750;text-transform:uppercase}
-.lobby .light{font-size:.83rem;color:#c9d0db}
-.lobby .light::before{content:"";display:inline-block;width:.46rem;height:.46rem;border-radius:50%;margin-right:.45rem;background:currentColor}
-.lobby .ok,.lobby .ready{color:#8ae2b2}
-.lobby .error{color:#ffb29c}
-.lobby .hint,.lobby small{color:#b6bfcb;font-size:.85rem;line-height:1.5;overflow-wrap:anywhere}
-.lobby label{margin:0;display:grid;grid-template-columns:100%;gap:.32rem;flex:1 1 10rem;font-size:.88rem;color:#dae0ea}
-.lobby input{width:100%;min-width:0;background:#0d1016;font-size:.96rem;color:white;padding:.52rem .7rem}
-.lobby .action{background:#e3e7ec;color:#10141b;font-weight:650}
-.lobby button.action:enabled:hover{background:#fff}
-.lobby .box{background:#080b107d;border:1px solid #ffffff1c;border-radius:6px;padding:.9rem;display:grid;gap:.8rem;grid-template-columns:100%}
-.lobby .box>div+div{padding-top:.8rem;border-top:1px solid #ffffff1c}
-.lobby .empty{text-align:center;padding:1rem .35rem;color:#b6bfcb}
-.lobby .grow{flex:1 1 8rem;overflow-wrap:anywhere;min-width:0}
-.lobby .stack{display:grid;gap:.8rem;grid-template-columns:100%}
-.lobby .seat{font-size:.8rem;padding:.2rem .5rem;border:1px solid #ffffff26;color:#a7b4c7;border-radius:3px}
-.lobby .host{font-size:.76rem;color:var(--accent);margin-left:.45rem;font-weight:650}
-.lobby .tag{font-size:.84rem;font-weight:600}
-.lobby .bottom{align-items:flex-end}
-.lobby details{margin:0}
-.lobby summary{font-size:.87rem;color:#c9d0db;overflow-wrap:anywhere}
-.lobby details[open] summary{margin-bottom:.65rem}
-.lobby .error:empty{display:none}
-.lobby .foot{border-top:1px solid #ffffff20;padding-top:1rem}
-.lobby .foot .hint{flex:1 1 13rem}
-.lobby code{display:block;margin:.4rem 0;color:#e6ebf1}
-`
+function el(tag,cls='',text='') {
+  const node=document.createElement(tag)
+  node.className=cls
+  node.textContent=text
+  return node
+}
+function group(cls,...items) {
+  const node=el('div',cls)
+  node.append(...items)
+  return node
+}
+function button(text,click,cls='') {
+  const node=el('button',cls,text)
+  node.type='button'
+  node.onclick=click
+  return node
+}
+function field(label,name,value,maxLength) {
+  const node=el('label','',label)
+  const input=el('input')
+  Object.assign(input,{value,name,maxLength,autocomplete:'off',spellcheck:false})
+  node.append(input)
+  return node
+}
 
-export function openLobby(game,language='en',profile,startMatch,assist=false) {
+// Both transports render the same directory and battle console. Only show
+// identities published by the directory, never invent other lobby members.
+function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
+  const lan=network==='lan'
+  const player=field(t('Your Name','你的昵称'),'player','',20)
+  const name=player.querySelector('input')
+  const heading=el('strong','room-heading')
+  const me=el('strong','')
+  const hosts=group('hosts')
+  const players=group('glass people',group('self',me,el('span','',t('You','本人'))),hosts)
+  const count=el('small')
+  const list=group('glass box games')
+  const browser=group('stack room-browser',
+    group('column',group('caption',t('Players','玩家'),el('small','',t('You & hosts','自己与房主'))),players),
+    group('column',group('caption',t('Games','游戏房间'),count),list))
+  const room=group('stack battle')
+  const error=el('div','error')
+  error.setAttribute('role','alert')
+  const feed=group('glass feed')
+  feed.setAttribute('role','log')
+  feed.setAttribute('aria-label',t('Lobby activity','大厅动态'))
+  const entry=group('entry')
+  const lower=group('lower',feed,entry)
+  const status=el('div','readline',profile?
+    t('Two players · Host selects the map · Vehicle movement and MCV deployment are synced.','双人对战 · 房主选择地图 · 目前同步车辆移动与基地车展开。'):
+    unavailable||t('Rooms and ready checks only. Matches are not available yet.','仅可组房与准备，暂不能对战。'))
+  const instrument=group('meter')
+  const info=group('plate')
+  const actions=group('orders')
+  const close=button(t('Close','关闭'),()=>dialog.close(),'back')
+  dialog.oncancel=e=>{
+    if(inside) {
+      e.preventDefault()
+      close.click()
+    }
+  }
+  const rail=group('rack',instrument,info,actions,group('slats'),close)
+  panel.append(player,heading,browser,room,lower,error,status,rail)
+  const announce=message=>{
+    const time=new Date().toTimeString().slice(0,5)
+    feed.append(group('message',el('time','',time),el('span','',message)))
+    if(feed.childElementCount>50)feed.firstChild.remove()
+    feed.scrollTop=feed.scrollHeight
+  }
+  function updateName(){me.textContent=name.value.trim()||t('Enter a name','请输入昵称')}
+  name.addEventListener('input',updateName)
+  let last,roster='',inside=false
+  function directory(buttons) {
+    if(inside)announce(t('Returned to lobby.','已返回大厅。'))
+    inside=false
+    last=undefined
+    roster=''
+    dialog.classList.remove('in-room')
+    room.hidden=heading.hidden=true
+    room.replaceChildren()
+    browser.hidden=player.hidden=entry.hidden=false
+    instrument.replaceChildren(el('h2','',t('Multiplayer','多人游戏')))
+    info.replaceChildren(el('strong','',games[game]),el('span','',lan?t('LAN Lobby','局域网大厅'):t('Internet Lobby','互联网大厅')))
+    actions.replaceChildren(...buttons)
+    close.textContent=t('Close','关闭')
+    close.onclick=()=>dialog.close()
+    updateName()
+  }
+  function listings(rows,join) {
+    const signature=JSON.stringify(rows)
+    if(signature===last)return
+    last=signature
+    updateName()
+    count.textContent=String(rows.length)
+    hosts.replaceChildren()
+    list.replaceChildren(el('div','selected',t('Lobby','大厅')))
+    for(const r of rows) {
+      hosts.append(group('member',el('span','',r.host),el('small','',t('Host','房主'))))
+      const full=r.count>=r.capacity
+      const enter=button(full?t('Full','已满'):t('Join','加入'),()=>join(r.id),'join')
+      enter.disabled=full
+      enter.dataset.full=String(full)
+      list.append(group('listing',el('strong','',r.title),el('span','',r.count+' / '+r.capacity),enter))
+    }
+    if(!rows.length)list.append(el('div','empty',t('No rooms yet.','暂无房间。')))
+    announce(rows.length?t('Games listed · ','当前房间数 · ')+rows.length:t('No rooms yet. Create a room to host a game.','暂无房间，可创建房间邀请其他玩家加入。'))
+  }
+  function offline(message) {
+    last=undefined
+    count.textContent=''
+    hosts.replaceChildren()
+    list.replaceChildren(el('div','empty',message))
+  }
+  let displayed
+  function enter(title,scenario) {
+    if(inside){
+      heading.textContent=title
+      if(scenario && displayed!==scenario.map)displayMap(scenario)
+      return
+    }
+    inside=true
+    dialog.classList.add('in-room')
+    browser.hidden=player.hidden=entry.hidden=true
+    room.hidden=heading.hidden=false
+    heading.textContent=title
+    close.textContent=t('Back','返回')
+    close.onclick=()=>view.back()
+    actions.replaceChildren()
+    list.replaceChildren()
+    if(scenario)displayMap(scenario)
+    announce(title)
+    if(scenario)announce(t('Other orders may end the game.','其他指令可能中断对局。'))
+  }
+  function displayMap(scenario) {
+      displayed=scenario.map
+      const img=el('img')
+      img.alt=scenario.name??maps[game][scenario.map].name
+      if(game==='mental-omega'){
+        import('./skirmish-ui.mjs').then(({omegaPreview})=>omegaPreview({id:scenario.map,capacity:2},undefined,profile.local))
+          .then(canvas=>img.src=canvas.toDataURL()).catch(()=>{img.alt=scenario.name})
+      }else img.src='./map-previews/'+game+'/'+scenario.map+'.png'
+      instrument.replaceChildren(el('h2','',t('Battle','作战')),img)
+      info.replaceChildren(el('strong','',img.alt),el('span','',games[game]))
+  }
+  function showRoom(title,players,buttons,preset,transfer,selectMap) {
+    const scenario=preset?.campaign
+    enter(title,scenario)
+    const names=players.map(p=>p.name+(p.ready?' ✓':'')).join(' · ')
+    if(names!==roster)announce(t('Players · ','玩家 · ')+names)
+    roster=names
+    const table=group('box roster-table')
+    const head=group('line',el('span','',t('Players','玩家')))
+    if(scenario)head.append(el('span','',t('Side','国家')),el('span','',t('Color','颜色')))
+    head.append(el('span','',t('Status','状态')))
+    table.append(head)
+    const slots=Math.max(scenario?.players.length??0,players.length)
+    for(let i=0;i<slots;i++) {
+      const p=players[i]
+      if(!p){
+        table.append(group('line vacant',el('span','',t('Open','空位')), el('span','','—'),el('span','','—'),el('span','',t('Waiting','等待中'))))
+        continue
+      }
+      const who=group('who seat',el('strong','',p.name+(p.me?t(' (you)','（你）'):'')))
+      if(p.host)who.append(el('small','host',t('Host','房主')))
+      if(transfer && !p.me)who.append(button(t('Make host','移交房主'),()=>transfer(p.id),'transfer'))
+      const row=group('row line',who)
+      if(scenario) {
+        // Fixed seat order matches duelPreset and lanTransport (host first).
+        const mo=game==='mental-omega'
+        const side=p.host?t('America','美国'):mo?t('Russia','苏俄'):t('Germany','德国')
+        row.append(group('nation',el('i',p.host?'us':mo?'ru':'de'),side),
+          group('swatch',el('i',p.host?(mo?'aqua':'blue'):'red'),p.host?(mo?t('Aqua','水蓝'):t('Blue','蓝色')):t('Red','红色')))
+      }
+      row.append(el('span',p.ready?'ready':'waiting',p.ready?t('Ready','已准备'):t('Not ready','未准备')))
+      table.append(row)
+    }
+    room.replaceChildren(table)
+    if(scenario) {
+      table.classList.add('fixed')
+      const rules=group('rules')
+      for(const [label,value] of [
+        [t('Short Game','快速游戏'),scenario.shortGame],[t('Game Speed','游戏速度'),String(scenario.speed)],
+        [t('MCV Repacks','基地车可收起'),scenario.redeploy],[t('Credits','初始资金'),scenario.credits.toLocaleString('en-US')],
+        [t('Crates Appear','随机宝箱'),scenario.crates],[t('Unit Count','初始单位'),String(scenario.units)],
+        [t('Superweapons','超级武器'),scenario.superWeapons]
+      ]) {
+        const item=typeof value==='string'?el('b','number',value):el('b',value?'lamp on':'lamp',value?t('On','开'):t('Off','关'))
+        rules.append(group('rule',label,item))
+      }
+      const labelFor=mode=>typeof mode==='string'?mode:t(...modes.find(row=>row[0]===mode).slice(1,3))
+      const type=group('map-choice',el('span','',t('Game type','游戏类型')))
+      const label=group('map-choice',el('span','',selectMap?t('Change Map','切换地图'):t('Battle Map','作战地图')))
+      if(selectMap){
+        const picker=el('select','room-mode')
+        picker.setAttribute('aria-label',type.textContent)
+        const first=new Map()
+        for(const [key,item] of preset.choices)if(!first.has(item.mode)){
+          first.set(item.mode,key)
+          picker.add(new Option(labelFor(item.mode),String(item.mode)))
+        }
+        picker.value=String(scenario.mode)
+        picker.onchange=()=>{
+          const group=[...preset.choices].filter(([,item])=>String(item.mode)===picker.value)
+          const [key]=group.find(([,item])=>item.id===scenario.map)??group[0]
+          picker.value=String(scenario.mode)
+          if(key!==preset.config.map)selectMap(key)
+        }
+        type.append(picker)
+        const select=el('select','room-map')
+        select.setAttribute('aria-label',label.textContent)
+        for(const [key,item] of preset.choices)if(item.mode===scenario.mode)select.add(new Option(item.name,key))
+        select.value=preset.config.map
+        select.onchange=()=>{
+          const key=select.value
+          select.value=preset.config.map
+          if(key!==preset.config.map)selectMap(key)
+        }
+        label.append(select)
+      }else {
+        type.append(el('strong','room-mode',labelFor(scenario.mode)))
+        label.append(el('strong','room-map',scenario.name))
+      }
+      room.append(group('room-choices',type,label),rules)
+    }
+    actions.replaceChildren(...buttons)
+  }
+  announce((lan?'LAN':'Internet')+' · '+games[game])
+  const view={name,error,entry,lower,close,actions,announce,directory,listings,offline,enter,showRoom}
+  return view
+}
+
+export function openLobby(game,language='en',{profile,startMatch,assist=false,mountInternet,unavailable}={}) {
   if (!Object.hasOwn(games,game)) throw Error('Unknown game')
   const t=(en,zh)=>language==='zh-CN'?zh:en
-  function el(tag,cls='',text='') {
-    const node=document.createElement(tag)
-    node.className=cls
-    node.textContent=text
-    return node
-  }
-  function group(cls,...items) {
-    const node=el('div',cls)
-    node.append(...items)
-    return node
-  }
-  function button(text,click,cls='') {
-    const node=el('button',cls,text)
-    node.type='button'
-    node.onclick=click
-    return node
-  }
-  function field(label,name,value,maxLength) {
-    const node=el('label','',label)
-    const input=el('input')
-    Object.assign(input,{value,name,maxLength,autocomplete:'off',spellcheck:false})
-    node.append(input)
-    return node
-  }
-  const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
   const dialog=el('dialog','lobby')
-  const title=t('LAN lobby','局域网大厅')
+  const title=t('Multiplayer','多人游戏')
   dialog.lang=language
   dialog.dataset.game=game
   dialog.setAttribute('aria-label',title)
-  const light=el('span','light',t('Connecting…','连接中…'))
+  const light=el('span','light')
   light.setAttribute('aria-live','polite')
-  const heading=group('row',group('',el('div','game',games[game]),el('h2','',title)),light)
-  const player=field(t('Player name','玩家昵称'),'player',nickname||t('Player ','玩家 ')+token.slice(0,4),20)
-  const name=player.querySelector('input')
+  const tabs=group('networks')
+  tabs.setAttribute('role','tablist')
+  tabs.setAttribute('aria-label',title)
+  const key='rera2.network.'+game
+  let active,dispose
+  const panels=group('panels')
+  const drafts={}
+  function lock(busy) {
+    for(const tab of tabs.children)tab.disabled=tab!==active && (busy || (tab.dataset.network==='internet' && !profile))
+  }
+  function select(tab) {
+    if(!dialog.open || tab.disabled || tab===active)return
+    if(active) {
+      dispose()
+      try { localStorage.setItem(key,tab.dataset.network) } catch {}
+    }
+    active=tab
+    const network=tab.dataset.network
+    for(const item of tabs.children) {
+      item.setAttribute('aria-selected',String(item===tab))
+      item.tabIndex=item===tab?0:-1
+      item.panel.hidden=item!==tab
+      item.panel.replaceChildren()
+    }
+    lock(false)
+    dialog.classList.toggle('internet',network==='internet')
+    light.className='light'
+    light.textContent=t('Connecting…','连接中…')
+    const mount=network==='lan'?mountLAN:mountInternet
+    const view=lobbyView({dialog,panel:tab.panel,game,profile,t,network,unavailable})
+    dispose=mount({dialog,panel:tab.panel,light,lock,game,profile,startMatch,assist,t,view})
+    const {name}=view
+    if(drafts[network]!==undefined) {
+      name.value=drafts[network]
+      name.dispatchEvent(new Event('input'))
+    }
+    name.addEventListener('input',()=>{drafts[network]=name.value})
+    tab.focus()
+  }
+  for(const network of ['lan','internet']) {
+    const tab=button(network==='lan'?t('LAN','局域网'):t('Internet','互联网'),()=>select(tab))
+    tab.dataset.network=network
+    tab.id=game+'-'+network+'-tab'
+    tab.setAttribute('role','tab')
+    tab.panel=group('stack')
+    tab.panel.id=game+'-'+network+'-panel'
+    tab.panel.setAttribute('role','tabpanel')
+    tab.panel.setAttribute('aria-labelledby',tab.id)
+    tab.setAttribute('aria-controls',tab.panel.id)
+    panels.append(tab.panel)
+    tabs.append(tab)
+  }
+  tabs.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return
+    e.preventDefault()
+    const first=tabs.firstChild,last=tabs.lastChild
+    select(e.key==='Home'?first:e.key==='End'?last:active===first?last:first)
+  }
+  dialog.append(tabs,light,panels)
+  function cleanup() {
+    window.removeEventListener('pagehide',cleanup)
+    dispose?.()
+    dispose=null
+    dialog.remove()
+  }
+  window.addEventListener('pagehide',cleanup)
+  dialog.onclose=cleanup
+  document.body.append(dialog)
+  dialog.showModal()
+  let remembered
+  try { remembered=localStorage.getItem(key) } catch {}
+  select(profile && remembered==='internet'?tabs.lastChild:tabs.firstChild)
+  return dialog
+}
+
+function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view}) {
+  const newToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+  let token=newToken()
+  const {name,error,close}=view
+  name.value=nickname||t('Player ','玩家 ')+token.slice(0,4)
   const titleField=field(t('Room name','房间名称'),'title','',36)
   const roomTitle=titleField.querySelector('input')
   const suggestion=()=>name.value.trim()+t('’s room','的房间')
   name.oninput=()=>{roomTitle.placeholder=suggestion()}
   name.oninput()
   const create=button(t('Create room','创建房间'),()=>join(),'action')
-  const count=el('small')
-  const list=el('div','box')
-  const browser=group('stack',player,group('row',el('strong','',t('Rooms','房间列表')),count),list,
-    group('row bottom',titleField,create))
-  const roomPanel=el('div','stack')
-  roomPanel.hidden=true
-  const error=el('div','error')
-  error.setAttribute('role','alert')
+  const refresh=button(t('Refresh','刷新'),()=>cloud?reconnect(true):send('list'),'refresh')
   const details=el('details')
-  const summary=el('summary','',t('Directory settings','目录设置'))
-  const server=field(t('LAN directory address','局域网目录地址'),'server',directory,100)
+  const direct=t('Direct Connect','直接连接')
+  const summary=el('summary','',direct)
+  const server=field(t('Host IP address','主机 IP 地址'),'server','',100)
   const address=server.querySelector('input')
-  const connect=button(t('Connect','连接'),reconnect)
-  const guide=el('div','hint',t('Start the directory on this computer with','在本机启动目录服务'))
-  guide.append(el('code','','python3 tools/lan.py'),
-    t('For other devices, add ','跨设备时，在服务端加上 '),el('span','','--bind 192.168.1.20'),
-    t(' using the host’s actual LAN address. Everyone connects to that address on port 8942. Use a trusted network only.',
-      '，换成主机实际内网地址。所有玩家连接该地址的 8942 端口。仅限可信网络。'))
-  details.append(summary,group('stack',group('row bottom',server,connect),guide))
-  const close=button(t('Close','关闭'),()=>dialog.close())
-  const foot=group('row foot',el('span','hint',profile?t(
-    'Two players · Fixed map · Vehicle movement and MCV deployment only.',
-    '双人固定地图，目前仅支持车辆移动与基地车展开。'):t(
-    'Rooms and ready checks only. Matches are not available yet.',
-    '目前支持组房和准备，暂不能开始对战。')),close)
-  dialog.append(el('style','',lobbyCSS),group('body',heading,error,browser,roomPanel,details,foot))
+  address.placeholder='192.168.1.20'
+  const connect=button(t('Connect','连接'),()=>reconnect(false))
+  const automatic=button(t('Auto discover','自动发现'),()=>reconnect(true),'auto')
+  const guide=el('div','hint',t('Enter the lobby IP shown on the host’s screen. Use a trusted LAN.','输入房主画面上显示的大厅 IP。请使用可信局域网。'))
+  details.append(summary,group('stack',group('row bottom',server,connect,automatic),guide))
+  const configure=button(direct,()=>{
+    details.open=!details.open
+    if(details.open)address.focus()
+  },'configure')
+  const buttons=[create,refresh,configure]
+  view.entry.append(titleField)
+  view.lower.append(details)
+  view.directory(buttons)
+  for(const input of [name,roomTitle])input.onkeydown=e=>{
+    if(e.key==='Enter'&&!e.isComposing)create.click()
+  }
+  address.onkeydown=e=>{if(e.key==='Enter')connect.click()}
 
   const errors={
     build:t('Game builds must match.','双方的游戏版本必须一致。'),
@@ -125,8 +377,12 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
     invalid:t('Check the player and room names.','请检查昵称和房间名称。'),
     member:t('Already in a room.','已加入房间。')
   }
-  let origin=directory,room,online=false,pending=false,closed=false,joining=false,timer,controller,previous
-  let preset,connection,playing=false,cloud,tried=false
+  let origin=loopback,manual=false,room,online=false,pending=false,closed=false,joining=false,timer,controller,previous
+  let preset,connection,playing=false,cloud,hostIP,search=true
+  view.back=()=>{
+    if(connection)connection.close()
+    else send('leave')
+  }
   async function join(id) {
     if (!name.value.trim()) {
       error.textContent=t('Enter a player name.','请输入昵称。')
@@ -146,18 +402,21 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
     if (id) send('join',{...version,name:nickname,room:id})
     else send('create',{...version,name:nickname,title:roomTitle.value.trim()||suggestion()})
   }
-  function reconnect() {
+  function reconnect(auto) {
     if (room || pending) return
     try {
-      origin=directory=localOrigin(address.value.trim())
+      origin=auto?loopback:localOrigin(address.value.trim())
     } catch {
-      error.textContent=t('Use a local address, e.g. http://192.168.1.20:8942','请输入本地地址，例如 http://192.168.1.20:8942')
+      error.textContent=t('Enter a local IP, e.g. 192.168.1.20','请输入内网 IP，例如 192.168.1.20')
       return
     }
     cloud?.close()
     cloud=null
-    tried=true
-    address.value=origin
+    manual=!auto
+    search=auto
+    token=newToken()
+    hostIP=null
+    if(auto)address.value=''
     online=false
     previous=undefined
     light.className='light'
@@ -167,58 +426,41 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
     send('list')
   }
   function controls() {
-    for (const b of dialog.querySelectorAll('button')) {
-      if (b!==close) b.disabled=pending || (b!==connect && !online) || b.dataset.full==='true'
+    lock(!!room || pending)
+    close.disabled=!!room && pending
+    for (const b of panel.querySelectorAll('button')) {
+      if (b!==close) b.disabled=pending || (!online && ![connect,automatic,configure,refresh].includes(b)) || b.dataset.full==='true'
     }
+    for(const picker of panel.querySelectorAll('.room-choices select'))picker.disabled=pending
     name.disabled=roomTitle.disabled=address.disabled=pending
   }
-  function showRooms(rooms) {
-    count.textContent=String(rooms.length)
-    list.replaceChildren()
-    if (!rooms.length) list.append(el('div','empty',t('No rooms yet. Create one below.','暂无房间，在下方创建一个吧。')))
-    for (const r of rooms) {
-      const full=r.count>=r.capacity
-      const enter=button(full?t('Full','已满'):t('Join','加入'),()=>join(r.id))
-      enter.dataset.full=String(full)
-      list.append(group('row',group('grow',el('strong','',r.title),el('div','hint',t('Host · ','房主 · ')+r.host)),
-        el('span','seat',r.count+' / '+r.capacity),enter))
-    }
-  }
   function showRoom(r) {
+    const selected=preset?.select(r.map??preset.config.map)
     const me=r.players.find(p=>p.me)
-    const roster=el('div','box')
     const membership={room:r.id,revision:r.revision}
-    for (const [i,p] of r.players.entries()) {
-      const player=el('strong','grow',p.name+(p.me?t(' (you)','（你）'):''))
-      if (p.host) player.append(el('span','host',t('HOST','房主')))
-      const row=group('row',el('span','seat','0'+(i+1)),player,
-        el('span',p.ready?'tag ready':'hint',p.ready?t('Ready','已准备'):t('Waiting','未准备')))
-      if (me.host && !p.me) row.append(button(t('Make host','移交房主'),()=>send('transfer',{...membership,player:p.id})))
-      roster.append(row)
-    }
-    const ready=button(me.ready?t('Cancel ready','取消准备'):t('Ready up','准备'),
-      ()=>send('ready',{...membership,ready:!me.ready}),'action')
-    const leave=button(t('Leave room','离开房间'),()=>send('leave'))
-    roomPanel.replaceChildren(group('row',el('strong','grow',r.title),el('span','seat',r.count+' / '+r.capacity)),roster,
-      el('div','hint',t('Everyone must ready up again when players or the host change.','成员或房主变化后，所有玩家需重新准备。')),
-      group('row',leave,ready))
+    const controls=[button(me.ready?t('Cancel ready','取消准备'):t('Ready up','准备'),
+      ()=>send('ready',{...membership,ready:!me.ready}),'action')]
     if(me.host && preset && r.build===preset.config.build && r.count===2 && r.players.every(p=>p.ready))
-      roomPanel.lastChild.append(button(t('Start game','开始游戏'),()=>send('start',membership),'action start'))
+      controls.unshift(button(t('Start game','开始游戏'),()=>send('start',membership),'action start'))
+    view.showRoom(r.title,[...r.players].sort((a,b)=>Number(b.host)-Number(a.host)),controls,selected,
+      me.host?player=>send('transfer',{...membership,player}):null,
+      me.host&&!r.session?map=>send('map',{...membership,map}):null)
   }
   async function connectMatch(r) {
-    roomPanel.replaceChildren(el('div','hint',t('Connecting to player…','正在连接对方…')))
+    view.actions.replaceChildren()
+    view.announce(t('Connecting to player…','正在连接对方…'))
     let disconnect
-    function end() {
+    function end(reason) {
       if(playing)return disconnect?.()
-      if(closed)return
-      error.textContent=t('Direct connection failed. Check your LAN and try again.','直连失败，请检查局域网后重试。')
+      if(closed || room!==r)return
+      if(reason!=='left')error.textContent=t('Direct connection failed. Check your LAN and try again.','直连失败，请检查局域网后重试。')
       connection=null
       send('leave')
     }
     try {
       const [{duel},{lanTransport}]=await Promise.all([import('./online-duel.mjs'),import('./lan-duel.mjs')])
-      if(closed)return
-      connection=duel(preset,{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,
+      if(closed || room!==r || pending)return
+      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,
         onStart(campaign,bind) {
           disconnect=startMatch(campaign,bind)
           playing=true
@@ -230,44 +472,107 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
   function render(data) {
     const state=JSON.stringify(data)
     if (state===previous) return
-    if (data.room) showRoom(data.room)
-    else showRooms(data.rooms)
+    if (data.room) {
+      showRoom(data.room)
+      if(!room&&hostIP)view.announce(t('Lobby IP · ','大厅 IP · ')+hostIP)
+    }
+    else {
+      if(room)view.directory(buttons)
+      view.listings(data.rooms,join)
+    }
     previous=state
     room=data.room
-    browser.hidden=details.hidden=!!room
-    roomPanel.hidden=!room
-    close.textContent=room?t('Leave and close','离开并关闭'):t('Close','关闭')
+    details.hidden=!!room
+    if(room)details.open=false
   }
   function post(op,fields,options) {
     if(cloud) {
       if(op==='leave') {
         cloud.close()
         cloud=null
-        tried=false
+        search=true
         return Promise.resolve(Response.json({rooms:[]}))
       }
       return cloud.post(op,fields).then(data=>Response.json(data))
     }
-    return fetch(origin+'/lan/v1',{method:'POST',headers:{'Content-Type':'application/json'},
+    return request(origin,op,fields,options)
+  }
+  function request(base,op,fields,options) {
+    return fetch(base+'/lan/v1',{method:'POST',headers:{'Content-Type':'application/json'},
       credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',
       body:JSON.stringify({game,token,op,...fields}),...options})
+  }
+  // Only probe known endpoints. Never broadcast player names or scan addresses.
+  async function findDirectory(signal) {
+    for(const base of [loopback,multicast]) {
+      signal.throwIfAborted()
+      const limit=new AbortController()
+      const abort=()=>limit.abort()
+      const timer=setTimeout(abort,base===loopback?3500:2500)
+      signal.addEventListener('abort',abort,{once:true})
+      try {
+        let target=base
+        for(;;) {
+          limit.signal.throwIfAborted()
+          const response=await request(target,'list',{}, {signal:limit.signal})
+          if(!response.ok)throw Error('offline')
+          const data=await response.json()
+          if(!Array.isArray(data.rooms))throw Error('protocol')
+          if(data.initializing) {
+            await new Promise(resolve=>setTimeout(resolve,200))
+            continue
+          }
+          if(target===loopback&&data.leader) {
+            const next=localOrigin(data.leader)
+            if(next===loopback)throw Error('invalid leader')
+            signal.throwIfAborted()
+            target=next
+            token=newToken()
+            continue
+          }
+          signal.throwIfAborted()
+          // Older local-only launchers cannot advertise rooms to another computer.
+          if(assist && target===loopback && data.address==null && (location.port==='8940'||location.protocol==='https:'))break
+          origin=target
+          hostIP=data.address
+          return Response.json(data)
+        }
+      } catch {
+        signal.throwIfAborted()
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort',abort)
+      }
+    }
+    if(!assist||!profile)throw Error('offline')
+    light.textContent=t('Finding nearby games…','正在寻找局域网房间…')
+    const [{discover},{duelPreset}]=await Promise.all([import('./lan-discovery.mjs'),import('./online-duel.mjs')])
+    preset??=await duelPreset(game,profile)
+    signal.throwIfAborted()
+    const service=await discover(game,preset.config.build,signal)
+    if(signal.aborted){service.close();signal.throwIfAborted()}
+    cloud=service
+    return post('list',{})
   }
   async function send(op,fields) {
     if (closed || pending) return
     clearTimeout(timer)
     controller?.abort()
     const current=controller=new AbortController()
-    const timeout=setTimeout(()=>current.abort(),4500)
+    const searching=search && !manual && !room && op==='list'
+    const timeout=setTimeout(()=>current.abort(),searching?15000:4500)
     pending=op!=='list'
     joining=op==='join' || op==='create'
     if (pending && op!=='leave') error.textContent=''
     controls()
     let delay=1500
     try {
-      const response=await post(op,fields,{signal:current.signal,keepalive:joining})
+      const response=searching?await findDirectory(current.signal):
+        await post(op,fields,{signal:current.signal,keepalive:joining})
       if (response.status===403) throw Error('origin')
       const data=await response.json()
       if (closed || current!==controller) return
+      if (data.error && op==='leave')throw Error('leave')
       if (data.error) {
         error.textContent=errors[data.error]||errors.invalid
         delay=op==='list'?4000:100
@@ -275,42 +580,49 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
       }
       if (!response.ok) throw Error('offline')
       if (!online) error.textContent=''
-      if(!cloud && op!=='leave')tried=true
+      if(searching)search=false
+      if(op==='leave'&&search){
+        render(data)
+        online=false
+        delay=1
+        return
+      }
+      if(!manual&&!room&&op==='list'&&origin===loopback&&data.leader){
+        search=true
+        online=false
+        delay=1
+        return
+      }
+      if(data.address)hostIP=data.address
       if (room && !data.room && op!=='leave') error.textContent=errors.missing
       render(data)
       online=true
       light.className='light ok'
-      light.textContent=cloud?t('LAN · Assisted discovery','局域网 · 云端辅助发现'):t('Connected','已连接')
+      light.textContent=cloud?t('LAN · Assisted discovery','局域网 · 云端辅助发现'):manual?t('Direct','直连'):t('Connected','已连接')
     } catch (e) {
       if (current!==controller || closed) return
-      if(assist && profile && !tried && op==='list' && !room && !current.signal.aborted) {
-        tried=true
-        clearTimeout(timeout)
-        light.textContent=t('Trying assisted discovery…','尝试云端辅助发现…')
-        try {
-          const [{discover},{duelPreset}]=await Promise.all([import('./lan-discovery.mjs'),import('./online-duel.mjs')])
-          preset=await duelPreset(game,profile)
-          if(closed||current!==controller)return
-          const service=await discover(game,preset.config.build)
-          if(closed||current!==controller){service.close();return}
-          cloud=service
-          delay=1
-          return
-        } catch {}
+      if(op==='leave'||(room && op==='list' && !online)) {
+        // A lost reply must not trap the player in a stale room on reconnect.
+        unregister()
+        token=newToken()
+        render({rooms:[]})
       }
       online=false
       previous=undefined
       light.className='light error'
       light.textContent=t('Offline','未连接')
-      error.textContent=e.message==='origin'?t('Launcher origin denied. Check --allow-origin.','启动页来源被拒绝，请检查 --allow-origin。'):
-        t('Directory unreachable. Check the service and network permissions.','无法访问目录，请检查服务和本地网络权限。')
+      error.textContent=manual?t('Check the host IP and local network permission.','请检查主机 IP 和本地网络权限。'):
+        t('Allow local network access or start a download launcher on this LAN.','请允许本地网络访问，或在同一局域网启动下载版。')
       if (!room) {
-        list.replaceChildren(el('div','empty',t('Waiting for the directory…','等待目录连接…')))
-        count.textContent=''
-        details.open=true
+        cloud?.close()
+        cloud=null
+        hostIP=null
+        search=!manual
+        token=newToken()
+        view.offline(t('No lobby found. Refresh or use Direct Connect.','未发现大厅，请刷新或使用直接连接。'))
+        if(manual)details.open=true
       }
-      // A failed initial probe may be a denied LAN permission. Wait for Connect.
-      delay=room?5000:0
+      delay=room?5000:manual?0:8000
     } finally {
       clearTimeout(timeout)
       if (closed && current===controller && joining) unregister()
@@ -337,13 +649,7 @@ export function openLobby(game,language='en',profile,startMatch,assist=false) {
       controller?.abort()
       if (room) unregister()
     }
-    window.removeEventListener('pagehide',cleanup)
-    dialog.remove()
   }
-  window.addEventListener('pagehide',cleanup)
-  dialog.onclose=cleanup
-  document.body.append(dialog)
-  dialog.showModal()
   send('list')
-  return dialog
+  return cleanup
 }

@@ -2,6 +2,12 @@ name = "rera2-lan-discovery"
 main = "lan.mjs"
 compatibility_date = "2025-09-01"
 
+workers_dev = true
+preview_urls = false
+
+[vars]
+LAN_ORIGINS = "http://127.0.0.1:8940,http://localhost:8940,http://127.0.0.1:8943"
+
 [[durable_objects.bindings]]
 name = "DISCOVERY"
 class_name = "Discovery"

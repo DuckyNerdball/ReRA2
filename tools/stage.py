@@ -172,7 +172,7 @@ def stage(packages, dest, release, include_video=False, evidence=(), traces=None
             build_profile(p,output,release,catalogue,index,include_video,evidence,traces,base)
         if not index:
             raise ValueError('empty release')
-        for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('cover-*.png'))]:
+        for src in [ROOT/'web/index.html', *sorted((ROOT/'web').glob('*.mjs')), *sorted((ROOT/'web').glob('*.png'))]:
             if not src.name.startswith('.'):
                 shutil.copyfile(src, output/src.name)
         if previews:

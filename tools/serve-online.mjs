@@ -44,14 +44,16 @@ export async function onlineStage({root=stage,override,port=0}={}) {
       readFileSync(file('/worker/online.mjs'),'utf8').replace('export default {','const worker={')+`
       export default {fetch(req,env) {
         const url=new URL(req.url)
-        if(url.hostname!=='127.0.0.1'||!['same-origin','none',null].includes(req.headers.get('Sec-Fetch-Site')))
+        if(url.hostname!=='127.0.0.1')return new Response(null,{status:403})
+        if(url.pathname.startsWith('/online/'))return worker.fetch(req,env)
+        if(!['same-origin','none',null].includes(req.headers.get('Sec-Fetch-Site')))
           return new Response(null,{status:403})
         if(url.pathname.startsWith('/lan/')){
           const local=new Request(req)
           local.headers.set('CF-Connecting-IP','127.0.0.1')
           return lan.fetch(local,env)
         }
-        return url.pathname.startsWith('/online/')?worker.fetch(req,env):env.STAGE.fetch(req)
+        return env.STAGE.fetch(req)
       }}`
   })
   try {return {url:(await mf.ready).href,dispose:()=>mf.dispose()}}

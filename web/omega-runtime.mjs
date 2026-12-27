@@ -36,7 +36,7 @@ export async function attachOmega(x,host,meta,{extension,data},now){
 
 // Only enabled for a separately staged local profile. Keep the original
 // launcher filesystem separate from the MO game and its writable overlay.
-export async function prepareOmega(yuri,choice,store,signal){
+export async function prepareOmega(yuri,choice,store,signal,installed){
   const {omegaContent}=await import('./omega-content.mjs')
   async function read(path,type){
     const r=await fetch('./omega/'+path,{signal})
@@ -46,12 +46,13 @@ export async function prepareOmega(yuri,choice,store,signal){
   const [index,extension,bytes]=await Promise.all([
     read('files.json','json'),read('meta.json','json'),read('data.bin','arrayBuffer')])
   function entries(kind){
+    if(installed)return index[kind].filter(([name])=>installed.has(name)).map(([name])=>[name,installed.get(name)])
     return index[kind].map(([name,id])=>[name,{getFile:()=>read('files/'+id+'.bin','blob')}])
   }
-  const source=await omegaContent({base:entries('base'),patch:entries('patch'),yuri:yuri.base,signal})
+  const source=await omegaContent({base:entries('base'),patch:entries('patch'),yuri:yuri.base,signal,merged:!!installed})
   if(choice.kind==='skirmish' && source.maps[choice.map]?.name!==choice.name)
     throw Error('Mental Omega map catalog mismatch')
-  const players=[{country:0,color:2,position:-1,team:-1},{country:3,color:1,position:-1,team:-1,ai:1}]
-  const {files}=await source.prepare({...choice,players},store)
-  return {launcher:yuri,files,players,extension,data:new Uint8Array(bytes)}
+  const players=choice.players??[{country:0,color:2,position:-1,team:-1},{country:3,color:1,position:-1,team:-1,ai:1}]
+  const {files,campaign}=await source.prepare({...choice,players},store)
+  return {launcher:yuri,files,campaign,extension,data:new Uint8Array(bytes)}
 }

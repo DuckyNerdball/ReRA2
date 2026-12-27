@@ -47,7 +47,15 @@ PORT=8993 node tests/omega-browser.mjs skirmish
 因此在第一步报错 `0x20520 → 0x62fe43`。修复后生成 1,445 个挂接点和 4,704 个额外的尤里代码块。
 已有旧源码包需要更新 MO 的翻译源码和目标摘要。仅重新编译旧包不会补齐入口。
 `node tests/omega-extension.mjs build/omega --attach` 还检查该入口返回时的栈位置。
-当前遭遇战使用固定的单个电脑对手。该测试不覆盖完整通关、联机、存读档或其他模式。
+遭遇战按地图容量开放席位，最多添加七个电脑。电脑难度和队伍在主界面的各个席位设置，Customize Battle 只负责模式和地图。挑战模式由脚本安排对手，2v2 锦标赛锁定两组各两人。
+`node tests/omega-content.mjs --all-maps` 检查 97 个任务和 766 张地图的配置组装。浏览器另测八人标准局、挑战第一关和 2v2 锦标赛开局。这些结果不覆盖完整通关或存读档。
+
+### 本机下载版及联机
+
+使用带有 omega 目录的站点运行
+`python3.11 tools/download_build.py build/source-site build/download-mo --local-omega --online-origin https://rera2-online.xingbizhou.workers.dev`。
+扩展包附带 Ares 运行库和文件校验清单。启动后选择尤里资源和已合并补丁的 MO 3.3.6 安装目录。基础包不附带扩展。
+LAN 和 Internet 房主可在开局前切换模式和地图，变更后双方需重新准备。当前网络对局限两名真人，已验证的同步指令仅包括车辆移动和基地车展开。合作任务的完整流程尚未验证。
 meta.json 中的 unsupported 记录仍未翻译的指令入口。若遇到未覆盖的调用，运行时仍报告地址。
 
 ## 导出独立构建包

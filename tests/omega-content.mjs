@@ -66,29 +66,33 @@ let prepared=0
 for(const mode of modes){
   const map=maps.findIndex(m=>m.modes.includes(mode))
   const request={kind:'skirmish',map,mode}
-  if(mode==='No Rush'||mode.startsWith('Co-Op ')||mode.startsWith('Challenge ')){
-    await assert.rejects(prepare(request,store),/Multiplayer|Scripted/)
-    continue
+  if(mode==='No Rush'||mode.startsWith('Co-Op ')){
+    await assert.rejects(prepare(request,store),/Multiplayer/)
+    request.online=true
   }
+  if(mode.startsWith('Challenge '))request.players=[{country:0,color:6}]
   if(mode==='Tournament 2v2')request.players=Array.from({length:4},(_,i)=>({country:i,color:i,ai:1}))
   const result=await prepare(request,store)
   assert.ok(result.files.base.get('spawnmap.ini').size)
+  if(mode.startsWith('Challenge ') || mode.startsWith('Co-Op ')){
+    const {players}=result.campaign
+    assert.ok(players.length>=3 && players.at(-1).team===1 && players[0].team===0)
+  }
   prepared++
 }
-assert.equal(prepared,18)
+assert.equal(prepared,25)
 if(process.argv.includes('--all-maps')){
   let built=0
   for(const [map,row] of maps.entries()){
     const mode=row.modes[0]
-    if(mode.startsWith('Co-Op ')||mode.startsWith('Challenge '))continue
-    const result=await prepare({kind:'skirmish',map,mode},store)
+    const result=await prepare({kind:'skirmish',map,mode,online:mode.startsWith('Co-Op ')},store)
     assert.ok(result.files.base.get('spawnmap.ini').size,row.path)
     built++
   }
-  assert.equal(built,708)
-  console.log(built,'single-player maps merged')
+  assert.equal(built,766)
+  console.log(built,'maps merged')
 }
 await assert.rejects(omegaContent({...input,yuri:yuri.filter(([name])=>name!=='language.mix')}),/language.mix/)
 controller.abort()
 await assert.rejects(prepare(choice,store),{name:'AbortError'})
-console.log(missions.length,'mission configs,',maps.length,'map paths,',prepared,'single-player modes and save isolation OK')
+console.log(missions.length,'mission configs,',maps.length,'map paths,',prepared,'mode configurations and save isolation OK')

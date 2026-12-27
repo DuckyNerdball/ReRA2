@@ -55,12 +55,18 @@ export class Installations {
   async select(id, dir) {
     const files = new Map()
     const allowed = new Set(Object.values(this.index).flatMap(v=>[...(v.required??[]),...(v.optional??[])]).map(f=>f.path))
-    for await (const handle of dir.values()) {
-      if (handle.kind !== 'file' || !allowed.has(handle.name.toLowerCase())) continue
-      const path = key(handle.name)
-      if (files.has(path)) throw Error('重名文件 '+path)
-      files.set(path,handle)
+    async function scan(folder,prefix=''){
+      for await (const handle of folder.values()) {
+        const name=prefix+handle.name.toLowerCase()
+        if(handle.kind==='directory' && id==='mental-omega' && [...allowed].some(p=>p.startsWith(name+'/')))
+          await scan(handle,name+'/')
+        if (handle.kind !== 'file' || !allowed.has(name)) continue
+        const path = key(name)
+        if (files.has(path)) throw Error('重名文件 '+path)
+        files.set(path,handle)
+      }
     }
+    await scan(dir)
     const root = {id,files}
     this.roots.set(id,root)
     // A combined install can satisfy unassigned entries, never replace a separate selection.
@@ -72,8 +78,8 @@ export class Installations {
     }
   }
   handle(id, item) {
-    return this.roots.get(id)?.files.get(item.path) ??
-      (id==='mental-omega' && item.base ? this.roots.get('yuri')?.files.get(item.path) : undefined)
+    return (id==='mental-omega' && item.base ? this.roots.get('yuri')?.files.get(item.path) : undefined) ??
+      this.roots.get(id)?.files.get(item.path)
   }
   missing(id) {
     return this.index[id]?.required?.filter(f=>!this.handle(id,f)).map(f=>f.path) ?? []
@@ -104,7 +110,8 @@ async function request(url,signal) {
 }
 
 export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods}) {
-  const omega=id==='mental-omega' && index[id]?.omega && !installations
+  const omega=id==='mental-omega' && index[id]?.omega
+  const localMO=omega && installations
   if(omega)id='yuri'
   const profile = index[id]
   if (!Object.hasOwn(titles,id) || !profile || profile.reason) throw Error(profile?.reason || '未部署')
@@ -118,7 +125,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const readRange=(url,start,size)=>fetch(url,{
     signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
   })
-  const resources = installations ? installations.mount(id,signal) :
+  const resources = localMO ? installations.mount('mental-omega',signal) : installations ? installations.mount(id,signal) :
     rangeMounts(config.menu,store,readRange,prefetch)
   if (prefetch) {
     const url=new URL('campaign/'+campaign.mission+'.json',new URL(profile.config,document.baseURI))
@@ -157,10 +164,11 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }
   } else delete config.briefingMedia
   const current = runtimeOptions(settings,config)
-  let files = new Files(game,entries,overlay)
+  const base=localMO?new Set(profile.required.map(f=>f.path)):null
+  let files = new Files(game,base?entries.filter(([name])=>base.has(name)):entries,overlay)
   if(omega){
     const {prepareOmega}=await import('./omega-runtime.mjs')
-    config.omega=await prepareOmega(files,{...campaign,speed:current.settings.speed},store,signal)
+    config.omega=await prepareOmega(files,{speed:current.settings.speed,...campaign},store,signal,localMO?new Map(entries):null)
     files=config.omega.files
     delete config.menuClip
   }

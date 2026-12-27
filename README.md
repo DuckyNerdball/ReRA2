@@ -20,21 +20,35 @@ node tools/audit-stage.mjs ../source-site --offline --all-choices
 
 修改源码后，可以在编译和组装时均指定 `--development`，生成带独立构建标识的本机站点。详见[独立开发构建](docs/source-kit.md#独立开发构建)。
 
-## 本机网际大厅预览
+## 局域网联机
 
-在安装了全局 Wrangler 和其依赖 Miniflare 的开发机运行
-`NODE_PATH="$(npm root -g)/wrangler/node_modules" node tools/serve-online.mjs`。
-在两个并排的 Chrome 窗口打开 [本机预览](http://127.0.0.1:8943/)，选择相同的 RA2
-或 Yuri，进入 Internet。使用不同昵称，一人建房，另一人刷新加入，双方准备后由房主开始。
-此服务使用本机目录和 WebRTC，关闭服务后房间清空。普通静态服务器没有网际大厅服务。
-预览仅验证固定地图双人开局、车辆移动与基地车展开。其他指令可能导致对局中断。
-下载版保留 LAN 入口。详见[联网测试范围](reports/F4/README.md)。
+同一可信局域网内，双方选择相同版本的 RA2、尤里的复仇或装有本机扩展的心灵终结，进入 Multiplayer → LAN。
+允许本地网络访问。一人创建房间，另一人点击加入，双方准备后由房主开始。
+房主可在房内更换模式和地图。换图会取消双方的准备状态，客机同步地图名称和预览。当前仅支持两名联网玩家，已同步车辆移动与基地车展开。
+
+- 下载版双击 ReRA2 启动。启动器在本机提供游戏页面，通过 Bonjour / mDNS 寻找同网大厅，无需公网。混合联机时先启动下载版，再让网页版进入 LAN。
+- 网页版先尝试本机和 rera2.local。没有本地服务时，通过独立的 Cloudflare Worker 交换临时标识和 WebRTC 信令。同一公网出口或 IPv6 /64 只用于筛选候选，须建立本地直连才能看到房间。两台纯浏览器无公网且没有本地服务时无法自动找房。
+- 找不到下载版房间时，在 Direct Connect 中填写房主画面显示的大厅内网 IP，默认端口 8942。可选 Auto discover 恢复自动发现。直连要求有运行中的本地大厅。访客 Wi-Fi 隔离、VPN 和防火墙都可能影响连接。
+- 大厅 IP 对应提供目录的设备。退出该启动器后其它启动器会尝试接管，未开局的房间需要重新创建。对局数据通过局域网直接交换。
+
+[发现服务配置和验证](reports/F7/README.md#lan-validation)
+
+## Internet 大厅
+
+本机网页（8940）及已配置公网地址的下载版（8941）使用 `rera2-online.xingbizhou.workers.dev`。
+选择相同的游戏，进入 Multiplayer → Internet，分别设置昵称。房主创建房间并选图，另一人刷新加入。双方准备后由房主开始。
+客户端通过 WebRTC 直连，Worker 只处理大厅和信令。未配置 TURN 时，跨网络连接可能失败。
+与 LAN 一样，目前仅验证双人开局、车辆移动与基地车展开，其他指令可能导致对局中断。
+首次进入默认为 LAN，之后按游戏记住上次选择。离开房间后可切换 Tab。
+
+开发时可用 `NODE_PATH="$(npm root -g)/wrangler/node_modules" node tools/serve-online.mjs`
+在 [8943](http://127.0.0.1:8943/) 启动独立预览大厅，关闭服务后房间清空。
 
 ## 本机下载版
 
-运行 `python3 build/download/start.py` 后，用 Chrome 或 Edge 打开
+双击本机 `build/ReRA2.app` 即可启动。开发环境可安装下方构建依赖，运行 `python3 build/download/start.py` 后，用 Chrome 或 Edge 打开
 [本地启动器](http://127.0.0.1:8941/)，选择游戏，再选择相应的安装目录。
-本机验证包与网页版复用四个 Wasm，保留必要的运行数据和界面媒体。
+基础包与网页版复用四个 Wasm。本机扩展包增加一个 Ares 模块，需自行提供心灵终结 3.3.6 与尤里资源。
 安装目录中的资源只在本机校验。请勿将此包公开分发或整体上传到 R2。
 
 如需从独立站点重新打包，输出目录必须尚不存在。
@@ -42,7 +56,15 @@ node tools/audit-stage.mjs ../source-site --offline --all-choices
 ```sh
 python3 tools/download_build.py build/source-site build/download
 python3 -B tests/download.py build/source-site build/download
+python3 -m venv build/lan-venv
+build/lan-venv/bin/python -m pip install -r tools/download/requirements.txt
+build/lan-venv/bin/python tools/package_download.py build/download build/ReRA2.app
 ```
+
+打包时可用 `--online-origin https://lobby.example.com` 指定已部署的大厅源（示例域名）。
+只接受 HTTPS 源或本机回环 HTTP 源，省略时使用本机预览。大厅必须同时提供
+`/online/v1/` 的列房与 WebSocket 信令，开放给下载版固定来源 `http://127.0.0.1:8941`。
+连接在线大厅不会上传安装目录或存档。
 
 [下载版验证与限制](reports/F5/README.md)
 
@@ -59,7 +81,7 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 
 当前两款主程序的 [40 个任务开局记录](reports/D1/army-openings.jsonl) 均使用本次构建。每关验证进入战场、模拟推进和自动存档，未检验完整通关。更换构建会改变存档标识。
 
-首次默认英文。选择封面后可直接配置战役难度或遭遇战。运行 `python3 tools/lan.py` 后可进入 LAN 网页大厅建房和准备，尚未接入同步对战。本机扩展版通过编译进 Wasm 的 Ares 支持 [Mental Omega 3.3.6 战役和单电脑遭遇战](docs/omega-local.md)。未组装扩展的版本仅可浏览 MO 任务和地图。运行时默认等比铺满浏览器，F10 中可返回启动页。
+首次默认英文。选择封面后可直接配置战役难度或遭遇战。进入 Multiplayer → LAN 可测试双人选图对战。本机扩展版通过编译进 Wasm 的 Ares 支持 [Mental Omega 3.3.6 战役和多电脑遭遇战](docs/omega-local.md)。未组装扩展的版本仅可浏览 MO 任务和地图。运行时默认等比铺满浏览器，F10 中可返回启动页。
 
 战役页通过 **Saved games（存档管理）** 选择存档并读取。战斗中按 **Esc** 释放鼠标并打开原版暂停菜单。点击 **Resume Mission** 会请求重新锁定鼠标。若浏览器拒绝锁定，可继续使用普通鼠标操作。**F10** 打开网页版设置。
 

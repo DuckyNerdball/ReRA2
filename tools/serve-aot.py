@@ -62,7 +62,7 @@ def serve(out, mount, fd, port):
     manifests = {'/versions.json': {game: dict(release='dev', config='./config.json')},
                  '/config.json': config}
     static = {'/': WEB/'index.html', '/server.bin': out/'server.bin'}
-    static.update({'/'+p.name: p for p in [*WEB.glob('*.mjs'), *WEB.glob('cover-*.png')]})
+    static.update({'/'+p.name: p for p in [*WEB.glob('*.mjs'), *WEB.glob('*.png')]})
     for prefix in ('', 'launcher/'):
         for name in ('debug.wasm', 'pe.bin', 'meta.json'):
             static['/'+prefix+name] = out/prefix/name

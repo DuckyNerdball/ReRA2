@@ -2,7 +2,7 @@ import {generate} from './random-map.mjs'
 import {maps,modes} from './battle-maps.mjs'
 import {skirmishRequest} from './skirmish.mjs'
 
-export function openSkirmish(game,language,speed,start) {
+export function openSkirmish(game,language,speed,start,omega,reason,local) {
   const t=(en,zh)=>language==='en'?en:zh
   function el(tag,caption='',cls='') {
     const node=document.createElement(tag)
@@ -13,12 +13,8 @@ export function openSkirmish(game,language,speed,start) {
   const dialog=el('dialog','','match')
   dialog.dataset.game=game
   dialog.setAttribute('aria-label',t('Skirmish','遭遇战'))
-  const head=el('div','','match-head')
-  const close=el('button',t('Back','返回'))
-  close.onclick=()=>dialog.close()
-  const title=el('div')
-  title.append(el('small',game==='ra2'?'RED ALERT 2':'YURI’S REVENGE'),el('h2',t('Skirmish','遭遇战')))
-  head.append(title,close)
+  const mo=game==='mental-omega',yr=game==='yuri'||mo
+  const close=el('button',t('Back','返回'),'back')
   const body=el('div','','match-body')
   const roster=el('div','','roster'), rules=el('div','','rules')
   function select(name,values,value) {
@@ -34,59 +30,83 @@ export function openSkirmish(game,language,speed,start) {
     parent.append(label)
     return field
   }
-  const catalog=maps[game].slice().sort((a,b)=>a.capacity-b.capacity || a.name.localeCompare(b.name,'en'))
-  const yr=game==='yuri',defaultMap=yr?23:1
+  const catalog=mo?omega.maps.map((m,id)=>({id,name:m.name,tags:m.modes,capacity:Number(m.players)})):
+    maps[game].slice().sort((a,b)=>a.capacity-b.capacity || a.name.localeCompare(b.name,'en'))
+  const defaultMap=yr?23:1
   const modeLabel=t('Game type','游戏类型')
-  const types=modes.filter(m=>yr || m[0]!==9)
-  const mode=select(modeLabel,types.map(([id,en,zh])=>[id,t(en,zh)]),1)
+  const types=mo?[...new Set(catalog.flatMap(m=>m.tags))].filter(tag=>!start || (tag!=='No Rush' && !tag.startsWith('Co-Op ')))
+    .sort((a,b)=>Number(b==='Standard')-Number(a==='Standard'))
+    .map(tag=>[tag,tag,tag==='Standard'?'标准模式':tag,tag]):modes.filter(m=>yr || m[0]!==9)
+  const mode=select(modeLabel,types.map(([id,en,zh])=>[id,t(en,zh)]),mo?'Standard':1)
   const mapLabel=t('Battle map','作战地图')
-  const map=select(mapLabel,catalog.map(m=>[m.id,m.name]),game==='ra2'?1:23)
-  const faction=t(['America','Korea','France','Germany','Great Britain','Libya','Iraq','Cuba','Russia','Yuri'],
-    ['美国','韩国','法国','德国','英国','利比亚','伊拉克','古巴','苏联','尤里']).slice(0,game==='ra2'?9:10)
-  const palette=['#f6cf48','#ff5143','#4c97ff','#57c67d','#ff9535','#60e0e8','#bd78eb','#f595b8']
-  const names=t(['Gold','Red','Blue','Green','Orange','Cyan','Purple','Pink'],['金','红','蓝','绿','橙','青','紫','粉'])
+  const map=select(mapLabel,[])
+  map.size=14
+  map.className="map-list"
+  const faction=mo?t(['United States','Euro Alliance','Pacific Front','Russia','Confederation','China','PsiCorps','Scorpion Cell','Epsilon HQ','Haihead','Coronia','Last Bastion'],
+    ['美国','欧洲联盟','太平洋阵线','苏俄','拉丁同盟','中国','心灵军团','天蝎组织','厄普西隆总部','海翼','科洛尼亚','最后堡垒']):
+    t(['America','Korea','France','Germany','Great Britain','Libya','Iraq','Cuba','Russia','Yuri'],
+    ['美国','韩国','法国','德国','英国','利比亚','伊拉克','古巴','苏联','尤里']).slice(0,yr?10:9)
+  const flags=mo?['🇺🇸','🇪🇺','🌊','🇷🇺','★','🇨🇳','Ψ','♏','Ψ','◈','◈','◈']:['🇺🇸','🇰🇷','🇫🇷','🇩🇪','🇬🇧','🇱🇾','🇮🇶','🇨🇺','🇷🇺','Ψ']
+  const palette=mo?['#00a8a8','#ef170a','#00ffff','#20ee11','#b45be5','#ffd800','#0096ff','#ff8400']:
+    ['#f6cf48','#ff271a','#287ded','#31d955','#ff9535','#60e0e8','#bd78eb','#f595b8']
+  const names=mo?t(['Teal','Red','Aqua','Lime','Purple','Yellow','Blue','Orange'],['蓝绿','红','水蓝','亮绿','紫','黄','蓝','橙']):
+    t(['Gold','Red','Blue','Green','Orange','Cyan','Purple','Pink'],['金','红','蓝','绿','橙','青','紫','粉'])
   const random=t('Random','随机')
-  const ai=[[2,t('Easy AI','简单电脑')],[1,t('Normal AI','普通电脑')],[0,t('Brutal AI','冷酷电脑')]]
-  const countLabel=t('Enemies','敌人数量'), allyLabel=t('Allies','盟友数量')
-  const count=select(countLabel,[],1),allies=select(allyLabel,[],0)
-  const options=el('div','','match-options')
-  const sidebar=el('aside','','battlefield')
+  const ai=[[2,t('Easy Enemy','简单电脑')],[1,t('Medium Enemy','普通电脑')],[0,t('Brutal Enemy','冷酷电脑')],[-1,t('None','无')]]
+  const sidebar=el('aside','','rack')
   const preview=el('div','','terrain'),caption=el('strong')
+  const large=el('div','','terrain large')
+  const screen=el('div','','map-screen')
+  const directory=el('div','','directory')
   const image=el('img')
-  image.alt=''
-  image.onerror=()=>image.hidden=true
   const create=el('button',t('Random Map','随机地图'),'random-map')
-  sidebar.append(preview,caption)
-  line(sidebar,modeLabel,mode)
-  line(sidebar,mapLabel,map)
-  sidebar.append(create)
-  line(options,countLabel,count)
-  if(yr)line(options,allyLabel,allies)
-  const summary=el('small')
-  options.prepend(summary)
+  const customize=el('button',t('Customize Battle','自定义作战'),'customize')
+  const title=el('h2',t('Skirmish Game','遭遇战'))
+  const plate=el('div','','plate'),type=el('strong'),mapName=el('span')
+  plate.append(type,mapName)
+  const filter=el('input','','map-search')
+  filter.type='search'
+  filter.placeholder=t('Find map…','搜索地图…')
+  filter.setAttribute('aria-label',filter.placeholder)
+  line(directory,modeLabel,mode)
+  directory.append(filter,map)
+  const detail=el('div','','map-detail')
+  detail.append(large,caption)
+  screen.append(directory,detail)
+  const summary=el('div','','readline')
+  summary.setAttribute('aria-live','polite')
   const columns=el('div','','player columns')
-  for(const caption of ['',t('Players','玩家'),t('Side','国家'),t('Color','颜色'),...(yr?[t('Start','出生点'),t('Team','队伍')]:[])])
-    columns.append(el('small',caption))
+  for(const caption of [t('Players','玩家'),'',t('Side','国家'),t('Color','颜色'),...(yr?[t('Start','出生点'),t('Team','队伍')]:[])])
+    columns.append(el('span',caption))
   roster.append(columns)
   const teamNames=[[-1,'—'],[0,'A'],[1,'B'],[2,'C'],[3,'D']]
-  let generated,capacity
+  let generated,capacity,selectedMap=mo?undefined:String(defaultMap)
+  const challenge=()=>mo && mode.value.startsWith('Challenge ')
+  const tournament=()=>mode.value==='Tournament 2v2'
+  const teamsAllowed=()=>yr && !['2','Free for All','Tournament 1v1'].includes(mode.value)
   function recount(){
-    const active=slots.filter(slot=>!slot.row.hidden)
+    const active=slots.filter(slot=>slot.active)
     const friends=active.filter((p,i)=>i && p.team.value!=='-1' && p.team.value===active[0].team.value).length
-    count.value=String(active.length-1-friends)
-    allies.value=String(friends)
-    summary.textContent=t('Players','玩家')+'   '+active.length+' / '+capacity
-    launch.disabled=friends===active.length-1
+    summary.textContent=reason || (challenge()?t('Scripted opponents','脚本指定敌军'):t('Players','玩家')+'   '+active.length+' / '+capacity)
+    launch.disabled=!start || (!challenge() && friends===active.length-1) || (tournament() && (active.length!==4 || friends!==1))
     summary.classList.toggle('invalid',launch.disabled)
-    if(launch.disabled) summary.textContent=t('Add an enemy','请至少保留一个敌人')
+    if(start && launch.disabled) summary.textContent=tournament()?t('Two teams of two required','需要两队，每队两人'):t('Add an enemy','请至少保留一个敌人')
   }
   const slots=Array.from({length:8},(_,i)=>{
     const row=el('div','','player')
-    const side=select(t('Country','国家')+' '+(i+1),[[-1,random],...faction.entries()],i?-1:0)
+    const side=select(t('Country','国家')+' '+(i+1),[[-1,random],...faction.entries()],i?(mo&&i===1?3:-1):0)
     const color=select(t('Color','颜色')+' '+(i+1),[...names.entries()],[2,1,0,3,4,5,6,7][i])
-    const level=i?select(t('AI','电脑')+' '+i,ai,1):el('strong',t('You','玩家'))
-    const dot=el('span')
-    function paint() {dot.style.background=palette[color.value]}
+    const level=i?select(t('AI','电脑')+' '+i,ai,1):el('strong',t('[New Player]','[新玩家]'),'human')
+    const flag=el('span','','flag')
+    flag.setAttribute('aria-hidden','true')
+    side.onchange=()=>{flag.textContent=flags[side.value]??'???'}
+    side.onchange()
+    color.className='paint'
+    for(const option of color.options)option.style.setProperty('--tint',palette[option.value])
+    function paint() {
+      color.style.setProperty('--tint',palette[color.value])
+      color.title=names[color.value]
+    }
     paint()
     color.onchange=()=>{
       const other=slots.find(slot=>slot.color!==color && slot.last===color.value)
@@ -104,68 +124,124 @@ export function openSkirmish(game,language,speed,start) {
       for(const slot of slots) if(slot.position!==position && slot.position.value===position.value)
         slot.position.value='-1'
     }
-    row.append(dot,level,side,color)
-    if(yr)row.append(position,team)
+    if(i)level.onchange=()=>{
+      slots[i].chosen=level.value
+      activate(slots[i],level.value!=='-1')
+      recount()
+    }
+    row.append(level,flag,side,color)
+    if(yr)row.append(el('span',t('Start / Team','出生点 / 队伍'),'slot-label'),position,team)
     roster.append(row)
-    return {row,level,side,color,team,position,paint,last:color.value}
+    return {row,level,side,color,team,position,paint,last:color.value,chosen:i<2?'1':'-1'}
   })
-  function range(field,min,max,n) {
-    field.replaceChildren()
-    for(let i=min;i<=max;i++)field.add(new Option(String(i),i))
-    field.value=String(Math.min(max,Math.max(min,n)))
+  function activate(slot,on) {
+    slot.active=on
+    slot.row.classList.toggle('empty',!on)
+    if(slot.level.tagName==='SELECT'){
+      if(!on)slot.level.value='-1'
+      else if(slot.level.value==='-1')slot.level.value='1'
+    }
+    slot.side.disabled=slot.color.disabled=slot.position.disabled=!on
+    slot.team.disabled=!on || !teamsAllowed() || tournament() || challenge()
+    slot.position.disabled=!on || challenge() || ['Land Grab','Tournament 1v1'].includes(mode.value)
+    if(slot.position.disabled)slot.position.value='-1'
+    if(slot.level.tagName==='SELECT')slot.level.querySelector('[value="-1"]').disabled=tournament()
+    if(!on)slot.team.value=slot.position.value='-1'
   }
-  function arrange(changed) {
-    const teams=yr && mode.value!=='2'
-    let n=Number(count.value)||1,f=teams?Number(allies.value):0
-    if(changed===allies)n=Math.min(n,capacity-1-f)
-    else f=Math.min(f,capacity-1-n)
-    f=Math.max(f,0)
-    n=Math.min(capacity-1,n)
-    allies.disabled=!teams || capacity<3
-    slots.forEach(({row,team,position},i)=>{
-      row.hidden=i>n+f
-      team.disabled=!teams
-      team.value=teams && (f || mode.value==='9')?(i<=f?'0':'1'):'-1'
-      if(row.hidden)position.value='-1'
+  function refresh(){
+    selectedMap=map.value
+    const item=catalog.find(m=>m.id===Number(selectedMap))
+    capacity=generated?.players??item.capacity
+    caption.textContent=generated?'Frontier '+generated.seed:item.name
+    type.textContent=mode.selectedOptions[0].text
+    mapName.textContent=caption.textContent
+    preview.replaceChildren()
+    large.replaceChildren()
+    function show(node){
+      preview.replaceChildren(node)
+      const copy=node.cloneNode(true)
+      if(copy.tagName==='CANVAS')copy.getContext('2d').drawImage(node,0,0)
+      large.replaceChildren(copy)
+    }
+    previewRequest?.abort()
+    const {signal}=previewRequest=new AbortController()
+    const unavailable=()=>{if(!signal.aborted)show(el('span',t('No preview','暂无预览')))}
+    if(generated)show(draw(generated))
+    else if(mo) {
+      if(start)omegaPreview(item,signal,local).then(node=>{if(!signal.aborted)show(node)},unavailable)
+      else unavailable()
+    } else {
+      image.alt=item.name
+      image.onerror=unavailable
+      image.src='./map-previews/'+game+'/'+item.id+'.png'
+      show(image)
+    }
+    // Map filtering can temporarily select a smaller map. Keep the user's
+    // slot choices and only submit the players that fit the selected map.
+    slots.forEach((slot,i)=>{
+      const {row,position,team,level}=slot
+      const previous=Number(position.value)
+      position.replaceChildren(new Option('?','-1'))
+      for(let j=0;j<capacity;j++)position.add(new Option(String(j+1),j))
+      if(previous>=0 && previous<capacity)position.value=String(previous)
+      row.hidden=i>=capacity || (challenge() && i>0)
+      const active=!row.hidden && (tournament() || slot.chosen!=='-1')
+      if(i)level.value=slot.chosen
+      const saved=slot.savedTeam??team.value
+      activate(slot,active)
+      if(tournament() || !teamsAllowed() || challenge() || row.hidden){
+        slot.savedTeam=saved
+        team.value=tournament() && active?(i<2?'0':'1'):'-1'
+      }else{
+        delete slot.savedTeam
+        team.value=active?saved:'-1'
+        if(active && mode.value==='9' && team.value==='-1')team.value=i?'1':'0'
+      }
     })
     recount()
   }
-  count.onchange=()=>arrange(count)
-  allies.onchange=()=>arrange(allies)
-  function refresh(){
-    const item=catalog.find(m=>m.id===Number(map.value))
-    capacity=generated?.players??item.capacity
-    caption.textContent=generated?'Frontier '+generated.seed:item.name
-    range(count,1,capacity-1,Number(count.value)||1)
-    range(allies,0,capacity-2,Number(allies.value))
-    for(const {position} of slots) {
-      position.replaceChildren(new Option('?',-1))
-      for(let j=0;j<capacity;j++)position.add(new Option(String(j+1),j))
-    }
-    if(generated)preview.replaceChildren(draw(generated))
-    else {
-      preview.replaceChildren(image)
-      image.hidden=false
-      image.src='./map-previews/'+game+'/'+item.id+'.png'
-    }
-    arrange()
-  }
+  let previewRequest
   map.onchange=()=>{
-    generated=undefined
-    map.querySelector('option[value="-1"]')?.remove()
+    if(map.selectedIndex<0)return
+    if(map.value!=='-1')generated=undefined
     refresh()
   }
-  mode.onchange=()=>{
-    const tag=types.find(m=>m[0]===Number(mode.value))[3]
-    const previous=Number(map.value)
-    map.replaceChildren(...catalog.filter(m=>m.tags.includes(tag)).map(m=>new Option(m.name,m.id)))
-    if([...map.options].some(o=>Number(o.value)===previous))map.value=String(previous)
-    map.onchange()
+  function listMaps(){
+    const tag=types.find(m=>String(m[0])===mode.value)[3]
+    const previous=selectedMap
+    const term=filter.value.toLowerCase().trim()
+    const items=catalog.filter(m=>m.tags.includes(tag)&&m.name.toLowerCase().includes(term))
+    map.replaceChildren(...items.map(m=>new Option(m.name,m.id)))
+    if(generated)map.add(new Option('Frontier '+generated.seed,-1))
+    map.value=[...map.options].some(o=>o.value===previous)?previous:map.options[0]?.value
+    if(map.selectedIndex<0)summary.textContent=t('No matching maps','未找到匹配的地图')
+    else if(previous!==map.value || !capacity)map.onchange()
+    else recount()
   }
-  const numbers=(name,values,value)=>line(rules,name,select(name,values.map(n=>[n,n]),value))
-  const credits=numbers(t('Credits','初始资金'),[5000,6000,7000,8000,9000,10000],10000)
-  const units=numbers(t('Starting units','初始部队'),Array.from({length:11},(_,i)=>i),10)
-  const pace=numbers(t('Game speed','游戏速度'),[0,1,2,3,4,5,6],speed)
+  filter.oninput=listMaps
+  mode.onchange=()=>{
+    generated=undefined
+    filter.value=''
+    capacity=0
+    listMaps()
+  }
+  function numbers(name,min,max,step,value){
+    const slider=el('input')
+    slider.type='range'
+    slider.min=min
+    slider.max=max
+    slider.step=step
+    slider.value=value
+    slider.setAttribute('aria-label',name)
+    const output=el('output')
+    slider.oninput=()=>output.value=slider.value
+    slider.oninput()
+    line(rules,name,slider).parentElement.append(output)
+    return slider
+  }
+  const credits=numbers(t('Credits','初始资金'),5000,mo?50000:10000,500,10000)
+  const units=numbers(t('Unit Count','初始部队'),0,mo?50:10,1,mo?5:10)
+  const pace=numbers(t('Game speed','游戏速度'),0,6,1,speed)
   function check(name,checked) {
     const input=el('input')
     input.type='checkbox'
@@ -174,17 +250,19 @@ export function openSkirmish(game,language,speed,start) {
   }
   const short=check(t('Short game','快速游戏'),true)
   const repack=check(t('MCV repacks','基地重新部署'),true)
-  const crates=check(t('Crates','升级工具箱'),true)
+  const crates=check(t('Crates Appear','随机宝箱'),!mo)
   const weapons=check(t('Superweapons','超级武器'),false)
-  const launch=el('button',t('Start battle','开始游戏'),'start-battle')
+  rules.prepend(pace.parentElement)
+  const launch=el('button',t('Start Game','开始游戏'),'start-battle')
   launch.onclick=()=>{
-    const players=slots.filter(s=>!s.row.hidden).map(({side,color,level,position,team})=>({
+    const players=slots.filter(s=>s.active).map(({side,color,level,position,team})=>({
       country:side.value==='-1'?Math.floor(Math.random()*faction.length):Number(side.value),
-      color:Number(color.value),ai:Number(level.value),position:Number(position.value),team:Number(team.value)
+      color:Number(color.value),ai:Number(level.value??1),position:Number(position.value),team:Number(team.value)
     }))
-    const request=skirmishRequest(game,{map:generated?defaultMap:Number(map.value),mode:Number(mode.value),
+    const settings={map:generated?defaultMap:Number(map.value),mode:mo?mode.value:Number(mode.value),
       random:generated,credits:Number(credits.value),units:Number(units.value),speed:Number(pace.value),
-      players,shortGame:short.checked,crates:crates.checked,redeploy:repack.checked,superWeapons:weapons.checked})
+      players,shortGame:short.checked,crates:crates.checked,redeploy:repack.checked,superWeapons:weapons.checked}
+    const request=mo?{...settings,kind:'skirmish',game,name:catalog[settings.map].name}:skirmishRequest(game,settings)
     dialog.close()
     start(game,request)
   }
@@ -233,17 +311,14 @@ export function openSkirmish(game,language,speed,start) {
     cancel.onclick=()=>editor.close()
     use.onclick=()=>{
       const value=render()
-      const total=Number(count.value),friends=Number(allies.value)
       mode.value='1'
       mode.onchange()
       generated=value
       map.add(new Option('Frontier '+seed,-1))
       map.value='-1'
       refresh()
-      count.value=String(Math.min(total,capacity-1))
-      allies.value=String(Math.min(friends,capacity-2))
-      arrange()
       editor.close()
+      choose(false)
     }
     editor.append(cancel,again,use)
     editor.onclose=()=>editor.remove()
@@ -251,13 +326,82 @@ export function openSkirmish(game,language,speed,start) {
     render()
     editor.showModal()
   }
-  const team=el('div')
-  team.append(options,roster,rules)
-  sidebar.append(launch)
-  body.append(team,sidebar)
-  dialog.append(head,body)
+  const meter=el('div','','meter'),orders=el('div','','orders')
+  meter.append(title,preview)
+  orders.append(launch,customize,create)
+  sidebar.append(meter,plate,orders,el('div','','slats'),close)
+  const field=el('div','','battlefield')
+  field.append(screen,sidebar)
+  body.append(roster,rules)
+  dialog.append(body,field,summary)
+  function choose(open){
+    screen.hidden=!open
+    body.hidden=open
+    create.hidden=!open||mo
+    launch.hidden=open||!start
+    customize.hidden=open
+    title.textContent=open?t('Battle Maps','作战地图'):t('Skirmish Game','遭遇战')
+    if(open && dialog.open){
+      map.focus()
+      map.selectedOptions[0]?.scrollIntoView({block:'nearest'})
+    }
+    else if(dialog.open)customize.focus()
+  }
+  customize.onclick=()=>choose(true)
+  map.ondblclick=()=>{if(start && map.selectedIndex>=0)choose(false)}
+  map.onkeydown=e=>{if(e.key==='Enter' && start && map.selectedIndex>=0)choose(false)}
+  close.onclick=()=>{
+    if(!screen.hidden&&start){
+      if(!map.value){filter.value='';listMaps()}
+      choose(false)
+    }else dialog.close()
+  }
+  dialog.oncancel=e=>{
+    if(!screen.hidden&&start){e.preventDefault();close.click()}
+  }
   document.body.append(dialog)
-  dialog.onclose=()=>dialog.remove()
+  dialog.onclose=()=>{previewRequest?.abort();dialog.remove()}
   mode.onchange()
+  choose(!start)
   dialog.showModal()
+}
+
+// MO's local profile indexes packed file names instead of pre-rendered PNGs.
+export async function omegaPreview(item,signal,local){
+  const {parseMap}=await import('./maps.mjs')
+  const index=await (await fetch('./omega/files.json',{signal})).json()
+  const files=new Map([...index.base,...index.patch])
+  async function read(path){
+    if(local)return (await local.handle('mental-omega',{path})?.getFile()).text()
+    const id=files.get(path)
+    if(!Number.isInteger(id))throw Error('No local map')
+    return (await fetch('./omega/files/'+id+'.bin',{signal})).text()
+  }
+  const ini=await read('ini/mentalomegamaps.ini')
+  const sections=[...ini.matchAll(/^\[(MapsMO[\\/][^\]]+)\]/gim)]
+  const path=sections[item.id]?.[1]?.replaceAll('\\','/').toLowerCase()
+  const text=await read(path+'.map')
+  const {preview:{width,height,rgb},starts,w,h}=parseMap('mo',text,true)
+  const canvas=document.createElement('canvas')
+  canvas.width=width
+  canvas.height=height
+  const ctx=canvas.getContext('2d')
+  const pixels=ctx.createImageData(width,height)
+  for(let k=0;k<rgb.length;k+=3)pixels.data.set([rgb[k],rgb[k+1],rgb[k+2],255],k/3*4)
+  ctx.putImageData(pixels,0,0)
+  const radius=Math.max(5,width*.038)
+  ctx.textAlign='center'
+  ctx.textBaseline='middle'
+  ctx.font='bold '+Math.round(radius*1.5)+'px sans-serif'
+  starts.slice(0,item.capacity).forEach(({u,v},i)=>{
+    const x=width*u/(2*w),y=height*v/(2*h)
+    ctx.fillStyle='#860a08'
+    ctx.beginPath()
+    ctx.arc(x,y,radius,0,2*Math.PI)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle='#ffeb3a'
+    ctx.fillText(i+1,x,y)
+  })
+  return canvas
 }

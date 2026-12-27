@@ -3,7 +3,7 @@ import {bindAtSpawn} from './seat-control.mjs'
 
 // One barrier per guest. The host must process a local batch synchronously
 // when the other player's input arrived first, so arm the waiter before submit.
-export function lockstep({game,seat,seeds,submit,validTarget,inspect,signal,timeout=60000}) {
+export function lockstep({game,scripted=false,seat,seeds,submit,validTarget,inspect,signal,timeout=60000}) {
   if(!['ra2','yuri'].includes(game)||![0,1].includes(seat)||seeds.length!==2||
      !seeds.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)||typeof validTarget!=='function')
     throw Error('Invalid synchronized game')
@@ -52,7 +52,7 @@ export function lockstep({game,seat,seeds,submit,validTarget,inspect,signal,time
       return true
     }
     if(seed<2)return
-    control??=bindAtSpawn(game,host,seat)
+    control??=bindAtSpawn(game,host,seat,scripted)
     const next=host.get(tick)
     if(!frame&&next!==1)return
     if(next!==frame)return barrier(host,next)

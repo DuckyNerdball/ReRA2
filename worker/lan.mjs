@@ -2,15 +2,27 @@
 // the host's machine until a direct channel has verified the room handshake.
 const lease=45000, lifetime=20000
 const deny=status=>new Response(null,{status})
+// IPv6 privacy addresses usually differ for each device on a home network.
+function network(ip) {
+  if(!ip.includes(':'))return ip
+  const [left,right='']=ip.split('::')
+  const a=left?left.split(':'):[]
+  const b=right?right.split(':'):[]
+  return [...a,...Array(Math.max(0,8-a.length-b.length)).fill('0'),...b]
+    .slice(0,4).map(word=>parseInt(word,16).toString(16)).join(':')+'::/64'
+}
+
 export default {
   fetch(req,env) {
     const url=new URL(req.url)
     const ip=req.headers.get('CF-Connecting-IP')
-    if(req.method!=='GET'||!ip||req.headers.get('Origin')!==url.origin)return deny(403)
-    if(url.search||!/^\/lan\/v1\/(ra2|yuri)\/[a-f0-9]{64}$/.test(url.pathname))return deny(404)
+    const source=req.headers.get('Origin')
+    const allowed=env.LAN_ORIGINS?.split(',')??[]
+    if(req.method!=='GET'||!ip||!source||(source!==url.origin&&!allowed.includes(source)))return deny(403)
+    if(url.search||!/^\/lan\/v1\/(ra2|yuri|mental-omega)\/[a-f0-9]{64}$/.test(url.pathname))return deny(404)
     if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return deny(426)
     // Shared egress narrows discovery only. It never grants room membership.
-    const id=env.DISCOVERY.idFromName(ip+url.pathname)
+    const id=env.DISCOVERY.idFromName(network(ip)+url.pathname)
     return env.DISCOVERY.get(id).fetch(req)
   }
 }
@@ -20,7 +32,7 @@ function description(sdp) {
     /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?$/m.test(sdp) &&
     !/^m=(?!application )/m.test(sdp) && /^a=candidate:/m.test(sdp) &&
     sdp.split('\r\n').every(line=>!line.startsWith('a=candidate:') ||
-      (/ typ host( |$)/.test(line) && !/ typ (relay|srflx|prflx)/.test(line)))
+      (/^a=candidate:\S+ \d+ (?:udp|tcp) \d+ (?:[a-z0-9-]+\.local|(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.[\d.]+|(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+|::1) \d+ typ host(?: |$)/i.test(line) && !/ typ (relay|srflx|prflx)/i.test(line)))
 }
 
 export class Discovery {

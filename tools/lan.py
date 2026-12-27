@@ -30,6 +30,7 @@ FIELDS = {
     'ready': {'room', 'revision', 'ready'},
     'transfer': {'room', 'revision', 'player'},
     'start': {'room', 'revision'},
+    'map': {'room','revision','map'},
     'signal': {'room', 'revision', 'session', 'sdp'},
     'leave': set(),
 }
@@ -42,7 +43,7 @@ def validate(msg):
     if not isinstance(op, str) or op not in FIELDS:
         raise ValueError
     fields = {'op', 'game', 'token'} | FIELDS[op]
-    if op in ('create', 'join') and msg['game'] in ('ra2', 'yuri') and 'build' in msg:
+    if op in ('create', 'join') and 'build' in msg:
         fields.add('build')
     if set(msg) != fields:
         raise ValueError
@@ -50,7 +51,7 @@ def validate(msg):
         sdp = msg['sdp']
         if not isinstance(sdp, str) or not sdp.strip() or len(sdp.encode()) > 16 * 1024:
             raise ValueError
-    for field, size in (('token', 32), ('room', 16), ('player', 16), ('session', 32), ('build', 64)):
+    for field, size in (('token', 32), ('room', 16), ('player', 16), ('session', 32), ('build', 64), ('map', 64)):
         if field in msg:
             if not isinstance(msg[field], str) or not re.fullmatch('[a-f0-9]{%d}' % size, msg[field]):
                 raise ValueError
@@ -69,6 +70,7 @@ def validate(msg):
 class Room:
     def __init__(self, game, title, build=None):
         self.build = build
+        self.map = None
         self.capacity = 2 if build else CAPACITY
         self.session = None
         self.deadline = None
@@ -100,6 +102,8 @@ class Room:
                       count=len(self.members), capacity=self.capacity)
         if self.build:
             result['build'] = self.build
+            if self.map:
+                result['map'] = self.map
         return result
 
     def view(self, token):
@@ -178,7 +182,7 @@ class Directory:
                     return {'error': 'name'}
             room.members[token] = dict(id=secrets.token_hex(8), name=msg['name'])
             room.changed()
-        elif op in ('transfer', 'ready', 'start', 'signal'):
+        elif op in ('transfer', 'ready', 'start', 'signal', 'map'):
             if not room or room.id != msg['room']:
                 return {'error': 'missing'}
             if msg['revision'] != room.revision:
@@ -190,6 +194,11 @@ class Directory:
                 room.signals[token] = msg['sdp']
             elif room.session:
                 return {'error': 'stale'}
+            elif op == 'map':
+                if not room.build or token != room.host:
+                    return {'error': 'stale'}
+                room.map = msg['map']
+                room.changed()
             elif op == 'start':
                 if (not room.build or token != room.host or len(room.members) != 2
                         or not all(m['ready'] for m in room.members.values())):
@@ -255,13 +264,31 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 24 * 1024 or self.headers.get_content_type() != 'application/json':
                 return self.respond(400)
             msg = json.loads(self.rfile.read(length).decode())
-            result = self.server.directory.dispatch(msg, self.client_address[0])
+            server = self.server
+            result = server.directory.dispatch(msg, self.client_address[0])
+            if 'rooms' in result and msg['op'] == 'list':
+                ip = server.server_address[0]
+                if server.initializing:
+                    result['initializing'] = True
+                elif ip == '127.0.0.1':
+                    if server.leader and server.leader != server.private_ip:
+                        result['leader'] = server.leader
+                    result['address'] = server.private_ip
+                else:
+                    result['address'] = ip
         except (ValueError, RecursionError):
             return self.respond(400, {'error': 'invalid'})
         self.respond(200, result)
 
 
 class Server(ThreadingHTTPServer):
+    network = None
+    private_ip = leader = None
+    initializing = False
+
+    def verify_request(self, request, client_address):
+        return self.network is None or IPv4Address(client_address[0]) in self.network
+
     def __init__(self, addr, origins):
         self.directory = Directory()
         self.origins = origins

@@ -211,7 +211,7 @@ try {
       assert(await evaluate(`(()=>{
         const panel=document.querySelector('section:not([hidden])')
         return panel.querySelector('.skirmish').disabled && !!panel.querySelector('.pick') &&
-          !!panel.querySelector('.lan') && !panel.querySelector('.online,.offline,.missing')
+          !!panel.querySelector('.multiplayer') && !panel.querySelector('.lan,.online,.offline,.missing')
       })()`))
       // Headless Chrome cannot approve a native directory picker. Exercise
       // the real FileList fallback, supplying a directory through CDP.
@@ -697,20 +697,22 @@ try {
       if(type.options.length<7)throw Error('missing game types')
       if(!map.selectedOptions[0].text.includes('Urban Rush'))throw Error('map')
       if(${process.env.RANDOM_BATTLE==='1'}) {
+        document.querySelector('.match .customize').click()
         document.querySelector('.random-map').click()
         const players=document.querySelector('.generator label:last-of-type select')
         players.value='8'
         players.onchange()
         document.querySelector('.generator .start-battle').click()
         if(map.value!=='-1' || !document.querySelector('.battlefield canvas'))throw Error('random map')
-        const [enemies,allies]=document.querySelectorAll('.match-options select')
-        enemies.value=allies?'4':'7'
-        enemies.onchange()
-        if(allies) {
-          allies.value='3'
-          allies.onchange()
-          if(allies.value!=='3'||enemies.value!=='4')throw Error('team counts')
+        for(let i=1;i<=7;i++){
+          const ai=document.querySelector('.match [aria-label="AI '+i+'"]')
+          ai.value='1'
+          ai.onchange()
         }
+        document.querySelectorAll('.match [aria-label^="Team "]').forEach((team,i)=>{
+          team.value=i<4?'0':'1'
+          team.onchange()
+        })
         if(document.querySelectorAll('.roster .player:not(.columns):not([hidden])').length!==8)throw Error('roster')
       }
       document.querySelector('.battlefield .start-battle').click()`)

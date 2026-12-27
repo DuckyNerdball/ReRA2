@@ -5,15 +5,24 @@ const error=status=>new Response(null,{status})
 const ttl=60000
 
 export default {
-  fetch(req,env) {
+  async fetch(req,env) {
     const url=new URL(req.url)
     const origin=req.headers.get('Origin')
+    const launcher=env.ONLINE_ORIGINS?.split(',').includes(origin) || origin==='http://127.0.0.1:8941' ||
+      (url.origin==='http://127.0.0.1:8943' && origin==='http://127.0.0.1:8940')
     const localList=!req.headers.has('Origin') && req.headers.get('Sec-Fetch-Site')==='same-origin'
-    if (req.method!=='GET' || (origin!==url.origin && !localList)) return error(403)
-    const [,game,build,action]=/^\/online\/v1\/(ra2|yuri)\/([a-f0-9]{64})\/(list|create|[a-f0-9]{64})$/.exec(url.pathname)||[]
+    if (req.method!=='GET' || (origin!==url.origin && !launcher && !localList)) return error(403)
+    const [,game,build,action]=/^\/online\/v1\/(ra2|yuri|mental-omega)\/([a-f0-9]{64})\/(list|create|[a-f0-9]{64})$/.exec(url.pathname)||[]
     if (!game) return error(404)
-    if (action==='list') return directory(env,game+'/'+build).fetch('https://internal/list')
-    if (origin!==url.origin) return error(403)
+    if (action==='list') {
+      const result=await directory(env,game+'/'+build).fetch('https://internal/list')
+      if (!launcher) return result
+      const response=new Response(result.body,result)
+      response.headers.set('Access-Control-Allow-Origin',origin)
+      response.headers.set('Vary','Origin')
+      return response
+    }
+    if (origin!==url.origin && !launcher) return error(403)
     if (req.headers.get('Upgrade')?.toLowerCase()!=='websocket') return error(426)
     let id
     try { id=action==='create'?env.ROOM.newUniqueId():env.ROOM.idFromString(action) }
@@ -97,7 +106,7 @@ export class Room {
       return error(404)
 
     const [client,ws]=Object.values(new WebSocketPair())
-    const player={ws,expires:Date.now()+ttl}
+    const player={ws,expires:Date.now()+ttl,budget:80,reset:Date.now()+10000}
     ws.accept()
     player.timer=setInterval(()=>{
       if (Date.now()>=player.expires) this.leave(player)
@@ -108,6 +117,8 @@ export class Room {
     ws.addEventListener('close',cleanup)
     ws.addEventListener('error',cleanup)
     ws.addEventListener('message',({data})=>{
+      if(Date.now()>=player.reset){player.reset=Date.now()+10000;player.budget=80}
+      if(--player.budget<0)return this.leave(player)
       try {
         check(typeof data==='string' && data.length<=32768)
         this.handle(player,JSON.parse(data),creator)

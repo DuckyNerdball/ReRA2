@@ -77,6 +77,18 @@ try {
   assert.equal((await mf.dispatchFetch(path+'list',{headers:local})).status,200)
   assert.equal((await mf.dispatchFetch(path+'list',{headers:{...local,Origin:'https://other.test'}})).status,403)
   assert.equal((await mf.dispatchFetch(path+'create',{headers:local})).status,403)
+  const download='http://127.0.0.1:8941'
+  const allowed=await mf.dispatchFetch(path+'list',{headers:{Origin:download}})
+  assert.equal(allowed.status,200)
+  assert.equal(allowed.headers.get('Access-Control-Allow-Origin'),download)
+  assert.equal(allowed.headers.get('Vary'),'Origin')
+  assert.equal(allowed.headers.has('Access-Control-Allow-Credentials'),false)
+  for(const Origin of ['null','http://127.0.0.1:8940','http://127.0.0.1:8942','http://localhost:8941','https://other.test']){
+    const denied=await mf.dispatchFetch(path+'list',{headers:{Origin}})
+    assert.equal(denied.status,403)
+    assert.equal(denied.headers.has('Access-Control-Allow-Origin'),false)
+    assert.equal((await mf.dispatchFetch(path+'create',{headers:{Origin,Upgrade:'websocket'}})).status,403)
+  }
   const duelHost=await connect('create','Duel',2)
   const duel=(await duelHost.next()).scope.session
   const duelGuest=await connect(duel,'Guest')

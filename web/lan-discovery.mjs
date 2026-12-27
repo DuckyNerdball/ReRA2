@@ -7,9 +7,11 @@ const missing={error:'missing'}
 
 // The cloud knows only anonymous host IDs. All roster RPCs, including
 // negotiation of the separate game channel, travel over a local connection.
-export async function discover(game,build) {
-  const url=new URL('/lan/v1/'+game+'/'+build,location.href)
-  url.protocol=location.protocol==='https:'?'wss:':'ws:'
+const worker='https://rera2-lan-discovery.xingbizhou.workers.dev'
+export async function discover(game,build,signal) {
+  const localPreview=location.protocol==='http:' && location.port!=='8940'
+  const url=new URL('/lan/v1/'+game+'/'+build,localPreview?location.href:worker)
+  url.protocol=url.protocol==='https:'?'wss:':'ws:'
   const ws=new WebSocket(url)
   const links=new Set(),visible=new Map(),attempted=new Map()
   let self,hosting,joined,probing,ids=[],closed=false,refresh
@@ -100,6 +102,7 @@ export async function discover(game,build) {
   }
   ws.onmessage=({data})=>{
     const m=JSON.parse(data)
+    if(closed)return
     if(m.op==='hello') {
       self=m.id
       send({op:'list'})
@@ -116,7 +119,7 @@ export async function discover(game,build) {
   }
   function summary() {
     return {id:self,title:hosting.title,host:hosting.players.find(p=>p.host).name,
-      count:hosting.players.length,capacity:2,build}
+      count:hosting.players.length,capacity:2,build,map:hosting.map}
   }
   const player=(name,host)=>({name,id:id(),host,ready:false})
   function removeGuest() {
@@ -151,6 +154,11 @@ export async function discover(game,build) {
            (!me.host&&!h.signals[1-i]))return {error:'stale'}
         h.signals[i]=localSDP(f.sdp)
       } else if(op==='ready'&&typeof f.ready==='boolean')me.ready=f.ready
+      else if(op==='map' && me.host && typeof f.map==='string' && /^[0-9a-f]{64}$/.test(f.map)){
+        h.map=f.map
+        for(const p of h.players)p.ready=false
+        h.revision++
+      }
       else if(op==='transfer'&&me.host&&h.players[1-i]&&h.players[1-i].id===f.player) {
         for(const p of h.players){p.host=!p.host;p.ready=false}
         h.revision++
@@ -161,7 +169,10 @@ export async function discover(game,build) {
       players:h.players.map((p,j)=>({...p,me:i===j}))}}
   }
   async function post(op,f) {
-    if(hosting)return apply(null,op,f)
+    if(hosting) {
+      if(!hosting.guest&&ws.readyState!==1)throw Error('discovery unavailable')
+      return apply(null,op,f)
+    }
     if(joined) {
       const result=await joined.request(op,f)
       if(result.error==='missing')joined?.drop()
@@ -185,7 +196,7 @@ export async function discover(game,build) {
     probe()
     return {rooms:[...visible.values()].map(l=>l.summary)}
   }
-  for(let n=0;!self&&n<80&&ws.readyState<2;n++)await pause(50)
+  for(let n=0;!self&&n<120&&ws.readyState<2&&!signal?.aborted;n++)await pause(50)
   if(!self){close();throw Error('discovery unavailable')}
   refresh=setInterval(()=>{
     if(ws.readyState===1&&!closed)send({op:'list'})

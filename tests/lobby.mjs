@@ -20,11 +20,21 @@ async function client(language,name) {
   document.body.append(frame)
   await until(()=>frame.contentWindow.openLobby,'load')
   const realFetch=frame.contentWindow.fetch.bind(frame.contentWindow)
-  frame.contentWindow.fetch=(url,opts)=>url.startsWith(endpoint+"/")?realFetch(url,opts):Promise.reject(Error("isolated test"))
+  let direct=false
+  frame.contentWindow.fetch=(url,opts)=>{
+    if(url==='http://192.168.1.20:8942/lan/v1')direct=true
+    else if(url!=='http://127.0.0.1:8942/lan/v1'||!direct)return Promise.reject(Error('isolated test'))
+    return realFetch(endpoint+'/lan/v1',opts)
+  }
   const d=frame.contentWindow.openLobby('ra2',language)
-  d.querySelector('[name=server]').value=endpoint
+  click(d,language==='zh-CN'?'直接连接':'Direct Connect')
+  if(!d.querySelector('details').open || d.textContent.includes('python3'))throw Error('Direct Connect UI')
+  d.querySelector('[name=server]').value='192.168.1.20'
   click(d,language==='zh-CN'?'连接':'Connect')
-  await until(()=>d.querySelector('.light.ok'),'connect')
+  await until(()=>direct && d.querySelector('.light.ok'),'connect')
+  click(d,language==='zh-CN'?'直接连接':'Direct Connect')
+  click(d,language==='zh-CN'?'自动发现':'Auto discover')
+  await until(()=>d.querySelector('.light.ok')&&d.querySelector('[name=server]').value==='','return to auto')
   d.querySelector('[name=player]').value=name
   return d
 }
@@ -41,9 +51,12 @@ try {
   await until(()=>a.querySelector('.ready'),'ready')
   click(a,'Make host')
   await until(()=>host(b)?.includes('鲍勃') && !b.querySelector('.ready'),'transfer')
-  click(b,'离开房间')
+  if(a.querySelector('.leave')||b.querySelector('.leave'))throw Error('duplicate leave')
+  click(b,'返回')
   await until(()=>host(a)?.includes('Alice') && b.querySelector('details').hidden===false,'leave')
-  click(a,'Leave and close')
+  click(a,'Back')
+  await until(()=>a.open && a.querySelector('.empty') && !a.classList.contains('in-room'),'back to LAN')
+  click(a,'Close')
   await until(()=>!a.isConnected && b.querySelector('.empty'),'close')
   b.close()
   await until(()=>!b.isConnected,'clean')

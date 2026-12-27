@@ -3,7 +3,7 @@ import {createRequire} from 'node:module'
 import {readFileSync} from 'node:fs'
 const {Miniflare}=createRequire(import.meta.url)('miniflare')
 const mf=new Miniflare({
-  cf:false,modules:true,host:'127.0.0.1',compatibilityDate:'2025-09-01',
+  bindings:{LAN_ORIGINS:'http://127.0.0.1:8940'},cf:false,modules:true,host:'127.0.0.1',compatibilityDate:'2025-09-01',
   script:readFileSync(new URL('../worker/lan.mjs',import.meta.url),'utf8')+`
     export class TestDiscovery extends Discovery {
       handle(p,m,now) {
@@ -40,11 +40,19 @@ async function connect(...args) {
     assert.equal(m.op,op)
     return m
   }
-  return {id:(await next('hello')).id,send,next}
+  return {close:()=>ws.close(),id:(await next('hello')).id,send,next}
 }
 try {
   assert.equal((await request(undefined,path,'https://other.test')).status,403)
   assert.equal((await request(undefined,path.replace('/lan/','/online/'))).status,404)
+  const ipv6=await connect('2001:db8:0:1::1',path,'http://127.0.0.1:8940')
+  ipv6.send('host')
+  await ipv6.next('list')
+  for(const [ip,ids] of [['2001:db8:0:1::2',[ipv6.id]],['2001:db8:0:2::1',[]]]) {
+    const browser=await connect(ip)
+    browser.send('list')
+    assert.deepEqual((await browser.next('list')).ids,ids)
+  }
   const host=await connect(),guest=await connect(),other=await connect()
   host.send('host')
   await host.next('list')
@@ -73,7 +81,7 @@ try {
     if(expire)await host.next('error')
     else assert.deepEqual(await guest.next('answer'),{op:'answer',id:host.id,sdp})
   }
-  clients[0].close()
+  host.close()
   for(let i=0;i<20;i++){
     guest.send('list')
     if(!(await guest.next('list')).ids.length)break

@@ -1,23 +1,26 @@
 import {onlineLink} from './online-link.mjs'
 
-function endpoint(game,build,action) {
-  if(!['ra2','yuri'].includes(game)||!/^[a-f0-9]{64}$/.test(build)||
+function endpoint(game,build,action,origin=location.origin) {
+  const url=new URL(origin)
+  if(url.origin!==origin || (url.protocol!=='https:' && !(url.protocol==='http:' && url.hostname==='127.0.0.1')))
+    throw Error('invalid lobby origin')
+  if(!['ra2','yuri','mental-omega'].includes(game)||!/^[a-f0-9]{64}$/.test(build)||
     !/^(create|list|[a-f0-9]{64})$/.test(action))throw Error('invalid directory')
-  return new URL('/online/v1/'+game+'/'+build+'/'+action,location.origin)
+  return new URL('/online/v1/'+game+'/'+build+'/'+action,origin)
 }
 
-export async function listRooms(game,build,signal) {
-  const response=await fetch(endpoint(game,build,'list'),{signal,cache:'no-store',redirect:'error'})
+export async function listRooms(game,build,signal,onlineOrigin) {
+  const response=await fetch(endpoint(game,build,'list',onlineOrigin),{signal,credentials:'omit',cache:'no-store',redirect:'error'})
   if(!response.ok)throw Error('directory unavailable')
   return (await response.json()).rooms
 }
 
 // Topology only. A started room must still agree on its full protocol configuration.
-export function onlineRoom({game,build,name,map,session,receive,checkpoint,onRoom,onState,onEnd,
+export function onlineRoom({onlineOrigin,game,build,name,map,session,receive,checkpoint,onRoom,onState,onEnd,
   openPeer,capacity=8,eligible=()=>true}) {
   if(!Number.isInteger(capacity)||capacity<2||capacity>8||!/^[A-Za-z0-9_-]{1,64}$/.test(name)||(!session&&!/^[a-f0-9]{64}$/.test(map))||
      (session!==undefined&&!/^[a-f0-9]{64}$/.test(session)))throw Error('invalid room')
-  const url=endpoint(game,build,session??'create')
+  const url=endpoint(game,build,session??'create',onlineOrigin)
   url.protocol=url.protocol==='https:'?'wss:':'ws:'
   const socket=new WebSocket(url)
   const links=new Map()

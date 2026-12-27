@@ -7,6 +7,10 @@ export async function runChrome(expression,url,timeout=45000,after) {
 const profile=await mkdtemp(join(tmpdir(),'w1-'))
 const chrome=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ['--headless=new','--disable-background-networking','--no-first-run','--remote-debugging-pipe',
+   // Allow loopback ICE in isolated tests when the default route is a VPN.
+   // Fake devices let Chrome enumerate interfaces without touching real media.
+   ...(process.env.TEST_RTC_LOOPBACK==='1' && url?.startsWith('http://127.0.0.1:') ?
+     ['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--allow-loopback-in-peer-connection']:[]),
    '--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']})
 const done=new Promise(resolve=>chrome.once('close',resolve))
 chrome.on('error',error=>console.error(error.message))

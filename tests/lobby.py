@@ -60,9 +60,6 @@ def duel(game):
 
     for value in (None, 'a'*63, 'A'*64, build+'a'):
         invalid('create', name='A', title='Test', build=value)
-    if game == 'mental-omega':
-        invalid('create', name='A', title='Test', build=build)
-        return
 
     key = call(1, 'create', name='A', title='Test', build=build)['room']['id']
     summary, = call(2)['rooms']
@@ -75,6 +72,14 @@ def duel(game):
     call(1, 'ready', ready=True, **rev)
     assert call(1, 'start', **rev)['error'] == 'stale'
     call(2, 'ready', ready=True, **rev)
+    assert call(2, 'map', map='f'*64, **rev)['error'] == 'stale'
+    mapped = call(1, 'map', map='d'*64, **rev)['room']
+    assert mapped['map'] == 'd'*64 and not any(p['ready'] for p in mapped['players'])
+    assert call(2)['room']['map'] == mapped['map']
+    assert call(1, 'start', **rev)['error'] == 'stale'
+    rev['revision'] = mapped['revision']
+    for i in (1, 2):
+        call(i, 'ready', ready=True, **rev)
     assert call(2, 'start', **rev)['error'] == 'stale'
     assert call(1, 'start', room=key, revision=0)['error'] == 'stale'
     session = call(1, 'start', **rev)['room']['session']
@@ -113,8 +118,8 @@ class Web(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path
-        if path == '/lobby.mjs':
-            data = (ROOT/'web/lobby.mjs').read_bytes()
+        if path in ('/lobby.mjs', '/battle-maps.mjs'):
+            data = (ROOT/'web'/path[1:]).read_bytes()
         elif path == '/client':
             css = (ROOT/'web/index.html').read_bytes().split(b'</style>')[0]
             data = css + b'''</style><body><script type=module>

@@ -1,6 +1,6 @@
 import {runChrome} from './rtc-chrome.mjs'
 
-async function play(mode,mission){
+async function play(mode,mission='AREDDAWN'){
   const q=s=>document.querySelector(s)
   let tick=0,updates=0,failure,firstTick
   document.addEventListener('gameexit',()=>{failure='Game exited before reaching test threshold'},true)
@@ -30,12 +30,30 @@ async function play(mode,mission){
     }
   })
   q('section:not([hidden]) .'+mode).click()
-  const select=q('.missions[open] .directory select')
-  const choice=[...select.options].find(o=>mode==='campaign'?o.value===mission:/Action.*Reaction/i.test(o.text))
+  if(mode==='skirmish')q('.match[open] .customize').click()
+  const select=q(mode==='campaign'?'.missions[open] .directory select':'.match[open] .map-list')
+  if(mode==='skirmish' && mission!=='AREDDAWN'){
+    const types=q('.match[open] .directory select')
+    types.value=mission
+    types.onchange()
+  }
+  const choice=[...select.options].find(o=>mode==='campaign'?o.value===mission:mission==='AREDDAWN'?/Action.*Reaction/i.test(o.text):mission==='Standard'?/^\(8\)/.test(o.text):true)
   if(!choice)throw Error('MO fixture unavailable')
   select.value=choice.value
   select.onchange()
-  q('.missions[open] .launch').click()
+  if(mode==='skirmish'){
+    q('.match[open] .back').click()
+    if(mission==='Standard'){
+      for(let i=1;i<8;i++){
+        const ai=q('.match[open] [aria-label="AI '+i+'"]')
+        ai.value='1'
+        ai.onchange()
+      }
+      if(q('.match[open] .player.empty:not([hidden])'))throw Error('Missing AI')
+    }
+    if(q('.match[open] .start-battle').disabled)throw Error('Match not ready')
+  }
+  q(mode==='campaign'?'.missions[open] .launch':'.match[open] .start-battle').click()
   await until(()=>firstTick!==undefined && tick-firstTick>=30)
   const paths=performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname)
   const modules=[...new Set(paths.filter(path=>path.endsWith('.wasm')))]

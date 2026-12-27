@@ -4,10 +4,10 @@ import {openMods} from './mod-ui.mjs'
 import {applyMods,readMods,modProfile} from './mods.mjs'
 import {openSkirmish} from './skirmish-ui.mjs'
 import {duelStore} from './online-duel.mjs'
-import {openInternet} from './internet.mjs'
+import {mountInternet} from './internet.mjs'
 import {openLobby} from './lobby.mjs'
 import {saveUI} from './save-ui.mjs'
-import {campaignUI,omegaMaps} from './campaign-ui.mjs'
+import {campaignUI} from './campaign-ui.mjs'
 import {mapButton} from './map-dialog.mjs'
 import {preferences} from './files.mjs'
 import {titles, defaults, validate, runtimeOptions, resolutions, Installations, launch} from './launcher.mjs'
@@ -254,16 +254,18 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       const panel=element('div','panel')
       panel.append(element('h2','',title))
       const missing=local?.missing(id)
-      const playable=id==='mental-omega' && index[id]?.omega && !local
-      const mo=id==='mental-omega' && !playable && index[id]?.inspection
+      const playable=id==='mental-omega' && index[id]?.omega && !missing?.length
+      const mo=id==='mental-omega' && !index[id]?.omega && index[id]?.inspection
       const diagnosis=mo && text(
         `心灵终结 ${mo.version} 仅供浏览。此版本未包含 Ares 扩展，无法运行战役或遭遇战。重新导入地图无法解决。`,
         `Mental Omega ${mo.version} is available for preview only. This build does not include the Ares extension required for campaign and skirmish. Importing maps cannot enable it.`)
-      const error=playable?'':diagnosis || index[id]?.reason || (!index[id]?.config?text('版本未部署','Not installed'):
+      const error=playable?'':diagnosis || index[id]?.reason || (!index[id]?.config && !index[id]?.omega?text('版本未部署','Not installed'):
         missing?.length?(!local.roots.has(id)?text('请选择游戏的安装目录。','Select your game installation folder.'):
         text('缺少 '+missing.length+' 个文件','Missing '+missing.length+' files')):!run?text('缺少启动模块','Launch module unavailable'):'')
       const info=element('p','',error)
       if(error) panel.append(info)
+      if(id==='mental-omega' && missing?.length && index[id]?.omega)
+        panel.append(element('p','',text('先选择尤里的复仇目录，再选择已安装 3.3.6 补丁的心灵终结目录。','Select your Yuri installation first, then the patched Mental Omega 3.3.6 folder.')))
       if(missing?.length && local.roots.has(id)){
         const details=element('details','missing')
         details.append(element('summary','',text('查看缺失文件','Show missing files')),
@@ -291,8 +293,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         screen.list.focus()
       },!screen)
       action(panel,'mode skirmish',mo?text('遭遇战地图','Skirmish maps'):text('遭遇战','Skirmish'),()=>{
-        if(id==='mental-omega')omegaMaps(catalog,settings.language,error,playable?start:null)
-        else openSkirmish(id,settings.language,settings.speed,start)
+        openSkirmish(id,settings.language,settings.speed,error?null:start,catalog,error,local)
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const startMatch=(campaign,bind)=>{
         start(id,campaign,bind)
@@ -304,22 +305,16 @@ export async function home({index,store,run,chooseDirectory,installations}) {
           }
         }
       }
-      const lan=action(panel,'mode lan',text('局域网','LAN'),()=>{
-        const available=!error && !modErrors[id] && id!=='mental-omega' && index[id]?.saves &&
-          !mods[id]?.packs.some(p=>p.enabled)
-        openLobby(id,settings.language,available?index[id]:null,startMatch,!local && !index[id]?.installed)
+      const multiplayer=action(panel,'mode multiplayer',text('多人游戏','Multiplayer'),()=>{
+        const profile=playable?{...index[id],local,saves:index.yuri.saves,onlineOrigin:index.yuri.onlineOrigin}:index[id]
+        const unavailable=error || modErrors[id] || (!profile?.saves?text('联机版本不可用。','Multiplayer build unavailable.'):
+          mods[id]?.packs.some(p=>p.enabled)?text('请先禁用模组再联机。','Disable mods to play online.'):'')
+        openLobby(id,settings.language,{
+          profile:unavailable?null:profile,startMatch,mountInternet,unavailable,
+          assist:!local && !index[id]?.installed
+        })
       },false)
-      lan.setAttribute('aria-haspopup','dialog')
-      if(!local && !index[id]?.installed) {
-        const online=action(panel,'mode online',text('网际大厅','Internet'),()=>{
-          if(mods[id]?.packs.some(p=>p.enabled)){
-            status.textContent=text('请先禁用模组再进入网际大厅。','Disable mods before joining an Internet room.')
-            return
-          }
-          openInternet(id,index[id],settings.language,startMatch)
-        },!!error||!!modErrors[id]||id==='mental-omega'||!index[id]?.saves)
-        online.setAttribute('aria-haspopup','dialog')
-      }
+      multiplayer.setAttribute('aria-haspopup','dialog')
       const extras=element('div','extras')
       if(!error && id!=='mental-omega' && mods[id]) {
         const count=mods[id].packs.filter(p=>p.enabled).length

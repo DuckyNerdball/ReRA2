@@ -27,7 +27,7 @@ const record=fields=>value=>{
 }
 const scope=record({mode:choice('lan','online'),session:token,revision:uint})
 const config=record({
-  game:choice('ra2','yuri'),build:hash,rules:hash,map:hash,
+  game:choice('ra2','yuri','mental-omega'),build:hash,rules:hash,map:hash,
   mods:array(record({id:token,digest:hash}),32),
   players:array(token,8,2),seed:uint,first:uint,delay:integer(60)
 })

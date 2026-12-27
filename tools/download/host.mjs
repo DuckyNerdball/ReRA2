@@ -16,8 +16,9 @@ function selectFolder(id) {
     input.onchange=()=>{
       const handles=[]
       for (const file of input.files) {
-        if (file.webkitRelativePath.split('/').length===2)
-          handles.push({name:file.name,kind:'file',getFile:async()=>file})
+        const path=file.webkitRelativePath.split('/').slice(1)
+        if(path.length===1 || id==='mental-omega')
+          handles.push({name:path.join('/'),kind:'file',getFile:async()=>file})
       }
       resolve(handles)
     }
@@ -52,7 +53,7 @@ selectFolder.remember=async(id,dir)=>{
 try {
   const index=await (await fetch('./versions.json')).json()
   const installations=new Installations(index)
-  for (const id of ['ra2','yuri']) {
+  for (const id of ['ra2','yuri','mental-omega']) {
     try {
       const dir=await handles(id)
       if (await dir?.queryPermission({mode:'read'})==='granted') await installations.select(id,dir)

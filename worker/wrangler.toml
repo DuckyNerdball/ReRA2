@@ -1,5 +1,7 @@
 name = "rera2-online"
 main = "online.mjs"
+workers_dev = true
+preview_urls = false
 compatibility_date = "2025-09-01"
 
 [[durable_objects.bindings]]
@@ -13,3 +15,6 @@ class_name = "Room"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Directory", "Room"]
+
+[vars]
+ONLINE_ORIGINS = "http://127.0.0.1:8940,http://localhost:8940,http://127.0.0.1:8941,http://localhost:8941,http://127.0.0.1:8943"

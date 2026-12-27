@@ -57,3 +57,34 @@ shared 模式使用站点实际模块并核对构建清单，不替换 Wasm。�
 同时到达第 41 步。窗口失焦时联机继续模拟，暂停音频并清空按键，单机仍暂停。
 两端的临时文件各自隔离，共用用户偏好。房间只支持固定地图与规则，暂不支持模组、
 MO、中途恢复或完整指令集。未验证跨设备、公网中继或结算。
+
+## Multiplayer 双端本机验证
+
+开启本机预览时，8940 网页和 8941 下载包分别使用独立的浏览器存储，连接同一个 8943 大厅。RA2 由下载版建房、网页加入，双方退出前均到达第 40 步。Yuri 由网页建房、下载版加入，双方到达第 41 步。测试覆盖选择安装目录、跨源列房、WebSocket 信令、准备、WebRTC 开局、模拟推进和主动退出。
+
+这台 Mac 的默认无头 Chrome 只枚举出 VPN 的虚拟接口，同机 ICE 探测没有回应。测试用 `TEST_RTC_LOOPBACK=1` 让隔离的 Chrome 使用模拟媒体设备并启用回环候选，仍由真实 WebRTC 传输命令。未改系统、日常浏览器或游戏的网络设置。结果只适用于本机，公网直连、TURN、跨设备与胜负结算待测。
+
+两端同机短局的 16 种组合全部通过。下表为主动退出前采样的模拟步数，每格按房主 / 客端排列。两端独立采样，最大差值为 1 步。
+
+| 房主 → 客端 | LAN RA2 | LAN Yuri | Internet RA2 | Internet Yuri |
+|---|---|---|---|---|
+| 网页 → 网页 | 40 / 40 | 42 / 42 | 43 / 42 | 40 / 40 |
+| 下载 → 网页 | 43 / 42 | 41 / 41 | 41 / 41 | 40 / 40 |
+| 网页 → 下载 | 43 / 42 | 43 / 43 | 42 / 42 | 42 / 42 |
+| 下载 → 下载 | 43 / 42 | 41 / 40 | 43 / 42 | 40 / 40 |
+
+### 复测方式
+
+在项目根目录运行。临时包使用空闲的回环端口，`--cross` 还需要 8941 空闲。默认先用常规 Chrome，遇到上述虚拟接口问题时才设置 `TEST_RTC_LOOPBACK=1`。
+
+```sh
+export NODE_PATH="$(npm root -g)/wrangler/node_modules"
+export TEST_STAGE=build/cloudflare/site
+export TEST_DOWNLOAD=build/benchmarks/f4-test-download
+python3.11 -B tools/download_build.py "$TEST_STAGE" "$TEST_DOWNLOAD" --online-origin http://127.0.0.1:18943
+node tests/internet.mjs --matrix
+node tests/internet.mjs --matrix --lan
+node tests/internet.mjs --cross
+```
+
+前两项使用两个同源子页面分别载入网页和下载包，覆盖两款游戏、两种网络模式、四种房主与客端组合。第三项从 8941 加载两个下载客户端，验证跨端口列房及信令。测试只连接本机临时服务，退出后释放端口。
