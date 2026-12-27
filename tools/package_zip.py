@@ -35,6 +35,7 @@ def package(engines, output):
     files['requirements.txt'] = b'zeroconf==0.148.0\nifaddr==0.2.0\n'
     files['lan.py'] = TOOLS/'lan.py'
     files['serve.py'] = TOOLS/'serve-stage.py'
+    files['LICENSE'] = ROOT/'LICENSE'
     files['licenses/RecompCore.txt'] = ROOT/'core/LICENSE'
     files['licenses/recomp-kit.txt'] = ROOT/'core/vendor/recomp-kit/LICENSE'
     files['licenses/license_ares.txt'] = ROOT/'generated/src/omega/main/license_ares.txt'

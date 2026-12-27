@@ -16,6 +16,9 @@ def smoke(archive):
     with TemporaryDirectory(prefix='ReRA2 test ') as tmp:
         root = Path(tmp)
         with ZipFile(archive) as z:
+            assert b'GNU AFFERO GENERAL PUBLIC LICENSE' in z.read('LICENSE')
+            for notice in ('RecompCore.txt', 'recomp-kit.txt', 'license_ares.txt'):
+                assert z.read('licenses/' + notice)
             assert z.getinfo('start.sh').external_attr >> 16 & 0o111
             assert b'\r\n' in z.read('start.bat')
             assert len(z.namelist()) == len(set(z.namelist()))

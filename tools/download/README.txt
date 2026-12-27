@@ -14,4 +14,9 @@ Choose a game and select its installed game folder when prompted.
 Press Ctrl+C in the terminal to stop. Export browser saves for safekeeping.
 For optional LAN discovery, install the packages in requirements.txt.
 
+ReRA2 is licensed under AGPL-3.0-only. See LICENSE for the full text.
+Source code for each release is available on its release page.
+https://github.com/MapleRecompile/ReRA2/releases
+Third-party components retain their respective licenses. See licenses/.
+
 This product includes software developed by the Ares Contributors.
