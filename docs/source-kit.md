@@ -31,7 +31,7 @@ MO 在自己的模块内编译尤里主程序和共享组件的初值。游戏�
 
 ## 桌面 ZIP
 
-在仓库根目录运行 `python3 tools/package_zip.py --engines ../source-wasm`。脚本按文件清单把五个引擎、校验文件、网页界面、游戏安装目录索引和启动脚本打入 build/ReRA2-wasm.zip。profiles/desktop 只提供界面素材和安装清单。用户选择本地资源目录后即可开始游戏。GitHub Actions 只生成桌面 ZIP。
+在仓库根目录运行 `python3 tools/package_zip.py --engines ../source-wasm`。脚本按文件清单把五个引擎、校验文件、网页界面、游戏安装目录索引和启动脚本打入 build/ReRA2-wasm.zip。profiles/desktop 只提供界面素材和安装清单。用户选择本地资源目录后即可开始游戏。推送到 main 后，GitHub Actions 会在 Linux 和 Windows 上验证同一个桌面 ZIP，再将它和 SHA-256 校验文件发布到 GitHub Releases。
 
 ## 可选的本地完整站点
 

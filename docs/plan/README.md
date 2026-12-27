@@ -18,6 +18,7 @@
 
 - 公开维护 generated/ 和 core/ 中的生成源码和运行库，按固定版本工具链构建五个 Wasm。
 - 每次 push、PR 或手动触发时，检查源包和 AOT，编译、校验程序初值，打包 ReRA2-wasm.zip。在 Linux 上测试 start.sh，在 Windows 上测试 start.bat。
+- 仅在推送到 main 且两项测试都通过后，将同一份 ZIP 和 SHA-256 校验文件发布到 GitHub Releases。标签采用 `build-运行编号-尝试次数`，发布前检查提交仍是 main 最新版本。
 - 复用网页界面，安装目录由用户自行选择。工作流不部署网站，不打包游戏安装文件、战役影片或存档。
 
 ## 联机入口

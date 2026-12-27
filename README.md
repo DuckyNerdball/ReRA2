@@ -2,7 +2,9 @@
 
 ## 下载并运行
 
-从 [GitHub Actions](https://github.com/MapleRecompile/ReRA2/actions/workflows/build.yml) 选择成功的运行，下载并完整解压 `ReRA2-wasm.zip`。准备 Python 3.11+ 和 Chrome 或 Edge。Windows 双击 `start.bat`，macOS 或 Linux 在解压目录运行 `sh start.sh`。
+下载并完整解压 [ReRA2-wasm.zip](https://github.com/MapleRecompile/ReRA2/releases/latest/download/ReRA2-wasm.zip)。[最新发布页](https://github.com/MapleRecompile/ReRA2/releases/latest)同时提供 SHA-256 校验文件。
+
+准备 Python 3.11+ 和 Chrome 或 Edge。Windows 双击 `start.bat`，macOS 或 Linux 在解压目录运行 `sh start.sh`。
 
 启动脚本会打开 [本机游戏页面](http://127.0.0.1:8941/)。选择游戏后按提示提供自己的安装目录。游戏数据包、战役影片和用户存档均不随 ZIP 提供。保留终端窗口，按 Ctrl+C 结束。可选的局域网自动发现依赖列在包内 requirements.txt。
 

@@ -13,6 +13,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -39,10 +41,13 @@ jobs:
           python -B tools/source_build.py build/engines -j 4
           node tools/verify_static.mjs build/engines
       - name: Package and test start.sh
+        id: package
         run: |
           python -B tools/package_zip.py
           python -B tests/portable.py build/ReRA2-wasm.zip
-          sha256sum build/ReRA2-wasm.zip >> "$GITHUB_STEP_SUMMARY"
+          digest=$(sha256sum build/ReRA2-wasm.zip | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "$digest  ReRA2-wasm.zip" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: build/ReRA2-wasm.zip
@@ -68,4 +73,47 @@ jobs:
           path: build
           skip-decompress: true
       - name: Test start.bat
-        run: python -B tests/portable.py build/ReRA2-wasm.zip
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if ((Get-FileHash build/ReRA2-wasm.zip -Algorithm SHA256).Hash -ne $env:EXPECTED) {
+            throw 'The downloaded ZIP differs from the Linux build'
+          }
+          python -B tests/portable.py build/ReRA2-wasm.zip
+
+  release:
+    needs: [build, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: rera2-release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ReRA2-wasm.zip
+          skip-decompress: true
+      - name: Verify the tested ZIP and prepare its checksum
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "$EXPECTED  ReRA2-wasm.zip" > ReRA2-wasm.zip.sha256
+          sha256sum --check ReRA2-wasm.zip.sha256
+      - name: Publish the latest verified main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main commit"
+            exit 0
+          fi
+          tag="build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" ReRA2-wasm.zip ReRA2-wasm.zip.sha256 \
+            --target "$GITHUB_SHA" --latest \
+            --title "ReRA2 — Build $(TZ=Asia/Shanghai date +%Y.%m.%d)" \
+            --notes "Extract **ReRA2-wasm.zip**. With Python 3.11+ installed, run **start.bat** on Windows or **sh start.sh** on macOS and Linux. Open the game in Chrome or Edge and select your local game installation folder. Game data is separate. [Setup guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md)."
