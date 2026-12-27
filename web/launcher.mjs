@@ -126,7 +126,13 @@ export async function launch({id,index,store,installations,signal,run,options,co
     signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
   })
   const resources = localMO ? installations.mount('mental-omega',signal) : installations ? installations.mount(id,signal) :
-    rangeMounts(config.menu,store,readRange,prefetch)
+    rangeMounts(config.menu,store,readRange,prefetch || !!omega)
+  if(omega && !prefetch && !installations && campaign?.kind==='new' && !navigator.connection?.saveData &&
+      !(navigator.deviceMemory<8)){
+    import('./omega-runtime.mjs').then(({omegaWorkingSet})=>
+      warmCampaign(config.menu,resources,omegaWorkingSet(config.menu.blockSize),signal)
+    ).catch(()=>{}) // Demand reads still validate every block.
+  }
   if (prefetch) {
     const url=new URL('campaign/'+campaign.mission+'.json',new URL(profile.config,document.baseURI))
     request(url,signal).then(r=>r.json()).then(scene=>{

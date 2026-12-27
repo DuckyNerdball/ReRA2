@@ -41,6 +41,8 @@ This product includes software developed by the Ares Contributors.
 python3 tools/source_build.py ../source-wasm --target omega -j 5
 ```
 
+MO 使用 640 MiB 静态客机内存、常用代码块快速分派和固定目标尾调用。浏览器需支持 WebAssembly 尾调用和 SIMD。直接跳转与普通分派共用每片 8192 个代码块的预算。
+
 组装命令不变。会校验扩展模块、初始化数据、许可、资源索引和各资源文件。
 此模块仅供本机，普通下载包和 Cloudflare 导出都不包含它。扩展只覆盖已翻译的执行路径。
 MO 的源码和资源需同时匹配本机版本，开发模式不会忽略扩展校验失败。
@@ -59,7 +61,7 @@ python3 tools/serve-stage.py ../dev-site --port 8945
 
 RA2 主程序默认优化步兵寻路查询和音频解码循环。开发版可分别使用 `--no-path-queries` 和 `--no-audio-loops` 关闭它们以对照性能。单位引用扫描仍需显式启用 `--reference-scans`。这三个开关只适用于 RA2 主程序开发构建。尤里主程序开发版可另加 `--pixel-loops`，在六组像素循环内使用局部寄存器副本。
 RA2 开发版可用 `--path-lookahead` 测试连续执行移动成本查询，需保留寻路查询优化。当前万人回放中没有明确收益，默认关闭。
-RA2 和尤里主程序默认对符合条件的 REP MOVS 和 REP STOS 启用 Wasm 批量复制和填充。启动器与 MO 保持原实现。使用 `--development --scalar-strings` 可对比逐项版本，使用 `--development --target omega --bulk-strings` 可在 MO 上单独试验。
+RA2、尤里和 MO 主程序默认对符合条件的 REP MOVS 和 REP STOS 启用 Wasm 批量复制和填充。启动器保持原实现。使用 `--development --scalar-strings` 可对比逐项版本。
 
 默认构建要求浏览器支持 Wasm SIMD。两个主程序各自实现 RGB565 像素比较和转换，
 每个主程序为画面预留约 11.9 MiB 缓冲区。只有当前游戏的主程序和启动器需要加载。

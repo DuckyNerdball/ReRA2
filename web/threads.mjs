@@ -50,8 +50,11 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     }
     t.poll.objects=objects
   }
-  async function schedule(force=false) {
+  function schedule(force=false) {
     if (!force && !current.poll && current.exit===undefined && ++current.ticks<32) return
+    return rotate()
+  }
+  async function rotate() {
     const at=threads.indexOf(current)
     for (;;) {
       let deadline=Infinity

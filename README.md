@@ -70,7 +70,7 @@ build/lan-venv/bin/python tools/package_download.py build/download build/ReRA2.a
 
 ## 本地独立 Wasm 验证包
 
-本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包复用尤里主菜单的本地静音动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 和尤里主程序默认启用 Wasm 批量复制与填充。RA2 主程序启用绘制、读档排序和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
+本机交付目录为 `build/local-standalone`，仅供本机验证，未纳入 Git。两个版本均从本地输入翻译为 C++ 再编译为 Wasm。运行时用网页宿主实现所需的 Win32、DirectDraw 和存储接口，不加载原版 DLL。网页仍需要数据文件、启动模块和游戏资源。当前包分别使用 RA2 和尤里各自的本地无声主菜单动画，并包含盟军第一关的过场和雷达视频。每个版本共用一个主程序和一个启动器，合计 4 个 Wasm。RA2 和尤里主程序默认启用 Wasm 批量复制与填充。RA2 主程序启用绘制、读档排序和大规模部队调度优化，尤里主程序启用静态内存、地址索引和像素循环优化。
 
 ```sh
 node tools/audit-stage.mjs build/local-standalone --all-openings --offline
@@ -96,17 +96,21 @@ python3 tools/serve-stage.py build/local-standalone --port 8940
 下方命令用于重建旧版基础资源树，不含四模块发布配置。原构建抽测 RA2 三关和 Yuri 两关，另 35 关沿用旧版菜单记录。`--all-choices` 只核对菜单完整性，`--all-openings` 仍要求每关都在当前版本验证。保留原始构建 `build/final-ra2` 和 `build/next-yuri`。启动模块和主程序的源码分别在各包的 `launcher/src` 和 `src` 下。复现时使用下方工具链，先复制到新目录，避免覆盖已验证模块。资源树单独生成。
 
 ```sh
+python3 tools/menu_clip.py build/drag-ra2 build/menu-ra2.webm
+python3 tools/menu_clip.py build/drag-yuri build/menu-yuri.webm
 python3 tools/stage.py build/recheck build/drag-ra2 build/drag-yuri --release local1 \
   --evidence reports/D2/final.jsonl --evidence reports/D2/direct.jsonl \
   --evidence reports/D2/drag.jsonl --traces build/drag-logs \
   --ra2-callback-base build/final-ra2 --yuri-base build/next-yuri \
-  --previews build/map-previews --menu-clip build/menu-yuri.webm \
+  --previews build/map-previews --ra2-menu-clip build/menu-ra2.webm --menu-clip build/menu-yuri.webm \
   --mo-dirs ~/Downloads/MentalOmega330Mod ~/Downloads/MentalOmega336Patch
 ```
 
+在已组装的本机站点运行 `node tests/menu-radar.mjs`，检查两个版本的菜单动画和返回清理。没有选配短片时显示对应封面，系统开启减少动态效果时保留静止帧。
+
 ## Cloudflare 专用包
 
-Cloudflare 版不包含战役开场、过场和右上角通讯影片。保留文字简报、原版任务脚本及尤里主菜单动画。
+Cloudflare 版不包含战役开场、过场和右上角通讯影片。保留文字简报、原版任务脚本及原版和尤里的无声主菜单动画。
 本机 `build/local-standalone` 和 `build/source-site` 继续使用完整媒体。它们的对象清单包含影片包，请勿用于 R2 上传。
 
 从已验证的四模块站点导出到新目录。导出工具只复制资源目录中核准的非影片对象，

@@ -28,6 +28,25 @@ if(process.argv.includes('--attach')){
   host.put(x.stack(),0x20500)
   assert.equal(x.run(0),0x20500,'Foehn conditional resume')
   assert.equal(x.stack(),stack)
+  // The two renderer banks at 0x846840 share slots. An empty span
+  // exercises each indirect entry without reading any art or palette.
+  const span=stack-1024
+  host.mem.fill(0,span,span+64)
+  for(const pc of [0x756dd0,0x756f80,0x757120,0x757360,0x7575a0,0x757790,
+                   0x757980,0x757bf0,0x757e70,0x758030,0x7581f0,0x758430]){
+    x.enterGuest(pc,2)
+    host.put(x.stack(),0x20500)
+    host.put(x.stack()+4,span)
+    assert.equal(x.run(0),0x20500,'renderer '+pc.toString(16))
+    x.reply(0,0) // caller pops the span argument
+    assert.equal(x.stack(),stack)
+  }
+  for(const pc of [0x40d260,0x50ff40,0x6f25d0]){
+    x.enterGuest(pc,1)
+    host.put(x.stack(),0x20500)
+    assert.equal(x.run(0),0x20500,'destructor '+pc.toString(16))
+    assert.equal(x.stack(),stack)
+  }
   x.attach(meta.entry,meta.base)
   for(let i=0;i<100000;i++){
     const pc=x.run(i)

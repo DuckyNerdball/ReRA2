@@ -5,7 +5,7 @@ import json
 import re
 import shutil
 from tempfile import TemporaryDirectory
-from startup import blocks, load, pefile, translate_block, SimpleNamespace
+from startup import YURI_DESTRUCTORS, YURI_RENDERERS, blocks, load, pefile, translate_block, SimpleNamespace
 
 def link(main,ares,out):
     if out.exists():raise FileExistsError(out)
@@ -19,7 +19,7 @@ def link(main,ares,out):
     with pefile.PE(data=blob,fast_load=True) as pe:
         code=[(image.base+s.VirtualAddress,image.base+s.VirtualAddress+s.Misc_VirtualSize)
               for s in pe.sections if s.Characteristics & 0x20000000]
-    callbacks=set(sites)
+    callbacks=set(sites).union(YURI_RENDERERS, YURI_DESTRUCTORS)
     # Ares may compute its resume PC from the site plus displaced length.
     # Only accept whole instructions. Some sites always redirect elsewhere.
     for pc,size,_,_ in rows:

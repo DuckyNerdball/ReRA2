@@ -4,7 +4,47 @@ import {openAsBlob} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
-import {omegaContent} from '../web/omega-content.mjs'
+import {omegaContent,archiveReader} from '../web/omega-content.mjs'
+import {omegaWorkingSet} from '../web/omega-runtime.mjs'
+
+// Hints must fit the reader's upper bound and never cross block layouts.
+{
+  const block=262144
+  assert.deepEqual(omegaWorkingSet(65536).ranges,[])
+  let total=0
+  const ends=new Map()
+  for(const [digest,offset,size] of omegaWorkingSet(block).ranges){
+    assert.match(digest,/^[a-f0-9]{64}$/)
+    assert.ok(offset>=(ends.get(digest)??0))
+    assert.ok(offset%block===0 && size>0 && size%block===0)
+    total+=size
+    ends.set(digest,offset+size)
+  }
+  assert.ok(total>0 && total<=64*1024*1024)
+}
+
+// A repeated range, including reads spanning two pages, must stay immutable.
+{
+  const abort=new AbortController(), pageSize=128*1024
+  const data=Uint8Array.from({length:pageSize*3+53},(_,i)=>i%251)
+  let reads=0
+  class Archive extends Blob {
+    slice(...args){ reads++; return super.slice(...args) }
+  }
+  const file=archiveReader(abort.signal)('a.mix',new Archive([data]))
+  const start=pageSize-1,stop=pageSize+32
+  const read=async(a,b)=>new Uint8Array(await file.slice(a,b).arrayBuffer())
+  const [left,right]=await Promise.all([read(start,stop),read(start,stop)])
+  left.fill(0)
+  assert.deepEqual(right,data.slice(start,stop))
+  assert.deepEqual(await read(start,stop),right)
+  assert.equal(reads,2)
+  assert.deepEqual(await read(data.length-1,data.length+100),data.slice(-1))
+  assert.deepEqual(await read(data.length+100,data.length+110),new Uint8Array())
+  assert.deepEqual(await read(0,data.length),data)
+  abort.abort()
+  await assert.rejects(read(start,stop),{name:'AbortError'})
+}
 
 const [base=join(homedir(),'Downloads/MentalOmega330Mod'),patch=join(homedir(),'Downloads/MentalOmega336Patch'),
   fixture='build/drag-yuri']=process.argv.slice(2).filter(v=>v!=='--all-maps')

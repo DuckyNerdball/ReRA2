@@ -58,6 +58,33 @@ await host.invoke('DDS!24')
 assert.deepEqual(selected,[0,1,0,1,0])
 assert.equal(replies.length,33)
 
+// MO immediate calls complete synchronously until the scheduler rotates.
+host.put(x.stack()+4,address)
+host.put(address+8,0)
+assert.equal(host.invokeFast('kernel32.dll!EnterCriticalSection'),undefined)
+assert.equal(host.get(address+8),1)
+assert.equal(host.invokeFast('kernel32.dll!LeaveCriticalSection'),undefined)
+assert.equal(host.get(address+8),0)
+for(let i=2;i<31;i++)assert.equal(host.invokeFast('DDS!24'),undefined)
+const turn=host.invokeFast('DDS!24')
+assert.ok(turn instanceof Promise)
+await turn
+assert.equal(selected.at(-1),1)
+host.put(address+8,1)
+host.put(address+12,1)
+const blocked=host.invokeFast('kernel32.dll!EnterCriticalSection')
+assert.ok(blocked instanceof Promise)
+await blocked
+assert.equal(selected.at(-1),0)
+assert.equal(host.get(address+8),1)
+await host.invokeFast('kernel32.dll!LeaveCriticalSection')
+await host.invokeFast(slice)
+assert.equal(selected.at(-1),1)
+await host.invokeFast('kernel32.dll!EnterCriticalSection')
+assert.equal(host.get(address+12),2)
+await host.invokeFast('kernel32.dll!LeaveCriticalSection')
+await host.invokeFast(slice)
+
 // Optional import-only measurement. Exclude thread setup and array growth.
 if (process.env.MEASURE_SURFACE) {
   let calls=0,rotations=0

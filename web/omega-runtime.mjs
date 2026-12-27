@@ -34,6 +34,36 @@ export async function attachOmega(x,host,meta,{extension,data},now){
   throw Error('Ares initialization did not finish')
 }
 
+// Contiguous 256 KiB runs observed during the AREDDAWN launch. Only
+// prefetch matching immutable retail archives through the verified reader.
+// The 60.5 MiB working set fits within warmCampaign's 64 MiB ceiling.
+const sharedPages = [
+  // ra2.mix
+  ['896a8b64f9f1bb8ad5e0bc64fc0b8ea8c84112494761ea1a43478d10c5ef9914', [
+    [0,4],[8,18],[20,23],[44,45],[53,54],[60,62],[172,173],[179,180],
+    [194,195],[204,205],[211,212],[450,451],[475,476],[680,681],[744,746],[750,751],
+    [998,999],[1010,1012],[1020,1021],[1028,1032],[1034,1037],[1039,1041],[1045,1046],[1049,1053],
+  ]],
+  // ra2md.mix
+  ['69d886defad9114dd440a013b364c8c004e369b5221d1889957b49d00058559d', [
+    [0,1],[20,21],[23,24],[29,30],[41,42],[113,115],[213,218],[224,232],
+    [234,235],[237,238],[464,467],[470,476],[482,483],[485,496],[498,501],[533,536],
+    [541,555],[559,563],[565,571],[573,581],[584,585],[587,588],[608,619],[625,627],
+    [633,646],[652,657],[662,667],[680,681],[686,689],[762,766],[771,773],
+  ]],
+  // langmd.mix
+  ['a7962ebad4bc7bfdadeb9e8800cdb5d159972f04c755865624029fae67e44789', [
+    [6,7],[164,165],[177,178],[181,182],
+  ]],
+]
+
+export function omegaWorkingSet(blockSize) {
+  if(blockSize!==262144)return {ranges:[]}
+  const ranges=sharedPages.flatMap(([digest,runs])=>runs.map(([first,last])=>
+    [digest,first*blockSize,(last-first+1)*blockSize]))
+  return {ranges}
+}
+
 // Only enabled for a separately staged local profile. Keep the original
 // launcher filesystem separate from the MO game and its writable overlay.
 export async function prepareOmega(yuri,choice,store,signal,installed){

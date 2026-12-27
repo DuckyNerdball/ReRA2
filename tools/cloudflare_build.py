@@ -54,9 +54,10 @@ def prepare(source, output):
         code = modules[game].parent
         binaries.update(code/name for name in ('pe.bin','launcher/pe.bin','server.bin'))
         if 'menuClip' in profile:
-            if game != 'yuri' or relative(profile['menuClip']) != Path('menu-yuri.bin'):
+            clip = Path(f'menu-{game}.bin')
+            if relative(profile['menuClip']) != clip:
                 raise ValueError('unrecognized menu animation')
-            binaries.add(Path('menu-yuri.bin'))
+            binaries.add(clip)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:

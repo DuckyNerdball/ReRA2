@@ -35,6 +35,10 @@ def check(source, output):
         original.pop('briefingMedia', None)
         config = read(site/after[game]['config'])
         assert config == original
+        if 'menuClip' in config:
+            clip = f'menu-{game}.bin'
+            assert config['menuClip'] == './' + clip
+            assert digest(source/clip) == digest(site/clip)
         assert before[game]['briefings'] == after[game]['briefings']
         expected.update(m['digest'] for m in original['menu']['mounts'])
     inventory = read(output/'inventory.json')

@@ -176,8 +176,6 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       for (const [p,cell] of live) if (cell.heap===arg(0)) release(p)
       return x.reply(1,1)
     }
-    case 'kernel32.dll!GetLastError': return x.reply(t.error,0)
-    case 'kernel32.dll!SetLastError': t.error=arg(0); return x.reply(0,1)
     case 'kernel32.dll!VirtualFree': {
       const p=arg(0), size=arg(1), type=arg(2)
       if (type===0x8000 && !size && regions.has(p)) {
@@ -885,6 +883,10 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       put(player+0x63,localPlayer.team)
       localPlayer=null
     }
+    if(!immediate(name))await invoke(name)
+    await pool.schedule(name==='host!slice')
+  }
+  function immediate(name) {
     // These synchronous imports dominate surface polling. Keep the same
     // validation, stdcall reply and thread quantum without nested promises.
     if (name==='DDS!24') {
@@ -894,10 +896,26 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       const address=arg(0)
       put(address,get(address)+(name.endsWith('Increment')?1:-1))
       x.reply(get(address),1)
-    } else await invoke(name)
-    await pool.schedule(name==='host!slice')
+    } else if (name==='kernel32.dll!EnterCriticalSection' || name==='kernel32.dll!LeaveCriticalSection' ||
+               name==='kernel32.dll!TlsGetValue') {
+      pool.dispatch(name.slice(13))
+    } else if(name==='kernel32.dll!GetLastError') {
+      x.reply(pool.current.error,0)
+    } else if(name==='kernel32.dll!SetLastError') {
+      pool.current.error=arg(0)
+      x.reply(0,1)
+    } else return false
+    return true
   }
-  return {pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {
+  // The MO main loop can consume synchronous imports without creating a
+  // microtask per lock. A contended lock always goes through the scheduler.
+  function invokeFast(name) {
+    if(session.foreground || localPlayer)return dispatch(name)
+    if(name==='host!slice')return pool.schedule(true)
+    if(immediate(name))return pool.schedule()
+    return dispatch(name)
+  }
+  return {invokeFast,pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {
     // Slices have no guest reply. Keep the normal path for focus and player registration.
     if (name==='host!slice' && !session.foreground && !localPlayer) return pool.schedule(true)
     return dispatch(name)

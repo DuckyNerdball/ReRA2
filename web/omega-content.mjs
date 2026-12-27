@@ -184,6 +184,43 @@ async function skirmish(data,modes,options,map,mode,choice,speed,signal){
   return {mounts:[['spawnmap.ini',mergeMap(raw,overrides)],['spawn.ini',ini(rows)]],effective}
 }
 
+// The engine opens the same archive under two names, with independent
+// handles. Share immutable pages across seeks instead of sending each small
+// read through the browser's Blob IPC. Network range mounts already cache.
+export function archiveReader(signal) {
+  const pages=new Map(), block=128*1024
+  // One LRU across archives and handles. Keep a smaller budget on phones.
+  const limit=(globalThis.navigator?.deviceMemory<8 ? 96 : 192)*1024*1024/block
+  return (name,file)=>{
+    if(!name.endsWith('.mix') || !(file instanceof Blob))return file
+    function page(at){
+      const id=name+'/'+at
+      let job=pages.get(id)
+      if(job)pages.delete(id)
+      else job=file.slice(at,at+block).arrayBuffer().then(bytes=>new Uint8Array(bytes))
+      pages.set(id,job)
+      if(pages.size>limit)pages.delete(pages.keys().next().value)
+      return job
+    }
+    return {size:file.size,slice(start=0,end=file.size){
+      const stop=Math.min(end,file.size)
+      if(stop-start>block*2)return file.slice(start,stop)
+      return {size:Math.max(0,stop-start),async arrayBuffer(){
+        signal?.throwIfAborted()
+        const bytes=new Uint8Array(this.size)
+        for(let pos=start;pos<stop;){
+          const at=pos-pos%block
+          const part=await page(at)
+          if(part.length!==Math.min(block,file.size-at))throw Error('Incomplete MO archive')
+          bytes.set(part.subarray(pos-at,stop-at),pos-start)
+          pos=at+block
+        }
+        return bytes.buffer
+      }}
+    }}
+  }
+}
+
 export async function omegaContent({base,patch,yuri,signal,merged=false}){
   const [original,update,retail]=await Promise.all([
     collect(base,signal),collect(patch,signal),collect(yuri,signal,true)])
@@ -191,9 +228,12 @@ export async function omegaContent({base,patch,yuri,signal,merged=false}){
   if((!merged && (await parse(original,'version')).get('DTA')?.Version!=='MO 3.3.0')||
      (await parse(update,'version')).get('DTA')?.Version!=='3.3.6')throw Error('Expected MO 3.3.0 and 3.3.6 patch')
   const data=new Map([...original,...update])
-  const mounts=[]
-  for(const path of inherited)mounts.push([path,await read(retail,path,signal)])
-  for(const path of archives)mounts.push([path,await read(['expandmo97.mix','expandmo99.mix'].includes(path)?update:data,path,signal)])
+  const cached=archiveReader(signal)
+  const mounts=await Promise.all([...inherited,...archives].map(async path=>{
+    const source=inherited.includes(path)?retail:['expandmo97.mix','expandmo99.mix'].includes(path)?update:data
+    const file=await read(source,path,signal)
+    return [path,source===retail?file:cached(path,file)]
+  }))
   for(const [name,file] of [...mounts]){
     if(archives.includes(name))mounts.push([name.replace("mo","md"),file])
   }

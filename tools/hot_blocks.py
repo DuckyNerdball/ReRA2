@@ -144,6 +144,37 @@ YURI_HOT = {pc for loop in PIXEL_LOOPS for pc in loop} | {
 }
 
 
+# Sampled on MO 3.3.6 AREDDAWN during initialization and in the field.
+# Route the original blocks through hot dispatch. Never inline a callback
+# bridge, its private alias, or a program entry intercepted by the launcher.
+OMEGA_RANGES = (
+    (0x6cbca0,0x6cbd09), (0x6cbe9d,0x6cbe9e),
+    (0x4bbb4e,0x4bbbfc), (0x7c8d20,0x7c8d73), (0x7c8deb,0x7c8df0),
+    (0x3164910,0x316499a), (0x3164c10,0x3164c47), (0x3164d7c,0x3164da5),
+    (0x7de3c0,0x7de400), (0x55be87,0x55beab), (0x6551de,0x6551f5),
+    (0x4e0563,0x4e0574), (0x44e924,0x44ea80), (0x47f226,0x47f250),
+    (0x437889,0x437970), (0x69e580,0x69e5c0), (0x69e7e0,0x69e829),
+    (0x6d981a,0x6d9a40), (0x71d238,0x71d290), (0x40acd0,0x40ad60),
+)
+
+
+# Common path across an empty diagonal in the tactical view.
+# Each branch and return is checked against the original next PC.
+OMEGA_DIAGONAL = (
+    0x6d7a1e,0x568300,0x56831a,0x568324,0x56832a,0x568337,0x6d7a2d,
+    0x6d7a35,0x5657a0,0x5657b4,0x5657bb,0x5657d5,0x6d7a44,
+    0x485020,0x5fdd20,0x5fddd5,0x48502b,0x485030,0x6d7a4d,0x6d7bb8,
+)
+
+
+def omega_blocks(parts):
+    pcs = set().union(*parts.values())
+    selected = {pc for pc in pcs if any(start <= pc < end for start,end in OMEGA_RANGES)}
+    if pcs.issuperset(OMEGA_DIAGONAL):
+        selected.update(OMEGA_DIAGONAL)
+    return {pc for pc in selected | YURI_HOT if pc+0x5000000 not in pcs}
+
+
 def replace_once(text, before, after):
     if text.count(before)!=1:
         raise ValueError('unexpected translation template: '+before)
@@ -320,6 +351,17 @@ SCAN_BLOCKS = (0x6d2ed0,0x6d2ed4,0x6d2ed6,0x4ce273,0x4ce277)
 SCAN_DIGEST = 'f66fcf55aefa6495967c2ae75c3808b0ec68a52effc5eaf412f5f13b39eb45a8'
 
 
+# Skip only unsuccessful probes, leaving a real CMP for the flags and exit.
+FIND_PREFIX = """
+        while(i<=8189 && cpu.r[0]+1u<cpu.r[2] && cpu.r[0]<0x7fffffffu &&
+              cpu.r[2]<=0x7fffffffu && rd32(cpu.r[1])!=cpu.r[6]){
+            ++cpu.r[0]; cpu.r[1]+=4; i+=2;
+        }
+"""
+OMEGA_FIND = (0x4e0563,0x4e0567)
+OMEGA_FIND_DIGEST = 'c346098a4299fcf00656a6126a76f2cfcc8b6a13eb41bceaedfbf0cf41e502b4'
+
+
 def reference_scans(bodies):
     if not set(SCAN_BLOCKS) <= bodies.keys():
         return {}
@@ -336,12 +378,7 @@ def reference_scans(bodies):
             cpu.r[0]+=4; --cpu.r[1]; i+=2;
         }
 """,
-        0x4ce273: """
-        while(i<=8189 && cpu.r[0]+1u<cpu.r[2] && cpu.r[0]<0x7fffffffu &&
-              cpu.r[2]<=0x7fffffffu && rd32(cpu.r[1])!=cpu.r[6]){
-            ++cpu.r[0]; cpu.r[1]+=4; i+=2;
-        }
-"""
+        0x4ce273: FIND_PREFIX,
     }
 
 
@@ -611,6 +648,26 @@ PIXEL_PCS = frozenset(pc for loop in PIXEL_LOOPS for pc in loop)
 PIXEL_DIGEST = '3b08842f20fe03ec29c74be9c61feb213297f3924dbbe2347519d2605839e27c'
 
 
+# One byte per index, transparent zero. The translated ADD at the next
+# iteration overwrites arithmetic flags. Leave that iteration to the normal
+# path, even at the slice boundary. Only use under the pixel digest guard.
+OMEGA_PALETTE = """
+        while (i<=8188 && cpu.r[1]>1 && cpu.r[0]<256) {
+            uint32_t index=rd8(cpu.r[6]++);
+            cpu.r[7]+=2;
+            cpu.r[0]=index;
+            if(index) {
+                uint16_t color=rd16(cpu.r[3]+2*index);
+                cpu.r[2]=(cpu.r[2]&0xffff0000u)|color;
+                wr16(cpu.r[7],color);
+                ++i;
+            }
+            --cpu.r[1];
+            i+=2;
+        }
+"""
+
+
 def pixel_cases(loop, outgoing, pixels=False):
     # Reserve a conservative upper bound once per pixel. Keep all original
     # block bodies, including guest arithmetic flags, reads and stores.
@@ -639,7 +696,58 @@ def pixel_cases(loop, outgoing, pixels=False):
     return lines + ['--i; continue;', '}']
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False, lookahead=False):
+# The common terrain lookup and sprite bounds paths have short, predictable
+# returns. Use the translated bodies, including their stack and flag effects.
+# A different successor simply resumes at the guest PC already written.
+OMEGA_CALLS = (
+    (0x568300,0x56831a,0x568324,0x56832a,0x568337),
+    (0x5657a0,0x5657b4,0x5657bb,0x5657d5),
+    (0x69e7e0,0x69e580,0x69e591,0x69e7e5,0x69e7e9,0x69e7f5,0x69e800),
+)
+
+
+def omega_call(trace):
+    lines = [f'void follow_{trace[0]:08x}(X86 *c) {{']
+    for pc in trace:
+        lines.extend([f'if (c->eip != {pc}u) return;',
+                      f'--moBudget; moLast={pc}u; hot_{pc:08x}(c);'])
+    return '\n'.join(lines+['}'])
+
+
+def chain_transfers(text, targets, calls=()):
+    """Link constant guest branches without growing the host stack.
+
+    The helper has already set EIP. On budget exhaustion the ordinary return
+    leaves that destination pending for the next slice. A direct call may
+    also be linked because the guest return PC is already on its own stack.
+    """
+    declarations = set()
+    def direct(match):
+        target = int(match[1], 16)
+        if target not in targets:
+            return match[0]
+        declarations.add(target)
+        return (match[0] + f' if (moBudget > 0) {{ --moBudget; moLast = {target}u; '
+                f'[[clang::musttail]] return fn_{target:08x}(c); }}')
+
+    pattern = (r'recomp_(?:jump|call)\(c, 0x([a-f0-9]+)u\);'
+               r'(?=\s*(?:return;|if \(c->eip != 0x[a-f0-9]+u\) return;))')
+    body = re.sub(pattern, direct, text)
+    prototypes = 'extern unsigned moBudget,moLast;\n'
+    for trace in calls:
+        target = trace[0]
+        site = f'recomp_call(c, 0x{target:x}u);'
+        if site in body:
+            # A translated call already checks the return PC before continuing.
+            # Charge each callee block and retain its actual PC on early exit.
+            guard = re.escape(site) + r'(?=\s*if \(c->eip != 0x[a-f0-9]+u\) return;)'
+            body = re.sub(guard, site+f' if (moBudget >= {len(trace)}) follow_{target:08x}(c);', body)
+            prototypes += f'void follow_{target:08x}(X86*);\n'
+    prototypes += ''.join(f'void fn_{pc:08x}(X86*);\n' for pc in sorted(declarations))
+    return replace_once(body, '#include "x86.h"', '#include "x86.h"\n' + prototypes)
+
+
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False, lookahead=False, chains=None):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -658,7 +766,10 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if not AUDIO_PCS.issubset(set().union(*parts.values())):
             raise ValueError('incomplete RA2 audio loop')
         hot = hot | AUDIO_PCS
+    calls = tuple(t for t in OMEGA_CALLS if chains is not None and hot.issuperset(t))
     loops = PIXEL_LOOPS
+    if chains is not None:
+        loops += ((0x47f226,0x47f233,0x47f236), (0x4e0563,0x4e0567))
     if hot.issuperset(HOT | ARMY_HOT):
         available = set().union(*parts.values())
         rows = tuple(loop for loop in RA2_PIXEL_LOOPS if available.issuperset(loop))
@@ -674,16 +785,21 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     guarded = {}
     for name, pcs in parts.items():
         text = (src/name).read_text()
-        (work/name).write_text(replace_once(text,'#include <setjmp.h>', '\n'.join(helpers)))
+        # The Ares callback bridge has no translated blocks or jump macros.
+        if name == 'extension.cpp':
+            (work/name).write_text(text)
+            continue
+        unit = replace_once(text,'#include <setjmp.h>', '\n'.join(helpers))
+        (work/name).write_text(chain_transfers(unit, chains, calls) if chains is not None else unit)
         for pc in sorted(hot.intersection(pcs)):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
+            if (chains is not None and pc in OMEGA_FIND) or (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
-            for trace in traces:
+            for trace in (*traces, *calls):
                 if pc == trace[0] and hot.issuperset(trace):
                     cases.extend(trace_cases(trace))
             for loop in loops:
@@ -701,6 +817,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.append('continue;')
     if len(functions)!=len(hot) or 'for (int i=0; i<8192; ++i)' not in main:
         raise ValueError('incompatible build or dispatch budget')
+    functions.extend(omega_call(t) for t in calls)
     if pixels:
         source = ''.join(guarded.get(pc, '') for pc in sorted(PIXEL_PCS))
         if sha256(source.encode()).hexdigest() != PIXEL_DIGEST:
@@ -708,7 +825,15 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     if not hot:
         (work/'main.cpp').write_text(main)
         return
-    cases = ['\n'.join(pixel_cases(case, outgoing, pixels)) if isinstance(case, tuple) else case for case in cases]
+    cases = ['\n'.join(pixel_cases(case, outgoing, pixels and case in PIXEL_LOOPS)) if isinstance(case, tuple) else case for case in cases]
+    if chains is not None:
+        if pixels and 0x4912da in hot:
+            head = 0x4912da
+            cases.insert(cases.index(f'case {head}: L{head}:')+1, OMEGA_PALETTE)
+        source = ''.join(guarded.get(pc, '') for pc in OMEGA_FIND)
+        if sha256(source.encode()).hexdigest() == OMEGA_FIND_DIGEST:
+            head = OMEGA_FIND[0]
+            cases.insert(cases.index(f'case {head}: L{head}:')+1, FIND_PREFIX)
     if use_region:
         head = NEIGHBOR[0]
         edges = dict(outgoing)
@@ -732,6 +857,11 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.insert(index, f'if(i<={8192-budget}) {{uint32_t last; int n=path_check(&cpu,last); if(n) {{previous=last; i+=n-1; continue;}}}}')
             continue
         cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
+    if chains is not None and hot.issuperset(OMEGA_DIAGONAL):
+        function, case = repeat_trace(OMEGA_DIAGONAL)
+        functions.append(function)
+        head = OMEGA_DIAGONAL[0]
+        cases.insert(cases.index(f'case {head}: L{head}:')+1, case)
     if lookahead:
         if not path_queries or not hot.issuperset(LOOKAHEAD):
             raise ValueError("movement lookahead requires the complete path query trace")
@@ -764,6 +894,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             case = f'if(i<=8192-{first}){{i+=movement_cost(&cpu,previous,8192-i)-1;continue;}}'
             cases.insert(cases.index(f'case {COST_HEAD}: L{COST_HEAD}:')+1, case)
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
-    main = replace_once(main,'        struct Block {',
-                        '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n        struct Block {')
+    anchor = '        struct Block {'
+    if chains is not None:
+        # Reuse the main image index to bypass the sparse switch for ordinary
+        # returns and indirect calls. Only inline entries need the switch.
+        # Imports, Ares PCs and holes still reach the original checked lookup.
+        clear = ''.join(f'            direct[{pc-0x400000}]=nullptr;\n'
+                        for pc in sorted(hot) if 0x400000 <= pc < 0x800000)
+        main = replace_once(main, '            indexed=true;', clear + '            indexed=true;')
+        anchor = '        // Hot loops usually revisit the same few guest PCs.'
+    main = replace_once(main, anchor, '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n'+anchor)
     (work/'main.cpp').write_text(main)

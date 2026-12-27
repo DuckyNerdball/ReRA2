@@ -2,8 +2,21 @@
 #include "intrinsics.h"
 #include <cstdlib>
 uint8_t *g_mem;
+#ifdef RECOMP_OMEGA_CHAINS
+// Per Wasm instance. Thread changes occur only after run() returns.
+// Count the initial block in run, and each additional tail call in the callee chain.
+unsigned moBudget,moLast;
+#define FINISH_BLOCK() do { previous=moLast; i=8191-moBudget; } while (false)
+#else
+#define FINISH_BLOCK() do { previous=pc; } while (false)
+#endif
 #if RECOMP_STATIC_GUEST_ARENA
-alignas(16) uint8_t recomp_guest_arena[320u << 20];
+#ifdef RECOMP_OMEGA
+static constexpr uint32_t arenaMiB = 640;
+#else
+static constexpr uint32_t arenaMiB = 320;
+#endif
+alignas(16) uint8_t recomp_guest_arena[arenaMiB << 20];
 #endif
 static uint64_t guestTicks;
 const int recomp_resumable_stacks = 1;
@@ -114,6 +127,7 @@ uint8_t *initGuest(uint32_t entry, uint32_t requestedMiB) {
     guestCapacity = size;
 #endif
 #if RECOMP_STATIC_GUEST_ARENA
+    if (size > sizeof(recomp_guest_arena)) __builtin_trap();
     // The module is instantiated once per guest. Its BSS starts zeroed.
     if (g_mem) __builtin_trap();
     g_mem = recomp_guest_arena;
@@ -170,6 +184,10 @@ uint32_t run(uint32_t millis) {
             return cpu.eip;
         }
 #endif
+#ifdef RECOMP_OMEGA_CHAINS
+        moBudget=8191-i;
+        moLast=pc;
+#endif
         struct Block { uint32_t addr; void (*fn)(X86*); };
         static const Block table[] = {
         @CASES@
@@ -190,7 +208,7 @@ uint32_t run(uint32_t millis) {
         const auto offset=pc-0x400000u;
         if (offset<0x400000u && direct[offset]) {
             direct[offset](&cpu);
-            previous=pc;
+            FINISH_BLOCK();
             continue;
         }
 #endif
@@ -199,7 +217,7 @@ uint32_t run(uint32_t millis) {
         auto &hit = cache[pc & 65535];
         if (hit.fn && hit.addr == pc) {
             hit.fn(&cpu);
-            previous = pc;
+            FINISH_BLOCK();
             continue;
         }
         unsigned lo = 0, hi = sizeof(table)/sizeof(Block);
@@ -214,7 +232,7 @@ uint32_t run(uint32_t millis) {
             hit = table[lo];
             hit.fn(&cpu);
         }
-        previous = pc;
+        FINISH_BLOCK();
     }
     return 0x20504; // yield at a translated block boundary
 }

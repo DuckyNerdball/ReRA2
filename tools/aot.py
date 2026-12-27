@@ -60,12 +60,9 @@ def collect(cache, extra=()):
     return blocks
 
 
-def dispatcher(pcs):
-    template = (ROOT/'web/startup.cpp.in').read_text()
-    cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
-    declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
+def dispatch_hooks():
     # Replace only the launch and registration table entries. No per-block launch checks in the hot loop.
-    hooks = {0x683c47: 'skirmishSetup<fn_00683c47>',
+    return {0x683c47: 'skirmishSetup<fn_00683c47>',
              0x6833aa: 'skirmishFinish<fn_006833aa,0x683cb7>',
              0x6ae31c: 'skirmishSetup<fn_006ae31c>',
              0x6ad703: 'skirmishFinish<fn_006ad703,0x6ae38c>',
@@ -73,6 +70,13 @@ def dispatcher(pcs):
              0x513bcd: 'battleFaction<fn_00513bcd,0xa35d64,0xa40b1c,0x513cbb>',
              0x52dc8c: 'battleMenu<fn_0052dc8c,0x52dcaa,R_ESI,0x52dcb6>',
              0x52df48: 'battleFaction<fn_0052df48,0xa83cfc,0xa8eb64,0x52e036>'}
+
+
+def dispatcher(pcs):
+    template = (ROOT/'web/startup.cpp.in').read_text()
+    cases = [f'{{{pc}, fn_{pc:08x}}},' for pc in pcs]
+    declarations = [f'void fn_{pc:08x}(X86*);' for pc in pcs]
+    hooks = dispatch_hooks()
     for i, pc in enumerate(pcs):
         if pc in hooks:
             cases[i] = f'{{{pc}, {hooks[pc]}}},'
@@ -131,9 +135,9 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if omega and not any((path/'license_ares.txt').is_file() for path in (src, dest)):
         raise ValueError('missing Ares license')
     if omega:
-        if static_arena:
-            raise ValueError('MO requires the large dynamic arena')
         flags.append('-DRECOMP_OMEGA=1')
+        if fast_yuri:
+            flags.extend(['-mtail-call', '-DRECOMP_OMEGA_CHAINS=1'])
     if fast_yuri and (fast_ra2 or not static_arena):
         raise ValueError("Yuri hot dispatch requires its own static arena build")
     if static_arena:
@@ -164,16 +168,22 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
         if fast_ra2 or static_arena:
-            from hot_blocks import HOT, YURI_HOT, army_blocks, specialize
+            from hot_blocks import HOT, YURI_HOT, army_blocks, omega_blocks, specialize
             meta = json.loads((dest/'meta.json').read_bytes())
             if (fast_ra2 and meta['game']!='ra2') or meta['launcher']:
                 raise ValueError('expected the RA2 main program')
-            if fast_yuri and meta['game']!='yuri':
+            if fast_yuri and not omega and meta['game']!='yuri':
                 raise ValueError('expected the Yuri main program')
             hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
+            chains = None
+            if omega and fast_yuri:
+                hot = omega_blocks(parts)
+                # Only chain addresses whose dispatcher entry is the unmodified
+                # translated function. Keep menu/registration hooks on dispatch.
+                chains = set(pcs) - hot - dispatch_hooks().keys()
             if fast_army:
                 hot = hot | army_blocks(parts)
-            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,path_queries=path_queries,scans=scans,audio=audio,pixels=pixels,lookahead=lookahead)
+            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,chains=chains,path_queries=path_queries,scans=scans,audio=audio,pixels=pixels,lookahead=lookahead)
             src = Path(tmp)
         if profile_edges:
             if not fast_army:

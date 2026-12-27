@@ -404,21 +404,32 @@ async function execute({parent,child},session,files,signal) {
         presents++
         session.observeRedraw?.(dirty)
         if (dirty) session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
+          ...(meta.game==='yuri' && session.keys.has(2) && host.get(0x887324)
+            ? {camera:[host.get(host.get(0x887324)+176)|0,host.get(host.get(0x887324)+180)|0]} : {}),
+          ...(session.match?.omega?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})
       }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
     const sync=!meta.launcher && session.sync
+    const fastImports=!meta.launcher && session.omega && !sync
     if(sync)x.enablePeerFeedback?.()
     const stats=!meta.launcher && session.timings
+    // Repeated scheduler.yield() continuations can starve animation frames
+    // when scrolling keeps the engine runnable. Resume at normal task
+    // priority while dragging so the compositor can display each new view.
+    const resumeDrag=globalThis.scheduler?.postTask
+      ? ()=>globalThis.scheduler.postTask(()=>{})
+      : yieldTask
     const budgetMs=4
     let deadline=performance.now()+budgetMs
     for (;;) {
       signal.throwIfAborted()
       if (performance.now()>=deadline) {
         const begin=stats?performance.now():0
-        await yieldTask()
+        if(!meta.launcher && session.keys.has(2))await resumeDrag()
+        else await yieldTask()
         signal.throwIfAborted()
         if (stats) stats.yieldMs+=performance.now()-begin
         deadline=performance.now()+budgetMs
@@ -461,6 +472,9 @@ async function execute({parent,child},session,files,signal) {
       } else if (name==='kernel32.dll!ExitProcess') {
         if (meta.launcher && parentThreads) return game??processGuest(child)
         return
+      } else if (fastImports) {
+        const pending=host.invokeFast(name)
+        if(pending)await pending
       } else await host.invoke(name)
       if (notify) {
         wake(true)

@@ -14,6 +14,15 @@ GAME = os.environ.get("GAME", "yuri")
 if GAME not in ("ra2", "yuri"):
     raise ValueError(GAME)
 VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604, 0x810000)
+# Two 16-slot voxel renderer tables at 0x846840 (indexed call at 0x756843).
+# Translucent construction previews use entries absent from startup traces.
+YURI_RENDERERS = (
+    0x756dd0, 0x756f80, 0x757120, 0x757360, 0x7575a0, 0x757790,
+    0x757980, 0x757bf0, 0x757e70, 0x758030, 0x7581f0, 0x758430,
+    0x7df7c0, 0x7df8c0, 0x7df9c0, 0x7dfae0, 0x7dfc00, 0x7dfd00,
+)
+# Array destructors pushed before the call to 0x40afd0 (CALL EBP at 0x40aff5).
+YURI_DESTRUCTORS = (0x40d260, 0x50ff40, 0x6f25d0)
 # Mission briefing (dialog 268) passes its callback in EDX at 63b196 / 65f62e.
 # Save list sorting passes a comparator to qsort at 0x53c345 in RA2.
 # The remaining dialog procedures for Delete Game, Game Controls and confirmation
@@ -24,7 +33,7 @@ SIDEBAR_CALLBACKS = {
     'ra2': (0x69a7d0, 0x63b270, 0x53c650, 0x53b650, 0x4cfc00, 0x5b48c0,
             0x787168, 0x786e12, 0x786e78, 0x786db8, 0x786e60),
     'yuri': (0x6c8ff0, 0x65f710, 0x559d30, 0x558cb0, 0x4e1fe0, 0x5d36a0,
-             0x7ceed8, 0x7ceb82, 0x7cebe8, 0x7ceb28, 0x7cebd0),
+             0x7ceed8, 0x7ceb82, 0x7cebe8, 0x7ceb28, 0x7cebd0, *YURI_RENDERERS, *YURI_DESTRUCTORS),
 }
 # Guest-side callbacks must also appear as code literals in translated blocks.
 RA2_CALLBACKS = {
@@ -120,7 +129,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
                     # The third argument to this constructor is called via [esi+4].
                     if GAME=='yuri' and target==0x628070 and len(pushed)>=3 and edges is not None:
                         edges.add(pushed[-3])
-                    if GAME=='yuri' and target in (0x4068f0,0x7c8b48):  # array constructors and qsort
+                    if GAME=='yuri' and target in (0x4068f0,0x40afd0,0x7c8b48):  # array constructors/destructors and qsort
                         todo.extendleft(pushed)
                 break
         else:
@@ -228,9 +237,7 @@ def extend(tmp,launcher,compiler,tr,image,entry,code,units,edges):
         # The combat path reached the virtual table ending at 0x7e48d8.
         edges.update(int.from_bytes(image.data[p:p+4],'little')
                      for p in range(0x7e46e4-image.base,0x7e48d8-image.base,4))
-        # Indexed renderer dispatch at 0x756843.
-        edges.update(int.from_bytes(image.data[p:p+4],'little')
-                     for p in range(0x846840-image.base,0x8468c0-image.base,4))
+        edges.update(YURI_RENDERERS)
     hooks = ['#include "x86.h"']
     # Non-resumable return paths are unreachable in every translation unit.
     for symbol in ('recomp_index_of','recomp_is_call_return','recomp_module_lookup',

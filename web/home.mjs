@@ -181,8 +181,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
   }
   const names={ra2:'Red Alert 2',yuri:"Yuri’s Revenge",'mental-omega':'Mental Omega'}
   let selectedGame,radar
-  async function showRadar(art,signal) {
-    const response=await fetch(index.yuri.config,{signal,mode:'same-origin',redirect:'error'})
+  async function showRadar(id,signal) {
+    const art=get(`nav section[data-game="${id}"] .poster`)
+    const response=await fetch(index[id].config,{signal,mode:'same-origin',redirect:'error'})
     const {menuClip}=await response.json()
     if (!menuClip) return
     const src=await menuSource(menuClip,signal)
@@ -208,10 +209,10 @@ export async function home({index,store,run,chooseDirectory,installations}) {
   function showGame(id) {
     radar?.abort()
     selectedGame=id
-    if(id==='yuri' && !active && index.yuri?.config) {
+    if((id==='ra2' || id==='yuri') && !active && index[id]?.config) {
       radar=new AbortController()
       // Keep the cover for packages without the optional local clip.
-      showRadar(get('nav section[data-game=yuri] .poster'),radar.signal).catch(()=>{})
+      showRadar(id,radar.signal).catch(()=>{})
     }
     get('#back').hidden=!id
     for (const el of get('nav').children)
