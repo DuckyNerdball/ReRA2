@@ -173,5 +173,6 @@ export function saveUI(card,id,profile,store,start,language='zh-CN') {
     dialog.showModal()
     await task(()=>refresh())
   })
+  manage.className='saved-games'
   card.append(manage,message)
 }

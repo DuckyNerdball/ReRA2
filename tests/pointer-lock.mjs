@@ -2,11 +2,12 @@ import {runChrome} from './rtc-chrome.mjs'
 import assert from 'node:assert/strict'
 
 const game=process.argv[2]
-assert([undefined,'ra2','yuri'].includes(game))
-async function start(game){
+const quit=process.argv[3]==='quit' && (process.argv[4] || 'campaign')
+assert([undefined,'ra2','yuri'].includes(game) || (game==='mental-omega' && quit==='campaign'))
+async function start(game,quit){
   const q=s=>document.querySelector(s)
   let tick=0
-  const deadline=performance.now()+90000
+  const deadline=performance.now()+(quit?180000:90000)
   async function until(test){
     while(!test()){
       if(performance.now()>deadline)throw Error(JSON.stringify([tick,q('main div')?.dataset.event,q('[role=status]')?.textContent]))
@@ -19,12 +20,13 @@ async function start(game){
   document.addEventListener('primary-update',({detail})=>{
     if(detail.tick<100000)tick=detail.tick
   })
-  if(game){
+  if(game && quit!=='skirmish'){
     q('section:not([hidden]) .campaign').click()
     const select=q('.missions[open] [name=mission]')
-    select.value=game==='ra2'?'all02s.map':'all02umd.map'
+    select.value=game==='mental-omega'?'AREDDAWN':game==='ra2'?'all02s.map':'all02umd.map'
     if(!select.value)throw Error('missing mission')
     select.onchange()
+    if(quit)q('.missions[open] [name=difficulty]').value='0'
     q('.missions[open] .launch').click()
     await until(()=>{
       const movie=q('video[data-clip=briefing]')
@@ -33,6 +35,11 @@ async function start(game){
     })
   }else{
     q('section:not([hidden]) .skirmish').click()
+    if(quit){
+      const credits=q('.rules [step="500"]')
+      credits.value=8500
+      credits.oninput()
+    }
     q('.battlefield .start-battle').click()
     await until(()=>tick>=20)
   }
@@ -63,10 +70,10 @@ async function start(game){
   return {x:Math.floor(r.left+r.width/2),y:Math.floor(r.top+r.height/2)}
 }
 
-await runChrome('('+start+')('+JSON.stringify(game)+')','http://127.0.0.1:'+(process.env.PORT||8940)+'/#measure',120000,async(point,call)=>{
+await runChrome('('+start+')('+JSON.stringify(game)+','+JSON.stringify(quit)+')','http://127.0.0.1:'+(process.env.PORT||8940)+'/#measure',quit?240000:120000,async(point,call)=>{
   const read=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true})).result.value
   const wait=async test=>{
-    for(let i=0;i<60;i++){
+    for(let i=0;i<(quit?240:60);i++){
       if(await read(test))return
       await new Promise(r=>setTimeout(r,50))
     }
@@ -92,6 +99,49 @@ await runChrome('('+start+')('+JSON.stringify(game)+')','http://127.0.0.1:'+(pro
     if(key==='Escape'){
       await wait("getComputedStyle(document.querySelector('main canvas')).cursor==='default'")
       await wait("document.querySelector('main div').dataset.event==='dialog:181'")
+      if(quit){
+        const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+        async function press(dialog,x,y){
+          await wait("document.querySelector('main div')?.dataset.event==='dialog:"+dialog+"'")
+          await delay(1000)
+          const pos=await read(`(()=>{
+            const c=document.querySelector('main canvas'),r=c.getBoundingClientRect()
+            return {x:r.left+${x}*r.width/c.width,y:r.top+${y}*r.height/c.height}
+          })()`)
+          for(const type of ['mouseMoved','mousePressed','mouseReleased']){
+            await call('Input.dispatchMouseEvent',{type,...pos,button:type==='mouseMoved'?'none':'left',clickCount:1,buttons:type==='mousePressed'?1:0})
+            await delay(130)
+          }
+        }
+        const campaign=quit==='campaign'
+        const save=campaign && game!=='mental-omega'
+        if(save){
+          await press(181,715,289) // Save Game
+          await press(692,715,239)
+          const tick=await read('currentTick()')
+          await press(206,549,433) // OK
+          await wait('!!document.pointerLockElement && currentTick()>'+tick)
+          await read('document.exitPointerLock()')
+        }
+        await press(181,715,339) // Abort Mission
+        const paused=await read('currentTick()')
+        await press(182,715,514) // Resume Mission cancels the exit
+        await wait('!!document.pointerLockElement && currentTick()>'+paused)
+        await read('document.exitPointerLock()')
+        await press(181,715,339)
+        await press(182,715,239) // Quit
+        await wait("!document.querySelector('main canvas') && !document.pointerLockElement && !document.body.classList.contains('playing')")
+        if(campaign){
+          assert.equal(await read("document.querySelector('.missions[open] [name=mission]').value"),game==='mental-omega'?'AREDDAWN':game==='ra2'?'all02s.map':'all02umd.map')
+          assert.equal(await read("document.querySelector('.missions[open] [name=difficulty]').value"),'0')
+          if(save){
+            await read("document.querySelector('.missions[open] .saved-games').click()")
+            await wait("!!document.querySelector('.save-list [role=option]')")
+          }
+        }else assert.equal(await read(`document.querySelector('.match[open] .rules [step="500"]').value`),'8500')
+        console.log(game,quit,'Cancel, resume and quit passed',{save})
+        return
+      }
       const resume=await read(`(()=>{
         const c=document.querySelector('main canvas'),r=c.getBoundingClientRect()
         return {x:r.right-85*r.width/c.width,y:r.bottom-87*r.height/c.height}

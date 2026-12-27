@@ -264,7 +264,13 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
       players,shortGame:short.checked,crates:crates.checked,redeploy:repack.checked,superWeapons:weapons.checked}
     const request=mo?{...settings,kind:'skirmish',game,name:catalog[settings.map].name}:skirmishRequest(game,settings)
     dialog.close()
-    start(game,request)
+    // Keep the actual roster, map, generated terrain and rules for the return trip.
+    start(game,request,{restore(){
+      document.body.append(dialog)
+      dialog.showModal()
+      if(mo && !preview.firstChild)refresh()
+      launch.focus()
+    }})
   }
   function draw(settings){
     const {rgb,w,starts}=generate(settings)
@@ -360,7 +366,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     if(!screen.hidden&&start){e.preventDefault();close.click()}
   }
   document.body.append(dialog)
-  dialog.onclose=()=>{previewRequest?.abort();dialog.remove()}
+  dialog.onclose=()=>{if(!dialog.open){previewRequest?.abort();dialog.remove()}}
   mode.onchange()
   choose(!start)
   dialog.showModal()

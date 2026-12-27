@@ -126,7 +126,18 @@ function display(container,session,signal,settings) {
     const y=rect.top+(session.mouseY??canvas.height/2)*rect.height/canvas.height
     arrow.style.transform='translate('+x+'px,'+y+'px)'
   }
-  session.dialogChanged=()=>syncCursor()
+  // The native save dialog returns to Pause after the success message.
+  // Wait for the storage commit and for both child dialogs to unwind.
+  session.dialogChanged=()=>{
+    const box=ui() && target()
+    session.dialogOpen=!!box?.items
+    syncCursor(box)
+    if(session.saved && box?.resourceId===181){
+      session.saved=false
+      const resume=box.items.find(w=>w.id===1670)
+      if(resume)ui().post(box.hwnd,0x111,resume.id,resume.hwnd)
+    }
+  }
   signal.addEventListener('abort',()=>arrow.remove(),{once:true})
   let intentionalUnlock=false
   function escapeBattle(){
@@ -200,7 +211,9 @@ function display(container,session,signal,settings) {
     }
     // Resume Mission is a trusted gesture. Keep the click in dialog
     // coordinates before switching back to relative battlefield input.
-    if(free && box.resourceId===181 && control?.id===1670 &&
+    const resume=((box.resourceId===181 || box.resourceId===182) && control?.id===1670) ||
+      (session.saved && box.resourceId===206 && control?.id===1454)
+    if(free && resume &&
        e.type==='pointerup' && e.button===0 && e.pointerType==='mouse' && e.isTrusted)captureMouse()
     if (emblemMessage(box,control)) return ui().post(box.hwnd,msg,flags,y<<16|x)
     ui().post((control??box).hwnd,msg,flags,(dy-(control?.y??0))<<16|(dx-(control?.x??0))&65535)
@@ -418,8 +431,9 @@ async function execute({parent,child},session,files,signal) {
     const stats=!meta.launcher && session.timings
     // Repeated scheduler.yield() continuations can starve animation frames
     // when scrolling keeps the engine runnable. Resume at normal task
-    // priority while dragging so the compositor can display each new view.
-    const resumeDrag=globalThis.scheduler?.postTask
+    // priority during camera drags and native dialogs, whose busy message
+    // loops can otherwise starve browser input and painting while paused.
+    const resumeNormal=globalThis.scheduler?.postTask
       ? ()=>globalThis.scheduler.postTask(()=>{})
       : yieldTask
     const budgetMs=4
@@ -428,7 +442,7 @@ async function execute({parent,child},session,files,signal) {
       signal.throwIfAborted()
       if (performance.now()>=deadline) {
         const begin=stats?performance.now():0
-        if(!meta.launcher && session.keys.has(2))await resumeDrag()
+        if(!meta.launcher && (session.dialogOpen || session.keys.has(2)))await resumeNormal()
         else await yieldTask()
         signal.throwIfAborted()
         if (stats) stats.yieldMs+=performance.now()-begin
@@ -507,6 +521,24 @@ export async function run({id,config,audioContext,module,files,container,signal,
   }
   if (id==='yuri' && config.menuClip && !files.modPaths?.has('langmd.mix')) {
     session.decodeMenu=menuDecoder(config.menuClip,signal)
+  }
+  if(campaign && !sync){
+    files.onSaveCommitted=()=>{
+      const windows=session.desktops.get(2)?.windows
+      session.saved=windows && [...windows.values()].some(w=>w.resourceId===692)
+    }
+    // Quit returns to a guest menu without terminating the process. Startup
+    // and loading a save also visit those menus, so require the Quit command.
+    let quit=false
+    session.onCommand=(box,id)=>{
+      if(box.resourceId===182)quit=id===1737
+    }
+    session.onDialog=box=>{
+      if(quit && [226,256,258].includes(box.resourceId)){
+        quit=false
+        container.dispatchEvent(new Event('gameexit'))
+      }
+    }
   }
   if(config.omega){
     session.omega=config.omega

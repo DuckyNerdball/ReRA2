@@ -203,6 +203,7 @@ export async function storage(name,{x,mem,view,imports,files,state,arg,alloc,get
         return x.reply(full?0x80030070:0x8003001d,2)
       }
       obj.committed=true
+      files.onSaveCommitted?.()
       return x.reply(0,2)
     }
     if(slot===3 || slot===4){

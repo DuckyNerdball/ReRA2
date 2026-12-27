@@ -130,13 +130,30 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     status.textContent = [current.warning,screenWarning].filter(Boolean).join(text('。',' '))
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
-  async function start(id,campaign,bind) {
+  async function start(id,campaign,{bind,restore}={}) {
     if(modErrors[id]) {status.textContent=modErrors[id];return}
-    get('.missions[open]')?.close()
+    const missions=get('.missions[open]')
+    if(missions){
+      const mission=missions.querySelector('[name=mission]').value
+      const difficulty=missions.querySelector('[name=difficulty]').value
+      missions.close()
+      // Settings can rebuild the launcher while a game is running.
+      restore=()=>{
+        const page=get(`.missions[data-game="${id}"]`)
+        if(!page)return
+        const list=page.querySelector('[name=mission]')
+        list.value=mission
+        if(list.selectedIndex>=0)list.onchange()
+        page.querySelector('[name=difficulty]').value=difficulty
+        page.showModal()
+        list.focus()
+        if(campaign.kind==='load')page.querySelector('.saved-games')?.click()
+      }
+    }
     const screen=fullscreen(settings.fullscreen)
     radar?.abort()
     active?.controller.abort()
-    const session = active = {controller:new AbortController(),container:document.createElement('div')}
+    const session = active = {restore,controller:new AbortController(),container:document.createElement('div')}
     const signal = session.controller.signal
     session.container.addEventListener('saveerror',e=>{
       status.textContent=text('存档写入失败，已保留原档。','Save failed. The previous save was preserved. ')+e.detail
@@ -165,6 +182,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     }
   }
   function leave() {
+    const restore=active?.restore
     active?.controller.abort()
     active=undefined
     get('main').replaceChildren()
@@ -172,6 +190,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     status.textContent=''
     fullscreen(false)
     showGame(selectedGame)
+    restore?.()
   }
   get('#leave').onclick=()=>{
     if (confirm(text('返回启动页？未保存的进度将丢失。','Return to the launcher? Unsaved progress will be lost.'))) {
@@ -297,7 +316,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         openSkirmish(id,settings.language,settings.speed,error?null:start,catalog,error,local)
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const startMatch=(campaign,bind)=>{
-        start(id,campaign,bind)
+        start(id,campaign,{bind})
         const match=active
         return ()=>{
           if(match && active===match){
