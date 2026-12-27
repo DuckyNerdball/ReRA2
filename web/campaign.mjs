@@ -1,4 +1,5 @@
 import {skirmishRequest} from './skirmish.mjs'
+import {mapAction} from './maps.mjs'
 // Retail battle identifiers from the pinned installations. Terrain suffixes
 // are part of the scenario name and cannot be inferred from the A4 labels.
 function names(prefix,terrain,extension='') {
@@ -52,7 +53,13 @@ export async function installCampaign(files,session,request) {
   if (request.game+'/'!==files.prefix) throw Error('战役版本不匹配')
   if (request.kind==='continuous') return routeDialogs(session,[[226,1667],[256,1672]],'Campaign')
   if (request.kind==='skirmish') {
-    session.match=skirmishRequest(request.game,request)
+    const custom=request.custom && await mapAction(files.store,request.game,request.custom)
+    session.match=skirmishRequest(request.game,request,custom)
+    if(custom){
+      // Use the same temporary scenario slot as generated terrain. Never
+      // point the native fixed-size scenario field at a user filename.
+      files.base.set('random01.map',custom.file)
+    }
     if(session.match.random) {
       const {generate}=await import('./random-map.mjs')
       files.base.set('random01.map',new Blob([generate(session.match.random).text]))

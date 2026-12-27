@@ -3,7 +3,7 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-export async function runChrome(expression,url,timeout=45000,after) {
+export async function runChrome(expression,url,timeout=45000,after,init) {
 const profile=await mkdtemp(join(tmpdir(),'w1-'))
 const chrome=spawn(process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ['--headless=new','--disable-background-networking','--no-first-run','--remote-debugging-pipe',
@@ -36,6 +36,10 @@ async function call(method,params={},sessionId) {
 try {
   const {targetId}=await call('Target.createTarget',{url:'about:blank'})
   const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true})
+  if(init){
+    await call('Page.enable',{},sessionId)
+    await call('Page.addScriptToEvaluateOnNewDocument',{source:init},sessionId)
+  }
   if(url) {
     await call('Page.navigate',{url},sessionId)
     for(let i=0;i<100;i++) {

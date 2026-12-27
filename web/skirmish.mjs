@@ -1,16 +1,19 @@
 import {recipe} from './random-map.mjs'
 import {maps,modes} from './battle-maps.mjs'
 
-export function skirmishRequest(game,options) {
-  const {map,mode=1,speed=4,credits,units,players,shortGame,crates,superWeapons,redeploy}=options
+export function skirmishRequest(game,options,custom) {
+  const {mode=1,speed=4,credits,units,players,shortGame,crates,superWeapons,redeploy}=options
+  const fallback=game==='ra2'?1:23
+  const map=custom?fallback:options.map
   const random=options.random && recipe(options.random)
-  if(random && (!Object.hasOwn(maps,game) || mode!==1 || map!==(game==='ra2'?1:23)))throw Error('Invalid generated map')
-  const entry=random?{capacity:random.players,tags:['standard']}:Object.hasOwn(maps,game) && maps[game].find(m=>m.id===map)
+  if(!!custom!==!!options.custom || (custom && (random || options.map!==undefined)))throw Error('Invalid custom map')
+  if((random||custom) && (!Object.hasOwn(maps,game) || (random && mode!==1) || (mode===9 && game!=='yuri') || map!==fallback))throw Error('Invalid local map')
+  const entry=random||custom?{capacity:custom?.max??random.players,tags:custom?.tags??['standard']}:Object.hasOwn(maps,game) && maps[game].find(m=>m.id===map)
   const range=(n,max)=>Number.isInteger(n) && n>=0 && n<=max
   const type=modes.find(([id])=>id===mode)
   if (!entry || !type || !entry.tags.includes(type[3]) || !range(speed,6) || !range(credits,10000) || credits<5000 || credits%500 ||
       !range(units,10) || ![shortGame,crates,superWeapons,redeploy].every(v=>typeof v==='boolean') ||
-      !Array.isArray(players) || players.length<2 || players.length>entry.capacity)
+      !Array.isArray(players) || players.length<Math.max(2,custom?.min??2) || players.length>entry.capacity)
     throw Error('Invalid match rules')
   const colors=new Set()
   const starts=new Set()
@@ -26,7 +29,7 @@ export function skirmishRequest(game,options) {
     return {country,color,team,position,ai:i?ai:undefined}
   })
   if(roster[0].team!==-1 && roster.every(p=>p.team===roster[0].team)) throw Error('No opponent')
-  return {game,kind:'skirmish',map,random,mode,speed,credits,units,players:roster,shortGame,crates,superWeapons,redeploy}
+  return {game,kind:'skirmish',map,random,custom:options.custom,mode,speed,credits,units,players:roster,shortGame,crates,superWeapons,redeploy}
 }
 
 // SessionClass fields for the two pinned programs. Populate both the active
@@ -38,7 +41,7 @@ export function configureMatch(x,mem,get,put,match) {
   const {map,mode,credits,units,speed,players,shortGame,crates,superWeapons,redeploy}=match
   if (get(s)!==5 || (match.omega?0:map)>=get(table+12)) throw Error("Map catalog mismatch")
   const row=get(get(table)+(match.omega?0:map)*4)
-  const name=match.omega?new TextEncoder().encode('SPAWNMAP.INI\0'):match.random?new TextEncoder().encode('RANDOM01.MAP\0'):mem.slice(row+88,mem.indexOf(0,row+88)+1)
+  const name=match.omega?new TextEncoder().encode('SPAWNMAP.INI\0'):match.random||match.custom?new TextEncoder().encode('RANDOM01.MAP\0'):mem.slice(row+88,mem.indexOf(0,row+88)+1)
   if (name.length<2 || name.length>256) throw Error('Unknown map')
   mem.set(name,table+20)
   mem.set(name,get(s-8)+(ra2?0x83c:0x125c))

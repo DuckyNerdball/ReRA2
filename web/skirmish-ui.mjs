@@ -1,8 +1,10 @@
 import {generate} from './random-map.mjs'
 import {maps,modes} from './battle-maps.mjs'
 import {skirmishRequest} from './skirmish.mjs'
+import {listMaps as localMaps,mapAction,customModes} from './maps.mjs'
+import {mapPreview} from './map-dialog.mjs'
 
-export function openSkirmish(game,language,speed,start,omega,reason,local) {
+export function openSkirmish(game,language,speed,start,omega,reason,local,library) {
   const t=(en,zh)=>language==='en'?en:zh
   function el(tag,caption='',cls='') {
     const node=document.createElement(tag)
@@ -80,7 +82,23 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     columns.append(el('span',caption))
   roster.append(columns)
   const teamNames=[[-1,'—'],[0,'A'],[1,'B'],[2,'C'],[3,'D']]
-  let generated,capacity,selectedMap=mo?undefined:String(defaultMap)
+  const libraryId=mo?'mo':game
+  let generated,capacity,minimum,selectedMap=mo?undefined:String(defaultMap)
+  function appendCustom(rows){
+    for(const row of rows){
+      const allowed=customModes(game,row)
+      if(!allowed.length)continue
+      // Keep local entries distinct from native indices and -1 (generated).
+      const id=-2-catalog.length
+      catalog.push({id,name:t('[Custom] ','[自制] ')+(row.name||row.path),allowed,capacity:row.max,
+        min:Math.max(2,row.min),custom:{path:row.path,digest:row.digest}})
+      if(row===library.selected){
+        selectedMap=String(id)
+        mode.value=String(allowed[0])
+      }
+    }
+  }
+  if(library?.rows)appendCustom(library.rows)
   const challenge=()=>mo && mode.value.startsWith('Challenge ')
   const tournament=()=>mode.value==='Tournament 2v2'
   const teamsAllowed=()=>yr && !['2','Free for All','Tournament 1v1'].includes(mode.value)
@@ -91,6 +109,11 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     launch.disabled=!start || (!challenge() && friends===active.length-1) || (tournament() && (active.length!==4 || friends!==1))
     summary.classList.toggle('invalid',launch.disabled)
     if(start && launch.disabled) summary.textContent=tournament()?t('Two teams of two required','需要两队，每队两人'):t('Add an enemy','请至少保留一个敌人')
+    if(minimum && active.length<minimum){
+      launch.disabled=true
+      summary.classList.add('invalid')
+      summary.textContent=t('Minimum players: ','最少玩家数 ')+minimum
+    }
   }
   const slots=Array.from({length:8},(_,i)=>{
     const row=el('div','','player')
@@ -152,6 +175,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     selectedMap=map.value
     const item=catalog.find(m=>m.id===Number(selectedMap))
     capacity=generated?.players??item.capacity
+    minimum=item?.min
     caption.textContent=generated?'Frontier '+generated.seed:item.name
     type.textContent=mode.selectedOptions[0].text
     mapName.textContent=caption.textContent
@@ -167,6 +191,9 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     const {signal}=previewRequest=new AbortController()
     const unavailable=()=>{if(!signal.aborted)show(el('span',t('No preview','暂无预览')))}
     if(generated)show(draw(generated))
+    else if(item.custom){
+      mapAction(library.store,libraryId,item.custom).then(info=>{if(!signal.aborted)show(mapPreview(info))},unavailable)
+    }
     else if(mo) {
       if(start)omegaPreview(item,signal,local).then(node=>{if(!signal.aborted)show(node)},unavailable)
       else unavailable()
@@ -210,7 +237,8 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     const tag=types.find(m=>String(m[0])===mode.value)[3]
     const previous=selectedMap
     const term=filter.value.toLowerCase().trim()
-    const items=catalog.filter(m=>m.tags.includes(tag)&&m.name.toLowerCase().includes(term))
+    const items=catalog.filter(m=>(m.custom?m.allowed.includes(mo?mode.value:Number(mode.value)):m.tags.includes(tag))&&
+      (m.name.toLowerCase().includes(term)||m.custom?.path.includes(term)))
     map.replaceChildren(...items.map(m=>new Option(m.name,m.id)))
     if(generated)map.add(new Option('Frontier '+generated.seed,-1))
     map.value=[...map.options].some(o=>o.value===previous)?previous:map.options[0]?.value
@@ -262,7 +290,12 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
     const settings={map:generated?defaultMap:Number(map.value),mode:mo?mode.value:Number(mode.value),
       random:generated,credits:Number(credits.value),units:Number(units.value),speed:Number(pace.value),
       players,shortGame:short.checked,crates:crates.checked,redeploy:repack.checked,superWeapons:weapons.checked}
-    const request=mo?{...settings,kind:'skirmish',game,name:catalog[settings.map].name}:skirmishRequest(game,settings)
+    const item=catalog.find(m=>m.id===settings.map)
+    const request=mo||item.custom?{...settings,kind:'skirmish',game,name:item.name}:skirmishRequest(game,settings)
+    if(item.custom){
+      request.custom=item.custom
+      delete request.map
+    }
     dialog.close()
     // Keep the actual roster, map, generated terrain and rules for the return trip.
     start(game,request,{restore(){
@@ -370,6 +403,13 @@ export function openSkirmish(game,language,speed,start,omega,reason,local) {
   mode.onchange()
   choose(!start)
   dialog.showModal()
+  if(library && !library.rows){
+    localMaps(library.store,libraryId).then(rows=>{
+      if(!dialog.open || !rows.length)return
+      appendCustom(rows)
+      listMaps()
+    },()=>{summary.textContent=t('Could not read custom maps','无法读取自制地图')})
+  }
 }
 
 // MO's local profile indexes packed file names instead of pre-rendered PNGs.

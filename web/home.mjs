@@ -170,7 +170,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     try {
       const sync=bind?.(signal)
       const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
-      session.config = await launch({id,campaign,index,store:sync?duelStore(store):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
+      session.config = await launch({id,campaign,index,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})
       await screen
       if (!signal.aborted) apply(session)
@@ -253,6 +253,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       if(caption) el.textContent=caption
       return el
     }
+    let playYuri
     for (const id of Object.keys(titles)) {
       const title=names[id]
       const cover=element('button','poster')
@@ -312,8 +313,10 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         screen.dialog.showModal()
         screen.list.focus()
       },!screen)
+      const battle=(rows,selected)=>openSkirmish(id,settings.language,settings.speed,error?null:start,catalog,error,local,
+        !error?{store,rows,selected}:null)
       action(panel,'mode skirmish',mo?text('遭遇战地图','Skirmish maps'):text('遭遇战','Skirmish'),()=>{
-        openSkirmish(id,settings.language,settings.speed,error?null:start,catalog,error,local)
+        battle()
       },id==='mental-omega'?!catalog?.maps?.length:!!error)
       const startMatch=(campaign,bind)=>{
         start(id,campaign,{bind})
@@ -330,7 +333,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         const unavailable=error || modErrors[id] || (!profile?.saves?text('联机版本不可用。','Multiplayer build unavailable.'):
           mods[id]?.packs.some(p=>p.enabled)?text('请先禁用模组再联机。','Disable mods to play online.'):'')
         openLobby(id,settings.language,{
-          profile:unavailable?null:profile,startMatch,mountInternet,unavailable,
+          profile:unavailable?null:{...profile,mapStore:store},startMatch,mountInternet,unavailable,
           assist:!local && !index[id]?.installed
         })
       },false)
@@ -346,7 +349,11 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         })
         if(modErrors[id]) panel.append(element('p','',modErrors[id]))
       }
-      extras.append(mapButton(store,id,settings.language))
+      if(id==='yuri' && !error)playYuri=(rows,selected)=>{
+        showGame('yuri')
+        battle(rows,selected)
+      }
+      extras.append(mapButton(store,id,settings.language,error?null:battle,error,id==='mental-omega'?playYuri:null))
       if(local && index[id]?.required) action(missing.length?panel:extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
         try {
           const dir=await chooseDirectory(id)

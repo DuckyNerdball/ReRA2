@@ -1,8 +1,18 @@
 // User maps are ordinary loose files. The guest keeps its own MIX / PKT catalog.
+import {modes} from './battle-maps.mjs'
 const extensions={ra2:'.mpr',yuri:'.yrm',mo:'.map'}
 export function extension(id) {
   if (!Object.hasOwn(extensions,id)) throw Error('未知版本')
   return extensions[id]
+}
+// Normalize loose YR maps to .yrm so they cannot shadow campaign .map files.
+export function importExtensions(id) {
+  return id==='yuri'?['.yrm','.map']:[extension(id)]
+}
+export function customModes(game,info){
+  if(info.error || info.requiresYuri)return []
+  if(game==='mental-omega')return info.tags.includes('standard')?['Standard']:[]
+  return modes.filter(([mode,,,tag])=>info.tags.includes(tag) && (mode!==9 || game==='yuri')).map(([mode])=>mode)
 }
 function requireMap(ok) {
   if (!ok) throw Error('地图数据损坏或不完整')
@@ -104,15 +114,20 @@ export function parseMap(id,text,preview=false) {
   extension(id)
   requireMap(!text.includes('\0'))
   const sections=new Map()
-  let current
+  let current,triggers=false,requiresYuri=false
   for (const raw of text.split(/\r?\n/)) {
     const line=raw.split(';',1)[0].trim()
     if (line.startsWith('[')) {
       const section=line.slice(1,-1).trim().toLowerCase()
+      triggers=id==='mo' && section==='triggers'
       current=null
       if (!['basic','map','waypoints','isomappack5','preview','previewpack','digest'].includes(section)) continue
       requireMap(line.endsWith(']') && !sections.has(section))
       sections.set(section,current=new Map())
+    } else if (triggers && /^[^=]+=\s*Americans\s*,/i.test(line)) {
+      // MO 3.3.6 aborts when resolving this retail house as a trigger owner.
+      // The same word elsewhere (comments, labels, Owner lists) is harmless.
+      requiresYuri=true
     } else if (line && current) {
       const pos=line.indexOf('=')
       const key=line.slice(0,pos).trim().toLowerCase()
@@ -148,7 +163,9 @@ export function parseMap(id,text,preview=false) {
   if (!(Number.isInteger(max) && Number.isInteger(min) && min>=1 && max>=Math.max(2,min) &&
       max<=starts.length)) throw Error('人数与出生点不符')
   blocks(sections.get('isomappack5'),(2*w-1)*h*11+4)
-  const info={name:basic.get('name'),theater,w,h,starts:starts.slice(0,max),min,max}
+  const tags=(basic.get('gamemode')||'standard').toLowerCase().split(',').map(tag=>tag.trim())
+  const info={name:basic.get('name'),theater,w,h,starts:starts.slice(0,max),min,max,tags}
+  if(requiresYuri)info.requiresYuri=true
   if (!sections.get('digest')?.get('1')) {
     info.warning=id==='ra2'?'缺少 Digest 段，游戏可能无法列出此地图':'缺少 Digest 段，游戏中可能显示为 No Name'
   }
@@ -174,7 +191,7 @@ export function checkPlayers(id,map,players) {
 // Only retain metadata. Reading the content hash before lookup also detects
 // replacements made outside this tab. A reload discards all parser state.
 const catalog=new Map()
-async function inspect(id,file,preview) {
+export async function inspect(id,file,preview) {
   if (!file.size || file.size>8*1024*1024) throw Error('地图为空或超过 8 MiB')
   const data=await file.arrayBuffer()
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),
@@ -216,11 +233,12 @@ export function importMaps(store,id,files) {
     for (const file of files) {
       const name=file.name
       try {
-        if (!name.toLowerCase().endsWith(ext) || /[\\/]/.test(name)) throw Error('请选择 '+ext+' 地图')
+        const suffix=importExtensions(id).find(s=>name.toLowerCase().endsWith(s))
+        if (!suffix || /[\\/]/.test(name)) throw Error('请选择 '+importExtensions(id).join(' / ')+' 地图')
         const info=await inspect(id,file,true)
         const same=rows.find(row=>row.digest===info.digest)
         if (same) throw Error('已存在 '+same.path)
-        const stem=name.slice(0,-ext.length).toLowerCase().replace(/[^a-z0-9_-]+/g,'_').slice(0,36) || 'map'
+        const stem=name.slice(0,-suffix.length).toLowerCase().replace(/[^a-z0-9_-]+/g,'_').slice(0,36) || 'map'
         let path=stem+ext
         // The pinned YR installation contains game.yrm at its root.
         for (let i=2;path==='game.yrm' || rows.some(row=>row.path===path);i++) path=stem+'_'+i+ext
@@ -245,13 +263,15 @@ export function mapAction(store,id,row,remove=false) {
   return exclusive(id,async()=>{
     const key=id+'/'+row.path
     const file=await store.get(key)
+    if(!file)throw Error('地图已更改，请刷新')
     let info
     try { info=await inspect(id,file,!remove) }
     catch(e) {
       if (!file || !row.error || !remove || e.message!==row.error) throw e
     }
     if (info?.digest!==row.digest) throw Error('地图已更改，请刷新')
-    if (!remove) return info
+    // Launch from the same snapshot whose digest was checked above.
+    if (!remove) return {...info,file}
     await store.remove(key)
   })
 }

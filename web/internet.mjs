@@ -40,7 +40,7 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
       if(signal.aborted)return
       const rows=await listRooms(game,preset.config.build,signal,onlineOrigin)
       if(request.signal!==signal || closed||!dialog.open || client)return
-      view.listings(rows.filter(item=>preset.choices.has(item.map) && item.game===game && item.build===preset.config.build)
+      view.listings(rows.filter(item=>/^[a-f0-9]{64}$/.test(item.map) && item.game===game && item.build===preset.config.build)
         .map(item=>({id:item.session,host:item.host,title:item.host+t('’s Game','的房间'),count:item.count,capacity:2})),join)
       status.className='light ok'
       status.textContent=t('Connected','已连接')
@@ -85,13 +85,13 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
       if(closed||!dialog.open)return
       lock(false)
       view.directory([create,refresh])
-      if(reason!=='left')error.textContent=localPreview && linking?
+      if(reason!=='left')error.textContent=reason==='map-transfer'?t('Map transfer failed. Check the host map.','地图传输失败，请检查房主地图。'):localPreview && linking?
         t('Direct connection failed. Check your network and VPN settings.','直连失败，请检查网络和 VPN 设置。'):
         t('Connection ended. Check the roster or try another name.','连接已断开，请检查房间或更换昵称后重试。')
       load()
     }
     try {
-      client=duel(preset,{onlineOrigin,name:player,session,onEnd:ended,
+      client=duel(preset,{onlineOrigin,name:player,session,onEnd:ended,onProgress:view.onProgress,
         openPeer:localPreview?()=>new RTCPeerConnection({iceServers:[]}):undefined,
         onRoom(m,selected){
           clearTimeout(deadline)
@@ -107,7 +107,7 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
               launch.disabled=m.players.length!==2||!m.players.every(p=>p.ready)
               controls.unshift(launch)
             }
-          } else deadline=setTimeout(()=>client?.close(),30000)
+          } else deadline=setTimeout(()=>client?.close(),selected.campaign.custom||selected.campaign.pendingMap?100000:30000)
           view.showRoom(m.players[0].name+t('’s Game','的房间'),
             m.players.map((p,i)=>({...p,me:i===m.seat,host:i===0})),controls,selected,null,!linking && m.seat===0?map=>client.selectMap(map):null)
         },

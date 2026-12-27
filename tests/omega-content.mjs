@@ -4,6 +4,8 @@ import {openAsBlob} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
+import {importMaps,listMaps} from '../web/maps.mjs'
+import {generate} from '../web/random-map.mjs'
 import {omegaContent,archiveReader} from '../web/omega-content.mjs'
 import {omegaWorkingSet} from '../web/omega-runtime.mjs'
 
@@ -99,6 +101,20 @@ const settings=await battle.files.base.get('spawn.ini').text()
 assert.match(settings,/NavalCombat=Yes/)
 assert.match(settings,/Credits=10000/)
 assert.match(settings,/AIPlayers=1/)
+const terrain=generate({size:68,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:3,seed:314})
+await importMaps(store,'mo',[new File([terrain.text],'local.map')])
+const [custom]=await listMaps(store,'mo')
+const local={kind:'skirmish',custom}
+const match=await prepare(local,store)
+assert.equal(match.scenario,'local.map')
+assert.match(await match.files.base.get('spawnmap.ini').text(),/Name=Frontier 314/)
+await assert.rejects(prepare({...local,online:true},store),/verified Standard/)
+await assert.rejects(prepare({...local,mode:'Fortress'},store),/verified Standard/)
+await assert.rejects(prepare({...local,players:Array(4).fill({})},store),/player count/)
+db.set('mo/local.map',new Blob([terrain.text+';replacement']))
+await assert.rejects(prepare(local,store),/更改/)
+db.delete('mo/local.map')
+await assert.rejects(prepare(local,store),/更改/)
 await assert.rejects(prepare({...choice,mode:'No Rush'},store),/Multiplayer/)
 await assert.rejects(prepare({...choice,mode:'Fortress'},store),/Unsupported/)
 await assert.rejects(prepare({...choice,players:[{country:0,color:4},{country:1,color:4,ai:1}]},store),/Duplicate/)

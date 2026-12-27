@@ -30,7 +30,8 @@ def export(out, packages, stage, omega=None):
             copy(CORE / item, Path('core') / item)
 
         for item in ('tools/source_site.py', 'tools/site_index.py', 'tools/serve-stage.py', 'tools/audit-stage.mjs',
-                     'web/runtime.mjs', 'web/threads.mjs', 'web/rgb565.mjs', 'web/campaign.mjs', 'web/skirmish.mjs', 'web/battle-maps.mjs', 'web/random-map.mjs'):
+                     'web/runtime.mjs', 'web/threads.mjs', 'web/rgb565.mjs', 'web/campaign.mjs', 'web/skirmish.mjs',
+                     'web/maps.mjs', 'web/battle-maps.mjs', 'web/random-map.mjs'):
             copy(ROOT / item, item)
         copy(ROOT / 'docs/source-kit.md', 'README.md')
         files, modules = layout(stage)

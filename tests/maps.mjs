@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {localStore} from '../tools/local-store.mjs'
 import {content} from './map-field.mjs'
 import {Files} from '../web/files.mjs'
+import {installCampaign} from '../web/campaign.mjs'
 import {parseMap,checkPlayers,listMaps,importMaps,mapAction} from '../web/maps.mjs'
 
 const block=bytes=>Buffer.from([bytes.length+4,0,bytes.length,0,17+bytes.length,...bytes,17,0,0]).toString('base64')
@@ -68,13 +69,30 @@ try {
   const mo=await importMaps(store,'mo',[file('Map.MAP',yr),file('wrong.yrm'),file('wrong.mpr')])
   assert.equal(mo[0].path,'map.map')
   assert(mo.slice(1).every(r=>r.error))
-  assert((await importMaps(store,'yuri',[file('wrong.map'),file('wrong.mpr')])).every(r=>r.error))
+  assert((await importMaps(store,'yuri',[file('mission.map',text.replace('MultiplayerOnly=yes','MultiplayerOnly=no')),file('wrong.mpr')])).every(r=>r.error))
+  assert.equal((await importMaps(store,'yuri',[file('ALL01UMD.MAP')]))[0].path,'all01umd.yrm')
+  assert.match((await importMaps(store,'yuri',[file('duplicate.yrm')]))[0].error,/已存在/)
+  const scripted=yr+'\n[Triggers]\n01000000=Americans,<none>,Give Player 1,0,1,1,1,0'
+  assert.equal(parseMap('mo',scripted).requiresYuri,true)
+  assert(!parseMap('yuri',scripted).requiresYuri)
+  assert(!parseMap('mo',yr+'\n[General]\nOwner=Americans,Alliance').requiresYuri)
   const [custom]=await listMaps(reopened,'mo')
   assert.equal(custom.theater,'LUNAR')
   checkPlayers('mo',custom,[{side:'epsilon'},{side:'foehn'}])
   await mapAction(reopened,'mo',custom,true)
   assert.deepEqual(await listMaps(store,'mo'),[])
-  assert.deepEqual(await new Files('yuri',[],reopened).find('*.YRM'),['map.yrm'])
+  assert.deepEqual(await new Files('yuri',[],reopened).find('*.YRM'),['all01umd.yrm','map.yrm'])
+  for(const game of ['ra2','yuri']){
+    const [custom]=await listMaps(reopened,game)
+    const request={game,kind:'skirmish',custom,players:[{country:0,color:2},{country:1,color:1,ai:1}],
+      credits:10000,units:10,shortGame:true,crates:false,redeploy:true,superWeapons:false}
+    const files=new Files(game,[],reopened),session={}
+    await installCampaign(files,session,request)
+    assert.equal(session.match.custom.digest,custom.digest)
+    assert.equal(await files.base.get('random01.map').text(),text)
+    await assert.rejects(installCampaign(files,session,{...request,mode:8}),/Invalid/)
+    await assert.rejects(installCampaign(files,session,{...request,players:[...request.players,{}]}),/Invalid/)
+  }
   assert.equal((await importMaps(store,'yuri',[file('GAME.YRM',yr+';2')]))[0].path,'game_2.yrm')
   assert.throws(()=>parseMap('ra2',text.replace('1='+block([64,0,1,0,1,0,0,0,0,0,0]),'1=AQ==')))
   for (const bad of ['65020','999999','-10']) assert.throws(()=>parseMap('ra2',text.replace('20065',bad)))

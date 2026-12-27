@@ -1,6 +1,7 @@
 // Local 3.3.0 + 3.3.6 content only. No Windows clients, plugins, or personal
 // configuration files enter the virtual filesystem. The caller supplies Ares.
 import {Files, key, sessionFiles} from './files.mjs'
+import {mapAction} from './maps.mjs'
 
 const game='mental-omega'
 const inherited=['ra2.tlb','blowfish.tlb','language.mix','langmd.mix','ra2.mix','ra2md.mix']
@@ -105,7 +106,7 @@ function mergeMap(raw,overrides){
 
 async function skirmish(data,modes,options,map,mode,choice,speed,signal){
   if(!map?.modes.includes(mode))throw Error('Unsupported Mental Omega map or mode')
-  const rules=modes.get(mode.toUpperCase()),info=modes.get(map.id)
+  const rules=modes.get(mode.toUpperCase()),info=map.file?{MinPlayers:map.min}:modes.get(map.id)
   if((enabled(rules.MultiplayerOnly)||enabled(info.MultiplayerOnly)) && !choice.online)throw Error('Multiplayer only')
   const scripted=enabled(info.IsCoopMission)
   const roster=choice.players??[{country:0,color:6},{country:3,color:1,ai:1}]
@@ -174,7 +175,7 @@ async function skirmish(data,modes,options,map,mode,choice,speed,signal){
       overrides.set(name,fields)
     }
   }
-  const original=await read(data,map.path,signal)
+  const original=map.file??await read(data,map.path,signal)
   const effective={players,credits:+settings.Credits,units:+(info.UnitCount??settings.UnitCount),
     shortGame:enabled(settings.ShortGame),redeploy:enabled(settings.MCVRedeploy),crates:enabled(settings.Crates),
     superWeapons:!code.some(path=>/SWNone\.ini$/i.test(path))}
@@ -277,10 +278,23 @@ export async function omegaContent({base,patch,yuri,signal,merged=false}){
         SinglePlayerMode:'Yes',Scenario:row.Scenario,Side:row.Side,BuildOffAlly:row.BuildOffAlly,
         DifficultyModeHuman:difficulty,DifficultyModeComputer:2-difficulty,GameSpeed:6-speed}})]]
     }else if(choice.kind==='skirmish'){
-      const map=integer(choice.map,maps.length-1),mode=choice.mode??'Standard'
-      scenario=maps[map].path
-      Object.assign(campaign,{map,mode})
-      const setup=await skirmish(data,catalog,options,maps[map],mode,choice,speed,signal)
+      const mode=choice.mode??'Standard'
+      let map
+      if(choice.custom){
+        if((choice.online && !choice.mapFile) || mode!=='Standard')throw Error('Custom MO maps require verified Standard skirmish')
+        const {path,digest}=choice.custom
+        const {file,min,max,requiresYuri,tags}=await mapAction(store,'mo',{path,digest})
+        if(!tags.includes('standard'))throw Error('This map does not support Standard skirmish')
+        if(requiresYuri)throw Error("This map uses a Yuri's Revenge trigger unavailable in Mental Omega")
+        map={file,path,min,capacity:max,modes:['Standard']}
+        campaign.custom={path,digest}
+      }else{
+        campaign.map=integer(choice.map,maps.length-1)
+        map=maps[campaign.map]
+      }
+      scenario=map.path
+      campaign.mode=mode
+      const setup=await skirmish(data,catalog,options,map,mode,choice,speed,signal)
       extra=setup.mounts
       Object.assign(campaign,setup.effective)
     }else throw Error('Unsupported Mental Omega request')

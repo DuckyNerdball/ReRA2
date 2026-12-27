@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
-async function run(game,directory,installed) {
+async function run(game,directory,installed,custom) {
   const clients=[]
   const testId=crypto.randomUUID().slice(0,6)
   let offline=false
@@ -27,10 +27,13 @@ async function run(game,directory,installed) {
     view.style.cssText='position:absolute;top:0;left:'+i*49+'%;transform-origin:top left;transform:scale(.35)'
     view.width=1024
     view.height=768
+    view.name='seat'+i
     view.src=(installed.includes(i)?'/download':'')+'/index.html#measure'
     const loaded=new Promise(r=>view.onload=r)
     document.body.append(view)
     await loaded
+    if(custom && (await view.contentWindow.navigator.storage.getDirectory()).name!==view.name)
+      throw Error('Expected isolated storage for '+view.name)
     const doc=view.contentDocument
     const client={doc,frame:0}
     clients.push(client)
@@ -46,6 +49,17 @@ async function run(game,directory,installed) {
       delete win.HTMLInputElement.prototype.click
     }
     const menu=pick(i,'section:not([hidden])')
+    if(custom && !i){
+      const {generate}=await import('/random-map.mjs')
+      const {text}=generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed:314})
+      const win=view.contentWindow,drop=new win.DataTransfer()
+      drop.items.add(new win.File([text],game==='ra2'?'host.mpr':'host.map'))
+      menu.querySelector('[id^=maps]').click()
+      await until(()=>!pick(i,'.map-area').inert,'map library')
+      pick(i,'.map-console').dispatchEvent(new win.DragEvent('drop',{dataTransfer:drop}))
+      await until(()=>pick(i,'.play-map:enabled'),'import')
+      pick(i,'.map-console').close()
+    }
     const multi=menu.querySelector('.multiplayer')
     if(!multi||multi.disabled||menu.querySelector('.lan,.online'))throw Error('mode controls')
     if(directory) {
@@ -106,20 +120,21 @@ async function run(game,directory,installed) {
   await until(()=>room(0,'.start:enabled'),'ready')
   const picker=room(0,'select.room-map')
   if(!picker || picker.options.length<2 || room(1,'select.room-map') || !room(0,'select.room-mode'))throw Error('Map permissions')
-  picker.selectedIndex=1
+  if(custom)picker.value=picker.querySelector('optgroup option').value
+  else picker.selectedIndex=1
   const chosen=picker.selectedOptions[0].text
   picker.dispatchEvent(new Event('change'))
-  await until(()=>room(1,'strong.room-map')?.textContent===chosen &&
-    clients.every((c,i)=>!room(i,'.start:enabled') && !room(i,'span.ready') && room(i,'.meter img')?.naturalWidth),'map revision')
+  await until(()=>room(1,'strong.room-map')?.textContent===(custom?'Download at start':chosen) &&
+    clients.every((c,i)=>!room(i,'.start:enabled') && !room(i,'span.ready') && ((custom&&i)||room(i,'.meter img')?.naturalWidth)),'map revision')
   for(const i of [0,1])room(i,directory?'.orders .action':'.orders button.ready').click()
   const start=await until(()=>room(0,'.start:enabled'),'ready after map change')
   for(const {doc} of clients)if(!doc.querySelector('.lobby [role=tab][aria-selected=false]:disabled'))
     throw Error('network switch available in room')
-  if(game==='mental-omega')await until(()=>clients.every(c=>c.doc.querySelector('.lobby .meter img')?.naturalWidth),'MO preview')
+  if(game==='mental-omega' && !custom)await until(()=>clients.every(c=>c.doc.querySelector('.lobby .meter img')?.naturalWidth),'MO preview')
   for(const {doc} of clients) {
     const lobby=doc.querySelector('.lobby.in-room')
     if(!lobby||lobby.clientWidth!==doc.documentElement.clientWidth||lobby.clientHeight!==doc.documentElement.clientHeight||
-      !lobby.querySelector('.meter img')?.naturalWidth||lobby.querySelectorAll('.rules .rule').length!==7)
+      (!custom&&!lobby.querySelector('.meter img')?.naturalWidth)||lobby.querySelectorAll('.rules .rule').length!==7)
       throw Error('battle console layout')
   }
   start.click()
@@ -138,9 +153,25 @@ async function run(game,directory,installed) {
   if(Math.abs(frames[0]-frames[1])>2)throw Error('ticks '+frames)
   pick(1,'main > div').dispatchEvent(new Event('gameexit'))
   await until(()=>clients.every(c=>!c.doc.body.classList.contains('playing')),'exit')
+  if(custom){
+    pick(1,'section:not([hidden]) [id^=maps]').click()
+    await until(()=>pick(1,'.map-files strong')?.textContent===chosen,'persistent guest map')
+    pick(1,'.play-map').click()
+    await until(()=>pick(1,'.match[open] .map-list option:checked')?.text.endsWith(chosen),'reuse guest map')
+    clients[1].frame=0
+    pick(1,'.match[open] .start-battle').click()
+    await until(()=>clients[1].frame>=30,'guest skirmish',100)
+    return {game,chosen,frames,solo:clients[1].frame}
+  }
   return {game,chosen,frames}
 }
 
+// Web and download launchers under the test origin would otherwise share maps.
+const custom=process.argv.includes('--custom')
+const isolate=custom?`if(window.name==='seat0'||window.name==='seat1'){
+  const get=navigator.storage.getDirectory.bind(navigator.storage),seat=window.name
+  navigator.storage.getDirectory=async()=>(await get()).getDirectoryHandle(seat,{create:true})
+}`:undefined
 const root=process.env.TEST_STAGE?pathToFileURL(process.env.TEST_STAGE+'/'):stage
 const download=process.env.TEST_DOWNLOAD && pathToFileURL(process.env.TEST_DOWNLOAD+'/site/')
 const matrix=process.argv.includes('--matrix')
@@ -190,7 +221,7 @@ async function mixed(game,expression,count) {
       const out=await call('Runtime.evaluate',{expression:'window.matchTest',awaitPromise:true,returnByValue:true})
       if(out.exceptionDetails)throw Error(out.exceptionDetails.exception.description)
       return out.result.value
-    })
+    },isolate)
   } finally {await rm(dir,{recursive:true})}
 }
 let server,directory
@@ -209,9 +240,9 @@ try {
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
-      const expression='('+run+')(...'+JSON.stringify([game,directory,installed])+')'
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
-      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,game==='mental-omega'?310000:200000)
+      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,game==='mental-omega'?410000:280000,undefined,isolate)
       console.log({host,guest,...result})
     }
   }

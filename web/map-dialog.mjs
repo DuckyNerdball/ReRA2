@@ -1,5 +1,5 @@
 import {consoleUI} from './console-ui.mjs'
-import {extension,listMaps,importMaps,mapAction,checkPlayers} from './maps.mjs'
+import {importExtensions,listMaps,importMaps,mapAction,customModes} from './maps.mjs'
 
 function button(title,onclick) {
   return Object.assign(document.createElement('button'),{textContent:title,onclick})
@@ -23,7 +23,7 @@ const mapMessages=new Map([
   ['缺少 Digest 段，游戏中可能显示为 No Name','Missing Digest section. The game may list this map as No Name.']
 ])
 
-function showPreview(panel,id,map,en,message) {
+export function mapPreview(map) {
   const canvas=document.createElement('canvas')
   canvas.width=360
   canvas.height=Math.min(360,Math.max(100,Math.round(360*map.h/map.w)))
@@ -42,10 +42,7 @@ function showPreview(panel,id,map,en,message) {
     dc.putImageData(image,0,0)
     ctx.drawImage(source,0,0,canvas.width,canvas.height)
   }
-  const sides=['random','allies','soviet',...(id==='mo'?['epsilon','foehn']:id==='yuri'?['yuri']:[])]
-  const labels=en?{random:'Random',allies:'Allies',soviet:'Soviets',yuri:'Yuri',epsilon:'Epsilon',foehn:'Foehn'}:
-    {random:'随机',allies:'盟军',soviet:'苏军',yuri:'尤里',epsilon:'厄普西隆',foehn:'焚风'}
-  const players=map.starts.map(({u,v},i)=>{
+  map.starts.forEach(({u,v},i)=>{
     const x=Math.max(10,Math.min(canvas.width-10,(u+.5)*canvas.width/(2*map.w)))
     const y=Math.max(10,Math.min(canvas.height-10,(v+.5)*canvas.height/(2*map.h)))
     ctx.fillStyle='#efc182'
@@ -56,39 +53,23 @@ function showPreview(panel,id,map,en,message) {
     ctx.font='bold 14px system-ui'
     ctx.textAlign='center'
     ctx.fillText(i+1,x,y+5)
-    const select=document.createElement('select')
-    select.add(new Option(en?'Empty':'空位',''))
-    for(const side of sides)select.add(new Option(labels[side],side))
-    select.value=i<Math.max(map.min,2)?'random':''
-    const label=document.createElement('label')
-    label.append((en?'Start position ':'出生点 ')+(i+1),select)
-    return {label,select}
   })
-  const note=document.createElement('p')
-  function check() {
-    try {
-      checkPlayers(id,map,players.map(({select},start)=>({side:select.value,start})).filter(p=>p.side))
-      note.textContent=en?'Player count and factions are valid.':'人数与阵营检查通过。'
-    } catch(e) { note.textContent=message(e.message) }
-  }
-  for (const p of players) p.select.onchange=check
-  panel.replaceChildren(canvas,en?'Check positions and factions':'出生点与阵营预检',...players.map(p=>p.label),note)
-  check()
+  return canvas
 }
 
-export function mapButton(store,game,language='zh-CN') {
+export function mapButton(store,game,language='zh-CN',play,reason,playYuri) {
   const en=language==='en'
   function message(text) {
     if (!en || !text) return text
     return mapMessages.get(text) ?? text.replace(/^已存在 /,'Already imported as ')
-      .replace(/^请选择 (\.mpr|\.yrm|\.map) 地图$/,'Choose a $1 map')
+      .replace(/^请选择 (.+) 地图$/,'Choose a $1 map')
   }
   const t=(a,b)=>en?a:b
   const id=game==='mental-omega'?'mo':game
   const open=button(t('Custom maps','自制地图'),()=>{
     const {dialog,screen,rail}=consoleUI(t('Custom Maps','自制地图'),language,'maps')
     dialog.classList.add('map-console')
-    const ext=extension(id)
+    const extensions=importExtensions(id)
     function node(tag,cls,text='') {
       const el=document.createElement(tag)
       el.className=cls
@@ -98,7 +79,7 @@ export function mapButton(store,game,language='zh-CN') {
     const input=node('input','')
     input.type='file'
     input.multiple=input.hidden=true
-    input.accept=ext
+    input.accept=extensions.join(',')
     const choose=()=>input.click()
     const area=node('div','map-area')
     const drop=button('',choose)
@@ -107,16 +88,16 @@ export function mapButton(store,game,language='zh-CN') {
     icon.setAttribute('aria-hidden','true')
     drop.append(icon,node('strong','',t('Drop maps here','拖入地图文件')),
       node('span','',t('or click to browse','或点击选择文件')),
-      node('small','',ext.toUpperCase()+'   /   '+t('8 MiB per map','每张上限 8 MiB')))
+      node('small','',extensions.join(' · ').toUpperCase()+'   /   '+t('8 MiB per map','每张上限 8 MiB')))
     const list=node('div','map-files'),panel=node('aside','map-preview')
     const readout=node('div','readout'),status=node('output','')
     status.setAttribute('aria-live','polite')
-    readout.append(status,node('small','',id==='mo'?
-      t('Local library only. Mental Omega matches require Ares.','仅保存到本地图库。心灵终结对局需要 Ares。'):
-      t('Select a map to inspect the terrain and starting positions.','选择地图查看地形和出生位置。')))
+    const instructions=play?t('Select Play to set up a skirmish.','点击「游玩」进入遭遇战设置。'):reason
+    const hint=node('small','',instructions)
+    readout.append(status,hint)
     area.append(drop,list,panel)
     screen.append(area,readout,input)
-    let selected,busy=false
+    let selected,rows,busy=false
     const actions=node('div','rail-actions')
     const upload=button(t('Import','导入'),choose)
     const refresh=button(t('Refresh','刷新'),()=>task(()=>render(selected?.path)))
@@ -125,6 +106,22 @@ export function mapButton(store,game,language='zh-CN') {
       await mapAction(store,id,selected,true)
       await render()
     }))
+    const playLabel=t('Play','游玩')
+    const launch=button(playLabel,()=>task(async()=>{
+      if(selected.requiresYuri){
+        const {file}=await mapAction(store,id,selected)
+        const [result]=await importMaps(store,'yuri',[new File([file],selected.path)])
+        const library=await listMaps(store,'yuri')
+        const copy=library.find(row=>row.digest===selected.digest)
+        if(!copy)throw Error(result.error||'地图已更改，请刷新')
+        if(!dialog.open)return
+        playYuri(library,copy)
+      }else play(rows,selected)
+      dialog.close()
+    }))
+    launch.className='play-map'
+    launch.disabled=true
+    if(play || playYuri)actions.append(launch)
     actions.append(upload,refresh,remove)
     rail.append(actions,node('div','plating'),button(t('Back','返回'),()=>dialog.close()))
     async function task(fn) {
@@ -140,16 +137,31 @@ export function mapButton(store,game,language='zh-CN') {
     }
     async function select(row,line) {
       selected=row
+      launch.disabled=true
+      launch.textContent=playLabel
+      hint.textContent=instructions
       for(const el of list.children)el.setAttribute('aria-pressed',String(el===line))
       panel.replaceChildren()
       if(row.error)panel.textContent=message(row.error)
       else {
-        showPreview(panel,id,await mapAction(store,id,row),en,message)
-        if(row.warning)panel.append(node('small','',message(row.warning)))
+        const info=await mapAction(store,id,row)
+        panel.append(mapPreview(info))
+        if(info.requiresYuri){
+          hint.textContent=t("This map uses a faction unavailable in Mental Omega. Try Yuri’s Revenge.",
+            '心灵终结没有这张地图需要的阵营，请用尤里复仇打开。')
+          launch.textContent=t('Copy to Yuri','复制到尤里复仇')
+          launch.disabled=!playYuri
+        }else if(!customModes(game,info).length){
+          hint.textContent=t('No supported skirmish mode for this map.','这张地图没有可用的遭遇战模式。')
+        }else launch.disabled=!play
+        if(row.warning && !play)panel.append(node('small','',message(row.warning)))
       }
     }
     async function render(path) {
-      const rows=await listMaps(store,id)
+      rows=await listMaps(store,id)
+      launch.disabled=true
+      launch.textContent=playLabel
+      hint.textContent=rows.length?instructions:t('Import a map to get started.','请先导入一张地图。')
       selected=undefined
       panel.replaceChildren()
       list.replaceChildren()
@@ -175,7 +187,7 @@ export function mapButton(store,game,language='zh-CN') {
       return task(async()=>{
         const results=await importMaps(store,id,batch)
         await render(results.find(r=>r.path)?.path??selected?.path)
-        status.textContent=results.map(r=>r.name+' · '+(message(r.error)||t('Imported as ','已导入 ')+r.path)).join('\n')
+        status.textContent=results.filter(r=>r.error).map(r=>r.name+' · '+message(r.error)).join('\n')
       })
     }
     input.onchange=()=>add(input.files)

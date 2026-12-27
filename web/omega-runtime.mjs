@@ -80,7 +80,7 @@ export async function prepareOmega(yuri,choice,store,signal,installed){
     return index[kind].map(([name,id])=>[name,{getFile:()=>read('files/'+id+'.bin','blob')}])
   }
   const source=await omegaContent({base:entries('base'),patch:entries('patch'),yuri:yuri.base,signal,merged:!!installed})
-  if(choice.kind==='skirmish' && source.maps[choice.map]?.name!==choice.name)
+  if(choice.kind==='skirmish' && !choice.custom && source.maps[choice.map]?.name!==choice.name)
     throw Error('Mental Omega map catalog mismatch')
   const players=choice.players??[{country:0,color:2,position:-1,team:-1},{country:3,color:1,position:-1,team:-1,ai:1}]
   const {files,campaign}=await source.prepare({...choice,players},store)

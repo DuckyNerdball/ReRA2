@@ -152,8 +152,16 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
   function displayMap(scenario) {
       displayed=scenario.map
       const img=el('img')
-      img.alt=scenario.name??maps[game][scenario.map].name
-      if(game==='mental-omega'){
+      img.alt=scenario.name??maps[game]?.[scenario.map]?.name??''
+      if(scenario.pendingMap){
+        img.alt=t('Host map · Download at start','房主地图 · 开局时接收')
+        img.hidden=true
+      }else if(scenario.custom){
+        const id=game==='mental-omega'?'mo':game
+        Promise.all([import('./map-dialog.mjs'),import('./maps.mjs')])
+          .then(async([{mapPreview},{mapAction}])=>img.src=mapPreview(await mapAction(profile.mapStore,id,scenario.custom)).toDataURL())
+          .catch(()=>{img.alt=scenario.name})
+      }else if(game==='mental-omega'){
         import('./skirmish-ui.mjs').then(({omegaPreview})=>omegaPreview({id:scenario.map,capacity:2},undefined,profile.local))
           .then(canvas=>img.src=canvas.toDataURL()).catch(()=>{img.alt=scenario.name})
       }else img.src='./map-previews/'+game+'/'+scenario.map+'.png'
@@ -226,7 +234,11 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
         type.append(picker)
         const select=el('select','room-map')
         select.setAttribute('aria-label',label.textContent)
-        for(const [key,item] of preset.choices)if(item.mode===scenario.mode)select.add(new Option(item.name,key))
+        const local=el('optgroup')
+        local.label=t('Custom maps','自制地图')
+        for(const [key,item] of preset.choices)if(item.mode===scenario.mode)
+          (item.custom?local:select).append(new Option(item.name,key))
+        if(local.childElementCount)select.prepend(local)
         select.value=preset.config.map
         select.onchange=()=>{
           const key=select.value
@@ -235,15 +247,17 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
         }
         label.append(select)
       }else {
-        type.append(el('strong','room-mode',labelFor(scenario.mode)))
-        label.append(el('strong','room-map',scenario.name))
+        type.append(el('strong','room-mode',scenario.pendingMap?t('Custom map','自制地图'):labelFor(scenario.mode)))
+        label.append(el('strong','room-map',scenario.pendingMap?t('Download at start','开局时接收'):scenario.name))
       }
       room.append(group('room-choices',type,label),rules)
     }
     actions.replaceChildren(...buttons)
   }
   announce((lan?'LAN':'Internet')+' · '+games[game])
-  const view={name,error,entry,lower,close,actions,announce,directory,listings,offline,enter,showRoom}
+  const onProgress=phase=>announce(phase==='saved'?t('Saved to Custom Maps','已保存到自制地图'):
+    phase==='sending'?t('Sending map…','正在发送地图…'):t('Receiving map…','正在接收地图…'))
+  const view={name,error,entry,lower,close,actions,announce,directory,listings,offline,enter,showRoom,onProgress}
   return view
 }
 
@@ -453,14 +467,15 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     function end(reason) {
       if(playing)return disconnect?.()
       if(closed || room!==r)return
-      if(reason!=='left')error.textContent=t('Direct connection failed. Check your LAN and try again.','直连失败，请检查局域网后重试。')
+      if(reason!=='left')error.textContent=reason==='map-transfer'?t('Map transfer failed. Check the host map.','地图传输失败，请检查房主地图。'):
+        t('Direct connection failed. Check your LAN and try again.','直连失败，请检查局域网后重试。')
       connection=null
       send('leave')
     }
     try {
       const [{duel},{lanTransport}]=await Promise.all([import('./online-duel.mjs'),import('./lan-duel.mjs')])
       if(closed || room!==r || pending)return
-      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,
+      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,onProgress:view.onProgress,
         onStart(campaign,bind) {
           disconnect=startMatch(campaign,bind)
           playing=true
