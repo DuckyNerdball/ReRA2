@@ -21,12 +21,12 @@ def sources():
     return ROOT/'generated' if (ROOT/'generated').is_dir() else ROOT
 
 
-def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=False, bulk=None, lookahead=False):
+def build(output, names, jobs, development=False, path_queries=None, scans=False, render_probe=False, audio=None, profile_names=False, limit_inlining=False, pixels=None, bulk=None, lookahead=False):
     if lookahead and (not development or 'ra2' not in names or path_queries is False):
         raise ValueError('movement lookahead requires RA2 development with path queries')
     if bulk is not None and (not development or not set(names).intersection({'ra2','yuri','omega'})):
         raise ValueError('bulk strings require a development build with a main module')
-    if pixels and (not development or 'yuri' not in names):
+    if pixels is not None and (not development or 'yuri' not in names):
         raise ValueError('pixel loops require a development build of yuri')
     if profile_names and not development:
         raise ValueError('Wasm function names require a development build')
@@ -63,7 +63,7 @@ def build(output, names, jobs, development=False, path_queries=None, scans=False
                               render_probe=render_probe and not launcher, simd_display=not launcher,
                               path_queries=path_queries is not False and name=='ra2', scans=scans and name=='ra2',
                               audio=audio is not False and name=='ra2', profile_names=profile_names,
-                              limit_inlining=limit_inlining and name=='ra2', pixels=omega or (pixels and name=='yuri'),
+                              limit_inlining=limit_inlining and name=='ra2', pixels=omega or (name=='yuri' and pixels is not False),
                               bulk=bulk_enabled, lookahead=lookahead and name=='ra2', **flags)
             wasm = tmp / 'debug.wasm'
             digest = sha256(wasm.read_bytes()).hexdigest()
@@ -109,8 +109,8 @@ if __name__ == '__main__':
                          help='enable bulk memory in a development build (default for main modules)')
     strings.add_argument('--scalar-strings', action='store_false', dest='bulk_strings',
                          help='use scalar guest string operations for development comparisons')
-    parser.add_argument('--pixel-loops', action='store_true',
-                        help='keep Yuri pixel-loop registers local in a development build')
+    parser.add_argument('--pixel-loops', action=argparse.BooleanOptionalAction,
+                        help='keep Yuri pixel-loop registers local in a development build (default on)')
     parser.add_argument('--audio-loops', action=argparse.BooleanOptionalAction, default=None,
                         help='toggle fused RA2 sample decoding loops in a development build')
     parser.add_argument('--reference-scans', action='store_true',

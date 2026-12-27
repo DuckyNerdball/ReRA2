@@ -423,19 +423,21 @@ async function execute({parent,child},session,files,signal) {
         const camera=meta.game==='yuri' && session.inBattle() && host.get(0x887324)
         session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
           ...(camera?{camera:[host.get(camera+176)|0,host.get(camera+180)|0]}:{}),
-          ...(session.match?.omega?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
+          ...(session.match && meta.game==='yuri'?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})
       }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
     const sync=!meta.launcher && session.sync
-    const fastImports=!meta.launcher && session.omega && !sync
+    const fastImports=!meta.launcher && meta.game==='yuri' && !sync
     if(sync)x.enablePeerFeedback?.()
-    // The optional Omega batch helper is specific to this guest import table.
+    // Yuri and Omega share the import table used by the optional batch helper.
     const batch=fastImports && x.runBatch && x.batchCount && host.runBatch &&
       meta.imports[0x21160]==='DDS!24' && meta.imports[0x7e11c8]==='kernel32.dll!InterlockedIncrement' &&
-      meta.imports[0x7e11cc]==='kernel32.dll!InterlockedDecrement' && meta.imports[0x7e14b4]==='user32.dll!SetRect'
+      meta.imports[0x7e11cc]==='kernel32.dll!InterlockedDecrement' &&
+      meta.imports[0x7e11e8]==='kernel32.dll!EnterCriticalSection' && meta.imports[0x7e11ec]==='kernel32.dll!LeaveCriticalSection' &&
+      meta.imports[0x7e115c]==='kernel32.dll!IsBadReadPtr' && meta.imports[0x7e14b4]==='user32.dll!SetRect'
     const stats=!meta.launcher && session.timings
     // A busy battlefield can run for seconds without sleeping. Boosted
     // scheduler.yield() continuations then starve paint and input even when

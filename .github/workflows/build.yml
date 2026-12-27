@@ -28,6 +28,7 @@ jobs:
           python -B tests/translation.py
           python -B tests/aot_audit.py
           python -B tests/hot_blocks.py
+          python -B tests/yuri-movement.py
       - name: Install Emscripten 7.0.5
         run: |
           git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"

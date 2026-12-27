@@ -204,10 +204,13 @@ class SourceKit(unittest.TestCase):
         kit = self.root/'kit'
         export(kit, self.packages, self.data)
         def compile_guest(src, dest, jobs, optimize, **kwargs):
-            self.assertEqual(kwargs['pixels'], src == kit/'src/yuri/main')
+            yuri = src == kit/'src/yuri/main'
+            self.assertEqual(kwargs['pixels'], yuri and pixels is not False)
+            self.assertEqual(kwargs.get('fast_yuri', False), yuri)
             (dest/'debug.wasm').write_bytes(b'dev')
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_guest):
-            build(self.root/'compiled', TARGETS, 1, development=True, pixels=True)
+            for pixels in (None, True, False):
+                build(self.root/'compiled', TARGETS, 1, development=True, pixels=pixels)
 
     def test_default_display(self):
         kit = self.root / 'kit'

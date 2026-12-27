@@ -69,8 +69,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
         raise ValueError('missing Ares license')
     if omega:
         flags.append('-DRECOMP_OMEGA=1')
-        if fast_yuri:
-            flags.extend(['-mtail-call', '-DRECOMP_OMEGA_CHAINS=1'])
+    if fast_yuri:
+        flags.extend(['-mtail-call', '-DRECOMP_OMEGA_CHAINS=1'])
     if fast_yuri and (fast_ra2 or not static_arena):
         raise ValueError("Yuri hot dispatch requires its own static arena build")
     if static_arena:
@@ -82,7 +82,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if render_probe:
         flags.append('-DRECOMP_RENDER_PROBE')
         exports = exports + ['redraw']
-    if omega and fast_yuri and bulk:
+    if fast_yuri and bulk:
         exports = exports + ['runBatch','batchCount']
     parts = json.loads((src/'manifest.json').read_bytes())
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
@@ -102,15 +102,15 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             main = Path(tmp)/'main.cpp'
             main.write_text(dispatcher(pcs))
         if fast_ra2 or static_arena:
-            from hot_blocks import HOT, YURI_HOT, army_blocks, omega_blocks, specialize
+            from hot_blocks import HOT, army_blocks, omega_blocks, specialize
             meta = json.loads((dest/'meta.json').read_bytes())
             if (fast_ra2 and meta['game']!='ra2') or meta['launcher']:
                 raise ValueError('expected the RA2 main program')
             if fast_yuri and not omega and meta['game']!='yuri':
                 raise ValueError('expected the Yuri main program')
-            hot=HOT if fast_ra2 else YURI_HOT if fast_yuri else set()
+            hot = HOT if fast_ra2 else set()
             chains = None
-            if omega and fast_yuri:
+            if fast_yuri:
                 hot = omega_blocks(parts)
                 # Only chain addresses whose dispatcher entry is the unmodified
                 # translated function. Keep menu/registration hooks on dispatch.

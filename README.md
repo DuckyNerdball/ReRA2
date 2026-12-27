@@ -6,8 +6,8 @@ A static recompilation of Red Alert 2/Yuri's Revenge/Mental Omega to WASM.
 
 1. Install Python 3.11 or newer and Chrome or Edge.
 2. Download [ReRA2-wasm.zip](https://github.com/MapleRecompile/ReRA2/releases/latest/download/ReRA2-wasm.zip) from [Releases](https://github.com/MapleRecompile/ReRA2/releases/latest) and extract the entire archive.
-3. On Windows, double-click `start.bat`. On macOS or Linux, run `sh start.sh` from the extracted folder. Keep the terminal open while playing.
-4. Open [the local launcher](http://127.0.0.1:8941/) if it does not open automatically. Choose a game, click **Select installation folder** and select the folder containing that game's files.
+3. On Windows, double-click `start.bat`. On macOS or Linux, run `sh start.sh` from the extracted folder. The script opens [the local launcher](http://127.0.0.1:8941/) in your default browser. If no tab opens, follow the link in Chrome or Edge. Keep the terminal open while playing.
+4. Choose a game, click **Select installation folder** and select the folder containing that game's files.
 
 The extracted ZIP contains the following files and folders.
 

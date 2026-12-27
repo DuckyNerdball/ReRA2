@@ -866,9 +866,47 @@ OMEGA_PATHS = (
 )
 
 
-def path_bodies(src, parts, targets):
+# Common Yuri movement paths with many infantry converging on a cell.
+# Keep each virtual getter and each return in the trace. The same getter
+# may return a different value on any call, even in the same cell.
+YURI_NEIGHBOR = (
+    0x429dc2,0x429e0b,0x429e27,0x429e37,0x429e52,0x429e7a,
+    0x56d3f0,0x56d419,0x56d423,0x429e8a,0x429ea9,0x429eb1,0x429ec7,0x429ecf,
+)
+YURI_CELL = (
+    0x51bf90,0x51bfcd,0x484f20,0x484f43,0x51bff7,0x51c039,0x51c067,
+    0x481810,0x48181c,0x5657a0,0x5657b4,0x5657bb,0x5657d5,0x481862,
+    0x51c077,0x484f20,0x484f43,0x51c07e,0x51c0ae,0x51c0d0,
+    0x4d9c60,0x4d9cbc,0x4d9cc5,0x4d9ccd,0x4d9cd5,0x4d9d0e,0x4d9d2f,
+    0x4d9e08,0x4d9e26,0x4d9e2e,0x4d9e5e,0x51c0ec,0x51c0fb,0x51c104,
+    0x51c13a,0x51c144,0x51c14d,0x578540,0x57855a,0x578585,0x57859d,
+    0x5785b8,0x5785d2,0x5785dd,0x51c15a,0x51c17c,0x51c225,0x51c23f,
+)
+YURI_OCCUPANT = (
+    0x51c251,0x51c259,0x51c29e,0x51c2cf,0x70c5b0,0x51c2d9,
+    0x51c2e1,0x5b3040,0x5b3051,0x51c2ec,0x51c2f5,0x5b3040,0x5b3051,0x51c300,
+    0x51c305,0x5b3040,0x5b3051,0x51c310,0x51c315,0x5b3040,0x5b3051,0x51c320,
+    0x51c335,0x5b3040,0x5b3051,0x51c340,0x51c345,0x5b3040,0x5b3051,0x51c350,
+    0x51c355,0x5b3040,0x5b3051,0x51c360,0x51c41c,0x5b3040,0x5b3051,0x51c427,
+    0x51c444,0x51c482,0x523340,0x51c489,0x51c553,0x5b3040,0x5b3051,0x51c55e,
+    0x51c579,0x4f9a90,0x4f9a9b,0x6f9dc0,0x4f9aa0,0x4f9aa4,0x4f9aa8,
+    0x51c585,0x51c650,0x523340,0x51c657,0x51c661,0x51c6e7,0x51c6fb,0x75ab30,0x51c707,
+)
+YURI_MOVEMENT = (
+    YURI_NEIGHBOR,YURI_CELL,YURI_OCCUPANT,
+    (0x51c7df,0x51c7e3,0x51c7fa,0x51c803,0x4f9a10,0x4f9a1b,0x51c80f,0x51c813,0x51c821,0x51c826),
+    (0x4d9978,0x4d998a,0x4d99aa,0x4d99c9,0x4d99d3,0x4d99f1,0x4d9a01,
+     0x4d9a0f,0x4d9ac9,0x4d9b35,0x4d9b43,0x4d9b97,0x4d9beb),
+)
+
+
+# Partial CPU state is safe only for these audited integer translations.
+YURI_MOVEMENT_DIGEST = '3c7866c0395a17462f2a7eaebd7521b2470580996b0812a949c09fbe61bd939e'
+
+
+def path_bodies(src, parts, targets, candidates=OMEGA_PATHS):
     # Exclude hook sites, including private aliases, and custom dispatch.
-    paths = [p for p in OMEGA_PATHS if all(pc in targets and pc+0x5000000 not in targets for pc in p)]
+    paths = [p for p in candidates if all(pc in targets and pc+0x5000000 not in targets for pc in p)]
     wanted = {pc for path in paths for pc in path}
     bodies = {}
     for name, pcs in parts.items():
@@ -1236,6 +1274,14 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     guarded = {}
     if chains is not None:
         paths, bodies = path_bodies(src, parts, chains)
+        if 'extension.cpp' not in parts:
+            # The cell lookup is already in the hot dispatcher. Its original
+            # blocks are safe to inline here, but never replace their entries.
+            movement, steps = path_bodies(src, parts, chains | (hot & YURI_HOT), YURI_MOVEMENT)
+            source = ''.join(steps[pc] for pc in sorted(steps))
+            if sha256(source.encode()).hexdigest() == YURI_MOVEMENT_DIGEST:
+                paths.update(movement)
+                bodies.update(steps)
     bindings = []
     miss = ''
     if chains is not None and 'extension.cpp' in parts:

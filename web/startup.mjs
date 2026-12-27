@@ -911,7 +911,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     } else return false
     return true
   }
-  // The MO main loop can consume synchronous imports without creating a
+  // The Yuri and MO main loops can consume synchronous imports without creating a
   // microtask per lock. A contended lock always goes through the scheduler.
   function invokeFast(name) {
     if(session.foreground || localPlayer)return dispatch(name)
