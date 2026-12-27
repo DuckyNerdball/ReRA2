@@ -22,7 +22,7 @@ def lobby_origin(value):
     return f'{url.scheme}://{url.hostname}' + (f':{url.port}' if url.port and url.port != default else '')
 
 
-def build(source, output, online_origin=PREVIEW, *, local_omega=False):
+def build(source, output, online_origin=PREVIEW, *, local_omega=False, campaign_media=True):
     online_origin = lobby_origin(online_origin)
     if output.exists():
         raise FileExistsError(output)
@@ -37,6 +37,8 @@ def build(source, output, online_origin=PREVIEW, *, local_omega=False):
         for path, checksum in files.items():
             if path.parts[0] in ('objects', 'releases') or path.name.startswith('offline-'):
                 continue
+            if not campaign_media and path.parts[0] == 'campaign-media':
+                continue
             dest = site / path
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(source / path, dest)
@@ -45,6 +47,9 @@ def build(source, output, online_origin=PREVIEW, *, local_omega=False):
         for game in ('ra2', 'yuri'):
             version = versions[game]
             config = json.loads((site / relative(version['config'])).read_bytes())
+            if not campaign_media:
+                config.pop('briefingMedia', None)
+                (site / relative(version['config'])).write_text(json.dumps(config, separators=(',', ':')))
             mounts = config['menu']['mounts']
             if not mounts or len({f['path'] for f in mounts}) != len(mounts):
                 raise ValueError('invalid installation list')

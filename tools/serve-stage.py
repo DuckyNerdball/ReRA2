@@ -22,8 +22,12 @@ class Handler(BaseHTTPRequestHandler):
         key = self.path[1:] or 'index.html'
         if not re.fullmatch('[a-zA-Z0-9_./-]+', key):
             return self.send_error(404)
-        p = (self.server.root / key).resolve()
-        if not p.is_relative_to(self.server.root) or not p.is_file():
+        root = self.server.root
+        if key in getattr(self.server, 'aliases', {}):
+            root = root.parent / 'engines'
+            key = self.server.aliases[key]
+        p = (root / key).resolve()
+        if not p.is_relative_to(root) or not p.is_file():
             return self.send_error(404)
         size = p.stat().st_size
         partial = key.startswith('objects/sha256/')

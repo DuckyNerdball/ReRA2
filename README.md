@@ -1,16 +1,25 @@
 # ReRA2
 
-## 从本地源码构建
+## 下载并运行
 
-本机的五模块源码包位于 `build/standalone-v2/source`。只需这份源包、Python 3.11+ 和 Emscripten 7.0.5 即可编译。源包里包含翻译后的 C++、静态数据定义和运行库。Git 仓库单独克隆后没有私有翻译源码或游戏资源。
+从 [GitHub Actions](https://github.com/MapleRecompile/ReRA2/actions/workflows/build.yml) 选择成功的运行，下载并完整解压 `ReRA2-wasm.zip`。准备 Python 3.11+ 和 Chrome 或 Edge。Windows 双击 `start.bat`，macOS 或 Linux 在解压目录运行 `sh start.sh`。
+
+启动脚本会打开 [本机游戏页面](http://127.0.0.1:8941/)。选择游戏后按提示提供自己的安装目录。游戏数据包、战役影片和用户存档均不随 ZIP 提供。保留终端窗口，按 Ctrl+C 结束。可选的局域网自动发现依赖列在包内 requirements.txt。
+
+## 从源码构建
+
+仓库包含 `generated/src` 下的翻译源码、`generated/static` 下的静态数据定义和 `core` 运行库。使用 Python 3.11+、已激活的 Emscripten 7.0.5 及 Node 22+。无需原版程序、游戏资源或相邻代码仓库即可构建。
 
 ```sh
-cd build/standalone-v2/source
-python3 -B tools/source_build.py ../rebuild -j 8
-node tools/verify_static.mjs ../rebuild
+python3 -B tools/source_build.py build/engines -j 4
+node tools/verify_static.mjs build/engines
+python3 -B tools/package_zip.py
+python3 -B tests/portable.py build/ReRA2-wasm.zip
 ```
 
-五个模块和两个 JSON 清单位于 `../rebuild`。Node 只用于验证。组装可玩站点时再单独提供与版本匹配的游戏资源。详见[独立构建步骤](docs/source-kit.md)。
+[构建工作流](.github/workflows/build.yml) 在 Linux 编译并打包，验证启动脚本及五个 Wasm，再用 Windows 测试同一个 ZIP。详见[独立构建步骤](docs/source-kit.md)。
+
+This product includes software developed by the Ares Contributors.
 
 ## 局域网联机
 
