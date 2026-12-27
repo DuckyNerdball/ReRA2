@@ -48,12 +48,17 @@ export function bindMedia(session,context,page=window) {
     for(const v of voices.values()) controls(v,v.state)
     for(const m of movies.values()) m.gain.gain.value=m.volume*effects
   }
+  function resetCursor(v,s,change) {
+    v.anchor=undefined
+    v.played=s.pos
+    v.src.port.postMessage({...change,epoch:++v.epoch})
+  }
   function controls(v,s) {
     v.state=s
     v.gain.gain.value=s.volume<=-10000?0:(s.music?music:effects)*10**(Math.min(0,s.volume)/2000)
     v.pan.pan.value=Math.sign(s.pan)*(1-10**(-Math.abs(s.pan)/2000))
     if(v.stream){
-      if(v.rate!==s.rate)v.src.port.postMessage({rate:s.rate})
+      if(v.rate!==s.rate)resetCursor(v,s,{rate:s.rate})
       v.rate=s.rate
     }else v.src.playbackRate.value=s.rate/v.src.buffer.sampleRate
   }
@@ -64,7 +69,7 @@ export function bindMedia(session,context,page=window) {
       return
     }
     if(old?.stream && op==='seek'){
-      old.src.port.postMessage({pos:s.pos})
+      resetCursor(old,s,{pos:s.pos})
       return
     }
     if(old?.stream && op==='update'){
@@ -90,9 +95,16 @@ export function bindMedia(session,context,page=window) {
     const stream=s.loop && canStream && pcm.length>=s.stride
     const src=stream?new AudioWorkletNode(context,'pcm-loop',{
       numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[s.channels],
-      processorOptions:{pcm:new Uint8Array(pcm),channels:s.channels,bits:s.bits,rate:s.rate,pos:s.pos}
+      processorOptions:{pcm:new Uint8Array(pcm),channels:s.channels,bits:s.bits,rate:s.rate,pos:s.pos,
+        reportCursor:s.music}
     }):context.createBufferSource()
-    const v={src,stream,rate:s.rate,gain:context.createGain(),pan:context.createStereoPanner()}
+    const v={src,stream,rate:s.rate,gain:context.createGain(),pan:context.createStereoPanner(),epoch:0}
+    if(stream && s.music){
+      v.played=s.pos
+      src.port.onmessage=({data})=>{
+        if(data.epoch===v.epoch)v.anchor=data
+      }
+    }
     if(!stream){
       src.buffer=pcmBuffer(context,{...s,rate:s.originalRate,pcm})
       src.loop=s.loop
@@ -163,6 +175,16 @@ export function bindMedia(session,context,page=window) {
       if (len) enqueue(m,pcmBuffer(context,{channels:2,rate:44100,bits:16,pcm:part.subarray(0,len)}))
     }
   }
+  // Both frame counters use the audio render clock. Message delivery can
+  // lag during loading, so advance from the anchor even between reports.
+  session.musicPosition=id=>{
+    const v=voices.get(id)
+    if(!v?.anchor)return v?.played
+    const {frame,cursor}=v.anchor, {bytes,stride}=v.state
+    const elapsed=Math.max(0,Math.round(context.currentTime*context.sampleRate)-frame)
+    const pos=Math.floor(cursor+elapsed*v.rate/context.sampleRate)
+    return (pos%Math.floor(bytes/stride))*stride
+  }
   Object.assign(session,{audio,movie,pcm,setVolumes,now:session.sync?clock:t=> (paused??clock(t))-elapsed})
   page.addEventListener('blur',focus)
   page.addEventListener('focus',focus)
@@ -178,6 +200,7 @@ export function bindMedia(session,context,page=window) {
     for (const id of voices.keys()) audio(id,'stop')
     for (const id of movies.keys()) movie(id,'stop')
     delete session.audio
+    delete session.musicPosition
     delete session.movie
     delete session.pcm
     delete session.foreground

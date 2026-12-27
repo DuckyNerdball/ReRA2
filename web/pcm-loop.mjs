@@ -1,7 +1,7 @@
 // DirectSound loops are mutable. AudioBufferSourceNode snapshots its buffer
 // at start, so keep the live PCM and the fractional cursor on the audio thread.
 class PcmLoop extends AudioWorkletProcessor {
-  constructor({processorOptions:{pcm,channels,bits,rate,pos}}) {
+  constructor({processorOptions:{pcm,channels,bits,rate,pos,reportCursor}}) {
     super()
     this.pcm=pcm
     this.width=bits/8
@@ -9,11 +9,17 @@ class PcmLoop extends AudioWorkletProcessor {
     this.frames=Math.floor(pcm.length/this.stride)
     this.cursor=Math.floor(pos/this.stride)%this.frames
     this.step=rate/sampleRate
+    this.reportCursor=reportCursor
+    this.epoch=0
     this.port.onmessage=({data})=>{
       if(data.stop)this.stopped=true
       else if(data.pcm)this.pcm.set(data.pcm,data.offset)
-      else if(data.rate!==undefined)this.step=data.rate/sampleRate
-      else this.cursor=Math.floor(data.pos/this.stride)%this.frames
+      else {
+        if(data.rate!==undefined)this.step=data.rate/sampleRate
+        else this.cursor=Math.floor(data.pos/this.stride)%this.frames
+        this.epoch=data.epoch
+        this.nextFrame=undefined
+      }
     }
   }
   sample(offset){
@@ -24,6 +30,13 @@ class PcmLoop extends AudioWorkletProcessor {
   process(_,outputs){
     if(this.stopped)return false
     const out=outputs[0]
+    // Anchor the guest to the first quantum actually rendered, including
+    // after a seek, a rate change or a discontinuity in the audio clock.
+    if(this.reportCursor){
+      if(this.nextFrame!==currentFrame)
+        this.port.postMessage({frame:currentFrame,cursor:this.cursor,epoch:this.epoch})
+      this.nextFrame=currentFrame+out[0].length
+    }
     let cursor=this.cursor
     for(let i=0;i<out[0].length;i++){
       const frame=Math.floor(cursor),fraction=cursor-frame

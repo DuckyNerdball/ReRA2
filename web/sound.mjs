@@ -57,8 +57,18 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
     default: throw Error('unresolved DS!'+slot)
     }
   }
-  function update(s) {
+  function update(id,s) {
     if (!s.playing) return
+    // The game refills music sectors as the play cursor leaves them.
+    // Wall time can run ahead of the audio thread, especially across blur.
+    if (s.music && s.loop) {
+      const pos=session.musicPosition?.(id)
+      if (pos!==undefined) {
+        s.pos=pos
+        s.start=now()
+        return
+      }
+    }
     const frames=Math.floor((now()-s.start)*s.rate/1000)
     if (!frames) return
     const advance=frames*s.stride
@@ -68,7 +78,7 @@ export function sound({x,mem,put,get,arg,alloc,imports,now,session}) {
   }
   function buffer(slot,thread) {
     const id=arg(0), s=buffers.get(id)
-    update(s)
+    update(id,s)
     switch(slot) {
     case 1: return reply(++s.refs,1)
     case 2:
