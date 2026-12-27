@@ -44,7 +44,76 @@ if(process.argv.includes('--attach')){
       assert.equal(x.stack(),stack)
       assert.deepEqual([0,4,8,12].map(i=>host.get(rect+i)|0),[-1,-2,10,14])
     }
-    for (const pc of [0x21160,0x7e11c8,0x7e11cc,0x7e14b4]){
+    const enter=0x7e11e8,leave=0x7e11ec,lock=stack-2048
+    // Import ranges still report unknown addresses to the host. In
+    // particular an unrecognized PC must never count as a successful call.
+    for (const pc of [0x21000,0x22fff,0x7e1000,0x7e1fff]){
+      x.enterGuest(pc,1)
+      host.put(x.stack(),0x20500)
+      assert.equal(x.runBatch(0,31),pc)
+      assert.equal(x.batchCount(),0)
+      assert.equal(x.stack(),stack-4)
+      x.reply(0,0)
+    }
+    const call=(pc,...args)=>{
+      const before=x.stack()
+      x.enterGuest(pc,args.length+1)
+      host.put(x.stack(),0x20500)
+      args.forEach((v,i)=>host.put(x.stack()+4*(i+1),v))
+      assert.equal(x.runBatch(0,31),0x20500)
+      assert.equal(x.batchCount(),1)
+      assert.equal(x.stack(),before)
+      return x.retval()
+    }
+    const fields=()=>[4,8,12].map(i=>host.get(lock+i)>>>0)
+    host.put(lock+4,-1)
+    host.put(lock+8,0)
+    host.put(lock+12,0)
+    for (const [pc,depth] of [[enter,1],[enter,2],[leave,1],[leave,0]]) {
+      assert.equal(call(pc,lock),0)
+      assert.deepEqual(fields(),[(depth-1)>>>0,depth,depth?1:0])
+    }
+    // A reused slot can have a different ID. The stored owner follows
+    // spawnThread even if the guest later changes its copy in the TEB.
+    x.spawnThread(1,19,0x20500,0,host.mem.length-65536,host.mem.length-64)
+    x.selectThread(1)
+    host.put(0x11024,31)
+    assert.equal(call(enter,lock),0)
+    assert.deepEqual(fields(),[0,1,19])
+    assert.equal(call(leave,lock),0)
+    x.selectThread(0)
+    // Stop before unlocking if the scheduler is due to rotate threads.
+    x.enterGuest(enter,4)
+    const pair=[leave,lock,0x20500,lock]
+    pair.forEach((word,i)=>host.put(x.stack()+4*i,word))
+    assert.equal(x.runBatch(0,1),leave)
+    assert.equal(x.batchCount(),1)
+    assert.deepEqual(fields(),[0,1,1])
+    assert.equal(x.runBatch(0,1),0x20500)
+    assert.equal(x.batchCount(),1)
+    assert.deepEqual(fields(),[0xffffffff,0,0])
+    assert.equal(x.stack(),stack)
+    // A rejected operation must reach JS with the original stack and lock.
+    for (const [pc,depth,owner] of [[enter,1,2],[leave,1,2],[leave,0,0],[enter,0xffffffff,1]]) {
+      host.put(lock+4,depth-1)
+      host.put(lock+8,depth)
+      host.put(lock+12,owner)
+      const original=fields()
+      x.enterGuest(pc,2)
+      host.put(x.stack(),0x20500)
+      host.put(x.stack()+4,lock)
+      assert.equal(x.runBatch(0,31),pc)
+      assert.equal(x.batchCount(),0)
+      assert.equal(x.stack(),stack-8)
+      assert.equal(host.arg(0),lock)
+      assert.deepEqual(fields(),original)
+      x.reply(0,1)
+    }
+    for(const [addr,len,bad] of [[0,0,0],[0,1,1],[65536,4,0],[0xffffffff,5,1],
+                               [host.mem.length-4,4,0],[host.mem.length-4,5,1]]){
+      assert.equal(call(0x7e115c,addr,len),bad)
+    }
+    for (const pc of [0x21160,0x7e11c8,0x7e11cc,0x7e14b4,enter,leave]){
       x.enterGuest(pc,2)
       host.put(x.stack(),0x20500)
       host.put(x.stack()+4,0xffffffff)

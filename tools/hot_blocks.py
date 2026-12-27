@@ -843,9 +843,11 @@ def fuse_regions(text, pcs, targets):
                     f'--moBudget; moLast={pc}u; goto local_{pc:x};')
 
         parts = []
+        spans = []
         for pc in region:
             start = text.index(f'void fn_{pc:08x}(')
             end = text.index('\n}',start)+2
+            spans.append((text.index('{',start)+1,end-1,pc))
             if pc == region[0]:
                 head, tail = text.index('{',start)+1, end-1
             block = text[text.index('{',start):end]
@@ -856,21 +858,34 @@ def fuse_regions(text, pcs, targets):
         code = '\n'.join(parts)
         if region[0] == 0x7579f0:
             # Keep voxel coordinates, flags and budget local through the nested
-            # span loops. All exits, including a slice boundary, commit once.
+            # span loops. Resume at any block after the scheduler yields. A
+            # voxel can span several slices without revisiting the entry.
             if set(re.findall(r'c->(\w+)',code)) - {'r','eip','eflags_cf','eflags_zf',
                                                     'eflags_sf','eflags_of','eflags_pf','eflags_af'}:
                 raise ValueError('non-integer voxel state')
-            code = '''
+            entries = ''.join(f'case {pc}u: goto local_{pc:x};\n' for pc in region)
+            helper = '''
+static __attribute__((noinline)) void voxel_region(X86 *c, unsigned entry) {
     X86 state;
     constexpr auto bytes=__builtin_offsetof(X86,eflags_df);
     __builtin_memcpy(&state,c,bytes);
     unsigned budget=moBudget, last=moLast;
     [&](X86 *c) {
+        switch(entry) {
+''' + entries + '''
+            default: __builtin_trap();
+        }
 ''' + code.replace('moBudget','budget').replace('moLast','last') + '''
     }(&state);
     __builtin_memcpy(c,&state,bytes);
     moBudget=budget; moLast=last;
+}
 '''
+            for begin, end, pc in sorted(spans,reverse=True):
+                text = text[:begin] + f' voxel_region(c,{pc}u); ' + text[end:]
+            first = min(text.index(f'void fn_{pc:08x}(') for pc in region)
+            text = text[:first] + helper + text[first:]
+            continue
         text = text[:head] + code + text[tail:]
     return text
 
@@ -1252,5 +1267,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                         for pc in sorted(hot) if 0x400000 <= pc < 0x800000)
         main = replace_once(main, '            indexed=true;', clear + '            indexed=true;')
         anchor = '        // Hot loops usually revisit the same few guest PCs.'
+        # Imports have no translated entry. Prove both ranges are empty
+        # before bypassing the hot cases and binary search on every call.
+        # Keep the same checked exit even if a future kit adds an extension.
+        if not any(0x7e1000 <= pc < 0x7e2000 or 0x21000 <= pc < 0x23000
+                   for pcs in parts.values() for pc in pcs):
+            shortcut = '''        if (pc-0x7e1000u<0x1000u || pc-0x21000u<0x2000u) {
+            if (!extend_block(&cpu,pc)) return pc;
+            FINISH_BLOCK();
+            continue;
+        }
+'''
+            main = replace_once(main, anchor, shortcut + anchor)
     main = replace_once(main, anchor, '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n'+anchor)
     (work/'main.cpp').write_text(main)

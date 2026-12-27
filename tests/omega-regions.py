@@ -40,9 +40,12 @@ for region in OMEGA_REGIONS:
     fused=fuse_regions(source,region,targets)
     assert 'goto local_' in fused
     code+=source+fused.replace('void fn_', 'void opt_')
-    heads.append(f'case {region[0]}: opt_{region[0]:08x}(&a); break;')
+    entries = region if region[0] == 0x7579f0 else region[:1]
+    for entry in entries:
+        heads.append(f'case {entry}: opt_{entry:08x}(&a); break;')
 code+='int main(){for(unsigned pc:{'+','.join(str(r[0])+'u' for r in OMEGA_REGIONS)+'}) {'
 code+=r"""
+  for(unsigned slices=1;slices<=(pc==0x7579f0?2u:1u);slices++)
   for(unsigned budget=0;budget<48;++budget)for(unsigned seed=0;seed<6;++seed){
     memset(memory,0,8192);
     memset(memory+0xaa1000,0,512);
@@ -76,9 +79,19 @@ code+=r"""
     memcpy(original,memory+0xaa1000,sizeof(original));
     memcpy(before,memory+0xb1d5e0,sizeof(before));
     memcpy(initial,memory,sizeof(initial));
-    moBudget=budget; moLast=pc;
-    switch(pc){
+    // Yield anywhere in a voxel and resume from the saved PC with a
+    // second slice. Compare both slices with a single uninterrupted trace.
+    unsigned executed=0;
+    for(unsigned pass=0;pass<slices;pass++){
+      if(pass && (moBudget || a.eip<0x7579f0 || a.eip>0x757ba0))break;
+      const auto allowance=pass?13u:budget;
+      moBudget=allowance; moLast=a.eip;
+      switch(a.eip){
 """ + '\n'.join(heads) + r"""
+        default:assert(false);
+      }
+      assert(moBudget<=allowance);
+      executed+=1+allowance-moBudget;
     }
     memcpy(result,memory,sizeof(result));
     memcpy(planes,memory+0xb1d5e0,sizeof(planes));
@@ -86,9 +99,8 @@ code+=r"""
     memcpy(memory+0xaa1000,original,sizeof(original));
     memcpy(memory,initial,sizeof(initial));
     memcpy(memory+0xb1d5e0,before,sizeof(before));
-    assert(moBudget<=budget);
-    for(unsigned i=0;i<=budget-moBudget;i++){
-      if(i==budget-moBudget)assert(moLast==b.eip);
+    for(unsigned i=0;i<executed;i++){
+      if(i+1==executed)assert(moLast==b.eip);
       switch(b.eip){
 """ + '\n'.join(cases) + r"""
       default:assert(false);

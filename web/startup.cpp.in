@@ -82,6 +82,9 @@ void recomp_seh_frame_leave(X86*) { __builtin_trap(); }
 struct GuestContext {
     X86 regs;
     uint32_t last_pc;
+#if defined(RECOMP_OMEGA_CHAINS) && defined(RECOMP_BULK_STRINGS)
+    uint32_t thread_id;
+#endif
 };
 static GuestContext contexts[32];
 static GuestContext *active = contexts;
@@ -101,6 +104,9 @@ void spawnThread(uint32_t slot, uint32_t id, uint32_t entry, uint32_t param,
     GuestContext *saved = active;
     selectThread(slot);
     *active = {};
+#if defined(RECOMP_OMEGA_CHAINS) && defined(RECOMP_BULK_STRINGS)
+    active->thread_id = id;
+#endif
     cpu.fs_base = 0x10000 + slot * 4096;
     cpu.fpu_tag = 0xffff;
     cpu.fpu_cw = 0x37f;
@@ -259,6 +265,27 @@ uint32_t runBatch(uint32_t millis, uint32_t limit) {
             auto v=rd32(p)+(pc==0x7e11c8?1u:~0u);
             wr32(p,v);
             reply(v,1);
+            break;
+        }
+        case 0x7e11e8: case 0x7e11ec: { // Enter/LeaveCriticalSection
+            // Match threads.mjs lock(). The JS scheduler handles contention
+            // and errors on the original stack, without a partial update.
+            const auto p=rd32(stack()+4);
+            if (p<0x10000 || p>guestCapacity-24) return pc;
+            const auto n=rd32(p+8);
+            const bool enter=pc==0x7e11e8;
+            if ((n && rd32(p+12)!=active->thread_id) ||
+                (!n && !enter) || (enter && n==0xffffffffu)) return pc;
+            const auto depth=enter ? n+1 : n-1;
+            wr32(p+4,depth-1);
+            wr32(p+8,depth);
+            wr32(p+12,depth ? active->thread_id : 0);
+            reply(0,1);
+            break;
+        }
+        case 0x7e115c: { // IsBadReadPtr
+            const auto addr=rd32(stack()+4), size=rd32(stack()+8);
+            reply(size && (addr<65536 || uint64_t(addr)+size>guestCapacity),2);
             break;
         }
         case 0x7e14b4: { // SetRect, including overlapping arguments
