@@ -62,7 +62,7 @@ def build(source, output, online_origin=PREVIEW, *, local_omega=False):
             manifest = json.loads((base / 'checksums.json').read_bytes())
             target = site / 'omega'
             target.mkdir()
-            for name in ('debug.wasm', 'meta.json', 'data.bin', 'license_ares.txt', 'files.json', 'checksums.json'):
+            for name in ('debug.wasm', 'meta.json', 'license_ares.txt', 'files.json', 'checksums.json'):
                 if name != 'checksums.json' and digest(base / name) != manifest[name]:
                     raise ValueError('Modified MO module or index')
                 shutil.copyfile(base / name, target / name)

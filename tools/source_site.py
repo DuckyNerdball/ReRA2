@@ -118,7 +118,7 @@ def omega_inputs(root, extracting):
     ids = [n for group in ('base', 'patch') for _, n in resources[group]]
     if not ids or any(type(i) is not int for i in ids) or sorted(ids) != list(range(len(ids))):
         raise ValueError('invalid local MO resource ids')
-    names = ['files.json', 'meta.json', 'data.bin', 'license_ares.txt', 'debug.wasm']
+    names = ['files.json', 'meta.json', 'license_ares.txt', 'debug.wasm']
     names.extend(f'files/{i}.bin' for i in ids)
     if extracting:
         return {name: digest(base/name) for name in names}
@@ -154,6 +154,12 @@ def assemble(data, output, wasm=None, development=False, simd_display=False):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
             if digest(dest) != files[path]:
+                if development and path == Path('omega/debug.wasm') and omega:
+                    with dest.open('rb') as f:
+                        if f.read(8) != b'\0asm\1\0\0\0':
+                            raise ValueError('invalid MO Wasm header')
+                    omega['debug.wasm'] = digest(dest)
+                    continue
                 if not development or path not in owners:
                     raise ValueError(f'release mismatch: {src}')
                 changed.add(owners[path])

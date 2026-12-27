@@ -13,7 +13,13 @@ const x=new WebAssembly.Instance(module,{env,wasi_snapshot_preview1:{fd_close:()
 x._initialize?.()
 const find=name=>meta.bindings.find(row=>row[2]===name)[3]
 const host=startup(x,{...meta,executable:'Ares.dll',launcher:true,entry:find('Ares_AllowSinglePlay')},
-  read('data.bin'),{}, {named:new Map(),desktops:new Map(),now:()=>0})
+  x.initializeData?null:read('data.bin'),{}, {named:new Map(),desktops:new Map(),now:()=>0})
+if(x.initializeData){
+  // This isolated extension test skips attachOmega. Bind its imports only
+  // after installing the extension region, just like the combined host.
+  assert(x.initializeData(2))
+  for(const slot of Object.keys(meta.imports))host.put(+slot,+slot)
+}
 x.enterGuest(find("Ares_AllowSinglePlay"),2)
 host.put(x.stack(),0x20500)
 host.put(x.stack()+4,0)

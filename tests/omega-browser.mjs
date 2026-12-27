@@ -110,7 +110,7 @@ export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=3
   const modules=[...new Set(paths.filter(path=>path.endsWith('.wasm')))]
   if(modules.length!==2 || !modules.some(path=>path.endsWith('/launcher/debug.wasm')) ||
      !modules.includes('/omega/debug.wasm') || !paths.includes('/omega/meta.json') ||
-     !paths.includes('/omega/data.bin') || paths.some(path=>/\.dll$/i.test(path)))
+     paths.some(path=>/\/(?:pe|server|omega\/data)\.bin$/i.test(path)) || paths.some(path=>/\.dll$/i.test(path)))
     throw Error('Unexpected MO extension requests '+JSON.stringify(modules))
   const canvas=q('main canvas')
   const size=canvas.width+'x'+canvas.height

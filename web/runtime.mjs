@@ -17,15 +17,17 @@ async function packageData(id,config,module,signal) {
     return response[type]()
   }
   async function program(prefix,launcher) {
-    const [meta,data,code]=await Promise.all([
-      read(prefix+'meta.json','json'),read(prefix+'pe.bin'),
+    const [meta,code]=await Promise.all([
+      read(prefix+'meta.json','json'),
       launcher?read(prefix+'debug.wasm').then(b=>WebAssembly.compile(b)):module
     ])
     if (meta.game!==id || !!meta.launcher!==launcher) throw Error('模块版本不匹配')
-    return {meta,image:new Uint8Array(data),code}
+    if (!WebAssembly.Module.exports(code).some(e=>e.name==='initializeData'))
+      throw Error('Missing static data initializer')
+    return {meta,code}
   }
-  const [parent,child,server]=await Promise.all([program('launcher/',true),program('',false),read('server.bin')])
-  return {parent,child,server:new Uint8Array(server)}
+  const [parent,child]=await Promise.all([program('launcher/',true),program('',false)])
+  return {parent,child}
 }
 
 // The splash and empty shell both paint non-black frames. Direct starts
@@ -318,14 +320,14 @@ async function execute({parent,child},session,files,signal) {
     await game
     throw done
   }
-  async function processGuest({meta,image,code}) {
+  async function processGuest({meta,code}) {
     const invoke=(i,...args)=>x.__indirect_function_table.get(i)(...args)
     const env={invoke_viij:invoke,invoke_ii:invoke,invoke_vi:invoke,invoke_vii:invoke,
       _emscripten_throw_longjmp(){throw Error('longjmp unsupported')}}
     const x=(await WebAssembly.instantiate(code,{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}})).exports
     x._initialize?.()
     if(x.rgbaBuffer)session.displayModule=x
-    const host=startup(x,meta,image,meta.launcher && session.omega?session.omega.launcher:files,session)
+    const host=startup(x,meta,null,meta.launcher && session.omega?session.omega.launcher:files,session)
     if(session.omega && !meta.launcher){
       const {attachOmega}=await import('./omega-runtime.mjs')
       await attachOmega(x,host,meta,session.omega,session.now)
@@ -510,7 +512,7 @@ async function execute({parent,child},session,files,signal) {
 export async function run({id,config,audioContext,module,files,container,signal,settings,campaign,sync}) {
   const programs=await packageData(id,config,module,signal)
   signal.throwIfAborted()
-  const session={sync,volume:config.volume,server:programs.server,video:false,movies:new Set(),
+  const session={sync,volume:config.volume,video:false,movies:new Set(),
     named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),
     now:(t=performance.now())=>Math.floor(t),
     event(name) {container.dataset.event=name}}

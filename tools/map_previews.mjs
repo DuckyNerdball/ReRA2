@@ -9,10 +9,9 @@ import {parseMap} from '../web/maps.mjs'
 import {maps} from '../web/battle-maps.mjs'
 
 async function catalog(root,files,game,volume) {
-  const server=readFileSync(root+'server.bin')
   const complete=Symbol()
   let tick=0,parent,resume,child
-  const session={volume,server,named:new Map(),desktops:new Map(),movies:new Set(),
+  const session={volume,named:new Map(),desktops:new Map(),movies:new Set(),
     match:{game},video:false,now:()=>tick,delay:async ms=>{tick+=ms},
     storage:()=>({quota:2**32,usage:0}),
     async idle(threads) {
@@ -31,7 +30,8 @@ async function catalog(root,files,game,volume) {
     const x=new WebAssembly.Instance(new WebAssembly.Module(read('debug.wasm')),
       {env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}}).exports
     x._initialize?.()
-    const host=startup(x,meta,read('pe.bin'),files,session)
+    if(!meta.launcher && !x.initializeData)session.server=readFileSync(root+'server.bin')
+    const host=startup(x,meta,x.initializeData?null:read('pe.bin'),files,session)
     session.desktops.set(meta.launcher?1:2,host.ui)
     for(let i=0;i<6000000;i++) {
       const pc=x.run(tick),name=meta.imports[pc]

@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from source_site import TARGETS, assemble, relative, layout
 from site_index import write, refresh_offline
 from source_kit import export
+from static_data import emit
+from struct import pack_into
 from source_build import build
 from aot_audit import REQUIRED
 
@@ -54,8 +56,21 @@ class SourceKit(unittest.TestCase):
                     config['wasm'] = name
                 (self.wasm / (key+'.wasm')).write_bytes(key.encode())
                 files[name] = sha256(key.encode()).hexdigest()
+            code = self.stage/game
+            (code/'launcher').mkdir(parents=True)
+            checks = {key.split('/',1)[1]: sha for key,sha in files.items()}
+            for name in ('meta.json', 'launcher/meta.json'):
+                write(code/name,dict(base=0x400000, imports={},server=dict(base=0x3000000,imports={})))
+            for name in ('pe.bin','launcher/pe.bin','server.bin'):
+                (code/name).write_bytes(b'Hello world\0'+bytes(244))
+            for f in code.rglob('*'):
+                if f.is_file():
+                    checks[f.relative_to(code).as_posix()] = sha256(f.read_bytes()).hexdigest()
+            write(code/'checksums.json',checks)
+            for f in code.rglob('*'):
+                if f.is_file():
+                    files[f.relative_to(self.stage).as_posix()] = sha256(f.read_bytes()).hexdigest()
             cfg = game+'/config.json'
-            (self.stage / game).mkdir()
             body = json.dumps(config).encode()
             (self.stage / cfg).write_bytes(body)
             files[cfg] = sha256(body).hexdigest()
@@ -73,6 +88,8 @@ class SourceKit(unittest.TestCase):
         kit = self.root / 'kit'
         export(kit, self.packages, self.data)
         self.assertEqual(set(json.loads((kit/'targets.json').read_text())), set(TARGETS))
+        self.assertIn('Hello world', (kit/'static/ra2.inc').read_text())
+        self.assertFalse(list(kit.rglob('*.bin')))
         for name in ('expand565.cpp', 'runtime.mjs', 'threads.mjs', 'rgb565.mjs'):
             self.assertTrue((kit/'web'/name).is_file())
         with self.assertRaisesRegex(ValueError, 'SIMD display'):
@@ -84,6 +101,39 @@ class SourceKit(unittest.TestCase):
         self.assertEqual(len(list(self.site.rglob('mounts.json'))), 2)
         with self.assertRaises(FileExistsError):
             assemble(self.data, self.site, self.wasm)
+
+    def test_static_tables(self):
+        buf = bytearray(512)
+        base = 0x400000
+        pack_into('<III', buf, 4, base+100, base+160, 0x12345678)
+        buf[25:31] = b'scene\0'
+        buf[44:54] = 'unit\0'.encode('utf-16-le')
+        pack_into('<I', buf, 136, 256)
+        pack_into('<IIHHHHII', buf, 256, 0, 0, 0, 0, 0, 1, 5, 24)
+        pack_into('<IIII', buf, 280, 400, 12, 0, 0)
+        path = self.root/'test.inc'
+        records = emit(path, 'test', buf, dict(base=base, imports={base+12: 'test'}), {base+100})
+        self.assertEqual(records['sha256'], sha256(buf).hexdigest())
+        for key in ('directories', 'entries', 'resources', 'codePointers', 'dataPointers',
+                    'importSlots', 'strings', 'wideStrings'):
+            self.assertEqual(records['records'][key], 1)
+        source = path.read_text()
+        self.assertIn('u"unit"', source)
+        self.assertIn('"scene"', source)
+        self.assertIn('base + 0xa0', source)
+        pack_into('<I', buf, 280, len(buf))
+        with self.assertRaisesRegex(ValueError, 'outside region'):
+            emit(path, 'test', buf, dict(base=base, imports={}), set())
+
+    def test_no_fallback_to_program_images(self):
+        kit = self.root/'kit'
+        export(kit, self.packages, self.data)
+        (kit/'static/server.inc').unlink()
+        (kit/'server.bin').write_bytes(bytes(256))
+        with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest') as compiler:
+            with self.assertRaises(FileNotFoundError):
+                build(self.root/'compiled', ['ra2'], 1)
+            compiler.assert_not_called()
 
     def test_limit_inlining(self):
         for names,dev in [(['ra2'],False),(['yuri'],True)]:
@@ -189,6 +239,9 @@ class SourceKit(unittest.TestCase):
         write(mo/'files.json', {'base': [['version', 0]], 'patch': [['version', 1]]})
         for name in ('meta.json','data.bin','license_ares.txt','debug.wasm','files/0.bin','files/1.bin'):
             (mo/name).write_bytes(name.encode())
+        write(mo/'meta.json',dict(base=0x3100000,imports={}))
+        (mo/'data.bin').write_bytes(bytes(256))
+        write(mo/'checksums.json',{f.name: sha256(f.read_bytes()).hexdigest() for f in mo.iterdir() if f.is_file()})
         (mo/'unused.dll').touch()
         (mo/'src').mkdir()
         pcs = [1, 2, 1+0x5000000, *REQUIRED['yuri']]

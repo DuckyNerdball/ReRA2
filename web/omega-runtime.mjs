@@ -12,10 +12,12 @@ function omegaNames(mem){
 }
 
 export async function attachOmega(x,host,meta,{extension,data},now){
-  if(meta.game!=='yuri'||meta.launcher||extension.base!==0x3100000||data.length>0x100000)
+  if(meta.game!=='yuri'||meta.launcher||extension.base!==0x3100000||(x.regionSize?.(2) ?? data?.length)>0x100000)
     throw Error('Unexpected Ares profile')
   omegaNames(host.mem)
-  host.mem.set(data,extension.base)
+  if(x.initializeData){
+    if(!x.initializeData(2))throw Error('Missing extension data')
+  }else host.mem.set(data,extension.base)
   for(const [slot,name] of Object.entries(extension.imports)){
     meta.imports[slot]=name
     host.put(+slot,+slot)
@@ -73,8 +75,8 @@ export async function prepareOmega(yuri,choice,store,signal,installed){
     if(!r.ok)throw Error('Missing local MO file '+path)
     return r[type]()
   }
-  const [index,extension,bytes]=await Promise.all([
-    read('files.json','json'),read('meta.json','json'),read('data.bin','arrayBuffer')])
+  const [index,extension]=await Promise.all([
+    read('files.json','json'),read('meta.json','json')])
   function entries(kind){
     if(installed)return index[kind].filter(([name])=>installed.has(name)).map(([name])=>[name,installed.get(name)])
     return index[kind].map(([name,id])=>[name,{getFile:()=>read('files/'+id+'.bin','blob')}])
@@ -84,5 +86,5 @@ export async function prepareOmega(yuri,choice,store,signal,installed){
     throw Error('Mental Omega map catalog mismatch')
   const players=choice.players??[{country:0,color:2,position:-1,team:-1},{country:3,color:1,position:-1,team:-1,ai:1}]
   const {files,campaign}=await source.prepare({...choice,players},store)
-  return {launcher:yuri,files,campaign,extension,data:new Uint8Array(bytes)}
+  return {launcher:yuri,files,campaign,extension}
 }

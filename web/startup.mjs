@@ -19,7 +19,9 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   const commandLine = !launcher && session.omega ? exe+' -CD -SPEEDCONTROL' : exe
   const offset = x.initGuest(entry, launcher || !x.guestCapacity ? 224 : 320)
   const mem = new Uint8Array(x.memory.buffer,offset,x.guestCapacity?.() ?? (224<<20))
-  mem.set(image,base)
+  if (x.initializeData) {
+    if (!x.initializeData(0)) throw Error('Missing program data')
+  } else mem.set(image,base) // Legacy trace diagnostics only.
   if (!launcher && session.match) {
     if (!x.setBattle?.(11,0)) throw Error('Skirmish API unavailable')
     imports[0x20510]='host!match'
@@ -62,7 +64,7 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   let next = 0x1000000, spare
   // Keep the DLL, DirectDraw surfaces (64..128 MiB) and thread stacks separate.
   const lowLimit=server?.base??0x4000000, highLimit=mem.length-(32<<20)
-  let afterDLL=server ? server.base+session.server.byteLength : 0x4000000
+  let afterDLL=server ? server.base+(x.regionSize ? x.regionSize(1) : session.server.byteLength) : 0x4000000
   if(session.omega && !launcher)afterDLL=0x3200000
   function alloc(size, alignment=16) {
     const length=Math.ceil(Math.max(size,1)/16)*16
@@ -722,7 +724,9 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
       if (dll==='comctl32.dll') return x.reply(0x20600,1)
       if (dll!==server?.name) throw Error('unknown library '+dll)
       if (attached) return x.reply(server.base,1)
-      mem.set(session.server,server.base)
+      if (x.initializeData) {
+        if (!x.initializeData(1)) throw Error('Missing component data')
+      } else mem.set(session.server,server.base)
       Object.assign(imports,server.imports)
       for (const slot of Object.keys(server.imports)) put(+slot,+slot)
       imports[0x20200]='host!attached'

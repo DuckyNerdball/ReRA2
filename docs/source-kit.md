@@ -1,56 +1,74 @@
 # 本地源码构建
 
-这是私人构建包，含 RA2 与尤里的复仇的已翻译 C++、启动器、运行库头文件和构建脚本。
-将整个源码包保存在站点目录外。不要将源码包、个人存档或构建目录上传到资源桶。
+本地私有源码包包含 RA2、尤里的复仇、两个启动器和心灵终结扩展。请将源包与站点、游戏资源分开保存。编译所需的全部项目文件都在源码包内。公开 Git 仓库只保留通用工具及运行库改动。
 
 ## 只编译 Wasm
 
-使用 Python 3.11+ 和已激活、已初始化的 Emscripten 7.0.5。在源码包根目录执行以下命令。
-编译时不需要游戏资源、原版程序、DLL、旧 Wasm、翻译缓存或相邻的 RecompCore 工程。
+使用 Python 3.11+ 和已初始化的 Emscripten 7.0.5。在源码包根目录执行以下命令。验证步骤使用 Node 22+。
 
 ```sh
-python3 tools/source_build.py ../source-wasm -j 5
+python3 -B tools/source_build.py ../source-wasm -j 8
+node tools/verify_static.mjs ../source-wasm
 ```
 
-默认生成 ra2.wasm、yuri.wasm、ra2-launcher.wasm 和 yuri-launcher.wasm。每款游戏的战役、读档和遭遇战共用一个主程序。
-可用 `--target ra2` 单独编译，重复传入该参数可选多个目标。
-每个模块与 targets.json 的 SHA-256 一致才会替换输出文件。
-修改源码后可用 `--development` 将不同版本编译至单独目录。默认组装只接受与资源包匹配的版本。
+默认编译 `targets.json` 中的所有目标。完整包输出 `ra2.wasm`、`ra2-launcher.wasm`、`yuri.wasm`、`yuri-launcher.wasm`、`omega.wasm`、`manifest.json` 和 `checksums.json`。元数据与导入表在 manifest 中。构建时不需要游戏资源、原版程序、DLL、旧 Wasm、翻译缓存或相邻的 RecompCore 工程。
+
+单独编译可以指定 `--target ra2`，也可重复传入 `--target`。默认逐模块校验发布摘要。修改源码后使用 `--development` 和新的输出目录。完整性验证要求所有模块齐备。
+
+## 初始化数据
+
+`static/*.inc` 定义字符串、UTF-16 文本、代码和数据地址、导入槽、资源目录及固定位置的数值。地址分类按翻译清单和地址范围推断。未恢复具体字段名、结构或资源语义的部分保留为 32 位常量。修改时需保持客机地址及相邻记录边界。`static/*.cpp` 指定各模块的初始化顺序，`web/static_data.hpp` 负责写入线性内存。未使用 x86 解释器。
+
+| 区域编号 | 用途 | 初始化时机 |
+| --- | --- | --- |
+| 0 | 主程序或启动器 | 创建客机后 |
+| 1 | 共享组件 | 第一次加载组件时 |
+| 2 | Ares 扩展 | MO 绑定扩展导入前 |
+
+MO 在自己的模块内编译尤里主程序和共享组件的初值。游戏启动时复用尤里启动器。每个程序只有一份逻辑模块，战役、读档、遭遇战均复用它。
+
+`verify_static.mjs` 直接实例化各个 Wasm。它先把目标区域填成非零值，调用初始化器后逐区校验原始内存摘要，再复查有无相互覆盖。只读取源包和构建产物。若需新增未翻译的代码，仍要单独补充相应 C++ 定义。
 
 ## 组装并启动
 
-另行提供同一版本的 game-data 目录，包含网页、配置、初始化数据、媒体和游戏资源。
-组装使用新的空路径，读取资源清单并逐文件校验。Node 22+ 用于额外审计。
+单独提供同一版本的 `game-data`，其中有前端、配置、媒体和游戏资源。以下命令要求站点输出路径尚不存在。
 
 ```sh
-python3 tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
+python3 -B tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
 node tools/audit-stage.mjs ../source-site --offline --all-choices
-python3 tools/serve-stage.py ../source-site --port 8941
+python3 -B tools/serve-stage.py ../source-site --port 8941
 ```
 
 在 Chrome 打开 [本机站点](http://127.0.0.1:8941/)。浏览器存档按来源隔离，换端口后不会自动显示其他端口的存档。
-资源包中的 pe.bin、server.bin 是原始输入派生的初始化数据。重新生成这些数据及翻译未覆盖的执行路径仍需要原始输入。
-## 本机心灵终结扩展
 
-如果 targets.json 中有 omega，源码包另含扩展版尤里引擎及 Ares 许可文件。
-This product includes software developed by the Ares Contributors.
-与该扩展配套的独立资源包有 omega/checksums.json。使用这套资源时，在编译四个基础模块后、
-组装站点前，另执行以下命令。全部 MO 任务与遭遇战共用这一份扩展引擎及原有尤里启动器。
+## 一次性迁移旧源包
+
+仅在从旧版初次迁移时，在开发仓库根目录执行下面的命令。日常重建从上面的“只编译 Wasm”开始。旧版数据读取器不会复制到新源包。
 
 ```sh
-python3 tools/source_build.py ../source-wasm --target omega -j 5
+python3 -B tools/static_data.py build/standalone-src build/game-data build/new-source
+python3 -B build/new-source/tools/source_build.py build/new-wasm --development -j 8
+node build/new-source/tools/verify_static.mjs build/new-wasm --pin
+python3 -B tools/static_site.py build/game-data build/new-wasm build/new-site
+python3 -B tools/source_site.py build/new-site build/new-data --extract-data
 ```
+
+迁移时按旧版校验清单读取 pe.bin、server.bin 和 omega/data.bin。校验全部区域后，`--pin` 会把新模块的摘要写入新源包的 targets.json。新资源包排除旧程序初值，并重新生成版本标识和离线清单，旧数据保留不变。
+
+## 本机心灵终结扩展
+
+This product includes software developed by the Ares Contributors.
 
 MO 使用 640 MiB 静态客机内存、常用代码块快速分派和固定目标尾调用。浏览器需支持 WebAssembly 尾调用和 SIMD。直接跳转与普通分派共用每片 8192 个代码块的预算。
 
-组装命令不变。会校验扩展模块、初始化数据、许可、资源索引和各资源文件。
+组装时校验扩展模块、许可、资源索引和各资源文件。
 此模块仅供本机，普通下载包和 Cloudflare 导出都不包含它。扩展只覆盖已翻译的执行路径。
-MO 的源码和资源需同时匹配本机版本，开发模式不会忽略扩展校验失败。
+MO 的源码和资源需同时匹配本机版本，开发模式仍校验游戏资源。
 
 ## 独立开发构建
 
 修改已翻译的 C++ 或构建优化后，可用同一份游戏数据生成独立的本机开发站点。
-下例从源码编译四个模块。目录名可自行指定，站点输出目录必须尚不存在。
+下例从源码编译所有模块。目录名可自行指定，站点输出目录必须尚不存在。
 
 ```sh
 python3 tools/source_build.py ../dev-wasm --development -j 5
@@ -71,7 +89,7 @@ RA2、尤里和 MO 主程序默认对符合条件的 REP MOVS 和 REP STOS 启�
 单独在开发版编译时增加 `--render-probe` 可导出实验重绘入口。仅供本地诊断，
 正常游戏不会自动启用额外重绘。启动器不包含 SIMD 显示代码或重绘入口。
 
-只对自己编译的模块使用开发模式。它允许四个指定模块的哈希变化，仍校验其余输入。在开发站点上测试源码包中的显示代码时，给 source_site.py 增加 --simd-display 参数。原始输入校验完成后会从源码包更新 runtime.mjs、rgb565.mjs 和离线清单。
+只对自己编译的模块使用开发模式。它允许指定模块的哈希变化，仍校验其余输入。在开发站点上测试源码包中的显示代码时，给 source_site.py 增加 --simd-display 参数。原始输入校验完成后会从源码包更新 runtime.mjs、rgb565.mjs 和离线清单。
 主程序或启动器发生变化时，对应游戏会获得新的构建目录、存档标识及离线索引。
 原游戏数据、旧存档和正式站点保持不变。开发版移除原构建的预取记录，保留任务选择，
 不能用旧版开局记录通过 `--all-openings` 验收。启动前运行上述 Node 审计检查模块接口。

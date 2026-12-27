@@ -2,23 +2,15 @@
 
 ## 从本地源码构建
 
-本机独立源码包在 `build/standalone-src`，匹配的游戏数据和网页在 `build/game-data`。
-使用 Python 3.11+ 和 Emscripten 7.0.5。编译阶段只需要源码包和工具链。
-详细说明见[独立构建步骤](docs/source-kit.md)。生成的翻译源码和资源均保留在本机，单独克隆 Git 仓库不包含这两份输入。
-
-在本仓库目录中重新导出时，使用尚不存在的输出目录。第一步从已验证站点提取当前版本数据，
-第二步从本地翻译源码和运行库收集构建文件，读取资源清单中的目标摘要。两步均不复制旧 Wasm。
+本机的五模块源码包位于 `build/standalone-v2/source`。只需这份源包、Python 3.11+ 和 Emscripten 7.0.5 即可编译。源包里包含翻译后的 C++、静态数据定义和运行库。Git 仓库单独克隆后没有私有翻译源码或游戏资源。
 
 ```sh
-python3 tools/source_site.py build/local-standalone build/game-data --extract-data
-python3 tools/source_kit.py build/standalone-src --stage build/game-data
-cd build/standalone-src
-python3 tools/source_build.py ../source-wasm -j 5
-python3 tools/source_site.py ../game-data ../source-site --wasm ../source-wasm
-node tools/audit-stage.mjs ../source-site --offline --all-choices
+cd build/standalone-v2/source
+python3 -B tools/source_build.py ../rebuild -j 8
+node tools/verify_static.mjs ../rebuild
 ```
 
-修改源码后，可以在编译和组装时均指定 `--development`，生成带独立构建标识的本机站点。详见[独立开发构建](docs/source-kit.md#独立开发构建)。
+五个模块和两个 JSON 清单位于 `../rebuild`。Node 只用于验证。组装可玩站点时再单独提供与版本匹配的游戏资源。详见[独立构建步骤](docs/source-kit.md)。
 
 ## 局域网联机
 

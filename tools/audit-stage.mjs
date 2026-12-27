@@ -66,15 +66,16 @@ for (const game of ['ra2','yuri']) {
     }
     assert.equal(size,offline.size)
   }
-  for (const file of [game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json','server.bin','pe.bin','launcher/pe.bin']) {
+  const files=[game+'.wasm','launcher/debug.wasm','launcher/meta.json','meta.json']
+  assert.deepEqual(Object.keys(checks).sort(),files.slice().sort())
+  for (const file of files) {
     const bytes=read(join(base,file))
     assert.equal(hash(bytes),checks[file],file)
-    if(file.endsWith('.bin')) assert.equal(bytes.readUInt16LE(),0)
     if(file.endsWith('.wasm')) {
       const module=new WebAssembly.Module(bytes)
       for(const {module:m,name,kind} of WebAssembly.Module.imports(module))
         assert(kind==='function' && allowed.has(m+'.'+name),m+'.'+name)
-      assert(WebAssembly.Module.exports(module).some(x=>x.name==='run'))
+      for(const name of ['run','initializeData','regionSize'])assert(WebAssembly.Module.exports(module).some(x=>x.name===name),name)
     }
   }
   for (const menu of menus) for (const {path,digest,size} of menu.mounts) {
@@ -131,7 +132,7 @@ if(versions['mental-omega']?.omega){
   const {base,patch}=json('omega/files.json')
   const ids=[...base,...patch].map(([,id])=>id).sort((a,b)=>a-b)
   assert(ids.length && ids.every((id,i)=>id===i),'MO resource ids')
-  const files=['files.json','meta.json','data.bin','license_ares.txt','debug.wasm',...ids.map(id=>'files/'+id+'.bin')]
+  const files=['files.json','meta.json','license_ares.txt','debug.wasm',...ids.map(id=>'files/'+id+'.bin')]
   const entries=readdirSync(dir,{recursive:true}).filter(p=>p!=='files')
   if(entries.includes('checksums.json')){
     const checks=json('omega/checksums.json')
@@ -145,7 +146,7 @@ if(versions['mental-omega']?.omega){
   for(const {module:m,name,kind} of WebAssembly.Module.imports(module))
     assert(kind==='function' && allowed.has(m+'.'+name),m+'.'+name)
   const exports=new Set(WebAssembly.Module.exports(module).map(item=>item.name))
-  for(const key of ['run','attach','setBattle','enterGuest'])assert(exports.has(key),key)
+  for(const key of ['run','attach','setBattle','enterGuest','initializeData','regionSize'])assert(exports.has(key),key)
   expectedModules.add('omega/debug.wasm')
   console.log('Local MO extension',ids.length,'resources')
 }

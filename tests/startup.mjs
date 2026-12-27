@@ -250,7 +250,7 @@ const session = {volume,video,decode,movies:new Set(),desktops:new Map(),trace:p
       }
     }
   },
-  now:()=>tick,delay:async ms=>{ tick+=ms },server:readFileSync(root+'/server.bin'),named:new Map(),storage() {
+  now:()=>tick,delay:async ms=>{ tick+=ms },named:new Map(),storage() {
   const {blocks,bsize,bavail} = statfsSync(root)
   return {quota:blocks*bsize,usage:(blocks-bavail)*bsize}
 }}
@@ -341,7 +341,6 @@ async function execute(dir) {
   const meta = JSON.parse(file('meta.json'))
   assert.equal(meta.game,game)
   if (!meta.launcher) {
-    checkDialogs(file('pe.bin'))
     const imports={...meta.imports}
     const open=Object.keys(imports).find(slot=>imports[slot]==='binkw32.dll!_BinkOpen@8')
     assert(open)
@@ -356,11 +355,14 @@ async function execute(dir) {
   const x = new WebAssembly.Instance(new WebAssembly.Module(file('debug.wasm')),{env,wasi_snapshot_preview1:{fd_close:()=>8,fd_write:()=>8,fd_seek:()=>8}}).exports
   x._initialize?.()
   if(pair?.pointer && !meta.launcher)x.enablePeerFeedback()
-  const host = startup(x,meta,file('pe.bin'),meta.launcher?launcherFiles:files,session)
+  if(!meta.launcher && !x.initializeData)session.server=readFileSync(root+'/server.bin')
+  const image=x.initializeData?null:file('pe.bin')
+  const host = startup(x,meta,image,meta.launcher?launcherFiles:files,session)
+  if(!meta.launcher)checkDialogs(image??host.mem.subarray(meta.base,meta.base+x.regionSize(0)))
   if(omega && !meta.launcher){
     const {attachOmega}=await import('../web/omega-runtime.mjs')
     const extension=JSON.parse(readFileSync(omega+'/meta.json'))
-    const data=readFileSync(omega+'/data.bin')
+    const data=x.initializeData?null:readFileSync(omega+'/data.bin')
     console.log('Ares initialized',await attachOmega(x,host,meta,{extension,data},session.now))
   }
   if (!meta.launcher) events.push('imports','entry:'+'0x'+meta.entry.toString(16))

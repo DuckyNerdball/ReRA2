@@ -188,7 +188,9 @@ try {
       console.log('NO_CAMPAIGN_MEDIA',profile,mission,paths.length)
     }
     if(process.env.CHECK_MODULES!=='1')return
-    const modules=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.endsWith('.wasm'))")
+    const requests=await evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname)")
+    assert.deepEqual(requests.filter(path=>/\/(?:pe|server|omega\/data)\.bin$/i.test(path)),[])
+    const modules=requests.filter(p=>p.endsWith('.wasm'))
     const paths=[...new Set(modules)].sort()
     const main=paths.find(path=>path.endsWith('/'+profile+'.wasm'))
     assert(main,'missing main Wasm: '+paths)

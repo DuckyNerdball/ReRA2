@@ -1,4 +1,4 @@
-"""Export trusted local translations for private offline builds."""
+"""One-time export from a legacy translation and its matching data files."""
 import argparse
 import json
 import re
@@ -7,7 +7,8 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from source_site import digest, layout
-from aot import CORE, ROOT
+from guest_compiler import CORE, ROOT
+from static_data import migrate
 
 
 def export(out, packages, stage, omega=None):
@@ -21,7 +22,7 @@ def export(out, packages, stage, omega=None):
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, path)
 
-        for item in ('tools/aot.py', 'tools/aot_audit.py', 'tools/source_build.py', 'tools/hot_blocks.py',
+        for item in ('tools/guest_compiler.py', 'tools/verify_static.mjs', 'tools/aot_audit.py', 'tools/source_build.py', 'tools/hot_blocks.py',
                      'web/ddraw.cpp', 'web/expand565.cpp', 'web/battle.h', 'web/startup.cpp.in'):
             copy(ROOT / item, item)
         for item in ('LICENSE', 'runtime/guest_ddraw.hpp', 'runtime/ddraw_blit.hpp',
@@ -55,7 +56,7 @@ def export(out, packages, stage, omega=None):
         if omega is not None:
             if not json.loads((stage/'versions.json').read_bytes()).get('mental-omega', {}).get('omega'):
                 raise ValueError('expected an active local MO profile')
-            for name in ('data.bin','meta.json','license_ares.txt'):
+            for name in ('meta.json','license_ares.txt'):
                 if digest(stage/'omega'/name) != digest(omega/name):
                     raise ValueError(f'MO profile mismatch: {name}')
             src = omega/'src'
@@ -69,8 +70,13 @@ def export(out, packages, stage, omega=None):
             if (src/'coverage.json').exists():
                 copy(src/'coverage.json', dest/'coverage.json')
             copy(omega/'license_ares.txt', dest/'license_ares.txt')
-            hashes['omega'] = digest(stage/'omega/debug.wasm')
+            checks = json.loads((stage/'omega/checksums.json').read_bytes())
+            hashes['omega'] = checks['debug.wasm']
+            binary = stage/'omega/debug.wasm'
+            if binary.exists() and digest(binary) != hashes['omega']:
+                raise ValueError('MO profile mismatch: debug.wasm')
         (kit / 'targets.json').write_text(json.dumps(hashes, indent=2))
+        migrate(kit, stage)
         kit.rename(out)
 
 
