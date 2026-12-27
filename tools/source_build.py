@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import aot
+from aot_audit import require_complete
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
@@ -40,7 +41,8 @@ def build(output, names, jobs, development=False, path_queries=None, scans=False
         game, launcher, flags = ('yuri', False, {'static_arena': True, 'fast_yuri': True}) if omega else TARGETS[name]
         src = ROOT / 'src' / ('omega' if omega else game) / ('launcher' if launcher else 'main')
         bulk_enabled = not launcher and bulk is not False
-        print('Compiling', name, flush=True)
+        report = require_complete(src)
+        print('Compiling', name, report['blocks'], 'audited blocks', flush=True)
         with TemporaryDirectory(dir=output) as tmp:
             tmp = Path(tmp)
             (tmp / 'meta.json').write_text(json.dumps(dict(game=game, launcher=launcher)))

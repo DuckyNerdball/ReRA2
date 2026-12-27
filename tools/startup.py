@@ -3,6 +3,7 @@ import re
 import os
 import shutil
 from collections import deque
+from aot_audit import SIDEBAR_CALLBACKS, RENDERERS
 from mount import mount
 from milestones import verify
 from dll import server
@@ -10,31 +11,12 @@ from boot import (ROOT, load, cs, json, pefile, Path, SimpleNamespace, translate
                   subprocess, tempfile)
 
 
+YURI_RENDERERS = RENDERERS["yuri"]
 GAME = os.environ.get("GAME", "yuri")
 if GAME not in ("ra2", "yuri"):
     raise ValueError(GAME)
 VTABLE_START, VTABLE_END = (0x79a000, 0x7c9000) if GAME == "ra2" else (0x7e1604, 0x810000)
-# Two 16-slot voxel renderer tables at 0x846840 (indexed call at 0x756843).
-# Translucent construction previews use entries absent from startup traces.
-YURI_RENDERERS = (
-    0x756dd0, 0x756f80, 0x757120, 0x757360, 0x7575a0, 0x757790,
-    0x757980, 0x757bf0, 0x757e70, 0x758030, 0x7581f0, 0x758430,
-    0x7df7c0, 0x7df8c0, 0x7df9c0, 0x7dfae0, 0x7dfc00, 0x7dfd00,
-)
-# Array destructors pushed before the call to 0x40afd0 (CALL EBP at 0x40aff5).
-YURI_DESTRUCTORS = (0x40d260, 0x50ff40, 0x6f25d0)
-# Mission briefing (dialog 268) passes its callback in EDX at 63b196 / 65f62e.
-# Save list sorting passes a comparator to qsort at 0x53c345 in RA2.
-# The remaining dialog procedures for Delete Game, Game Controls and confirmation
-# are passed via EDX, outside the direct call graph.
-# Game Controls writes floating-point options through the CRT dispatch table.
-# Campaign score dialog 259 loads EDX at 0x69a6ae / 0x6c8ed7.
-SIDEBAR_CALLBACKS = {
-    'ra2': (0x69a7d0, 0x63b270, 0x53c650, 0x53b650, 0x4cfc00, 0x5b48c0,
-            0x787168, 0x786e12, 0x786e78, 0x786db8, 0x786e60),
-    'yuri': (0x6c8ff0, 0x65f710, 0x559d30, 0x558cb0, 0x4e1fe0, 0x5d36a0,
-             0x7ceed8, 0x7ceb82, 0x7cebe8, 0x7ceb28, 0x7cebd0, *YURI_RENDERERS, *YURI_DESTRUCTORS),
-}
+
 # Guest-side callbacks must also appear as code literals in translated blocks.
 RA2_CALLBACKS = {
     0x4075b0, 0x4094d0, 0x41ba10, 0x45ecf0, 0x480c00, 0x49c3f0, 0x4a9af0, 0x4f0290, 0x4f8cf0, 0x511300, 0x511380,
@@ -61,7 +43,7 @@ def virtual_entries(image,code,bodies,span=256):
             yield target
 
 
-def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=None, incremental=False, emit=translate_block):
+def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=None, incremental=False, emit=translate_block, no_return=(), game=GAME):
     kit.RESUMABLE_STACKS = True
     engine = kit.Translator(image, set(), SimpleNamespace(eager_flags=True, x87_direct=True))
     image.md.detail = True
@@ -95,7 +77,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
     if existing is not None and not callbacks:
         # Constructors store literal vtable addresses. Stop at the next non-code word.
         todo.clear()
-        if GAME=="yuri": todo.extend([0x52b720,0x52b6a0,0x41c610,0x48bc20,0x7c8d20])  # qsort comparators
+        if game=="yuri": todo.extend([0x52b720,0x52b6a0,0x41c610,0x48bc20,0x7c8d20])  # qsort comparators
         todo.extend(virtual_entries(image,code,existing.values(),64))
     visited = set()
     while todo and len(result) < limit:
@@ -119,17 +101,17 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
             if ins.group(cs.CS_GRP_RET):
                 break
             if ins.group(cs.CS_GRP_CALL) or ins.group(cs.CS_GRP_JUMP):
-                if ins.id != cs.x86.X86_INS_JMP:
+                if ins.id != cs.x86.X86_INS_JMP and ins.address not in no_return:
                     todo.append(ins.address+ins.size)
                 if ins.operands[0].type == cs.x86.X86_OP_IMM:
                     target = ins.operands[0].imm
                     todo.append(target)
-                    if GAME=='yuri' and target in (0x622650,0x60d380) and dialog_proc and edges is not None:
+                    if game=='yuri' and target in (0x622650,0x60d380) and dialog_proc and edges is not None:
                         edges.add(dialog_proc)
                     # The third argument to this constructor is called via [esi+4].
-                    if GAME=='yuri' and target==0x628070 and len(pushed)>=3 and edges is not None:
+                    if game=='yuri' and target==0x628070 and len(pushed)>=3 and edges is not None:
                         edges.add(pushed[-3])
-                    if GAME=='yuri' and target in (0x4068f0,0x40afd0,0x7c8b48):  # array constructors/destructors and qsort
+                    if game=='yuri' and target in (0x4068f0,0x40afd0,0x7c8b48):  # array constructors/destructors and qsort
                         todo.extendleft(pushed)
                 break
         else:
@@ -141,7 +123,7 @@ def blocks(kit, image, entry, code, limit, existing=None, callbacks=None, edges=
                 if any(a<=addr<b for a,b in code):
                     edges.add(('callback',addr))
             if ins.group(cs.CS_GRP_CALL) or ins.group(cs.CS_GRP_JUMP):
-                if ins.id != cs.x86.X86_INS_JMP:
+                if ins.id != cs.x86.X86_INS_JMP and ins.address not in no_return:
                     edges.add(ins.address+ins.size)
                 if ins.operands[0].type == cs.x86.X86_OP_IMM:
                     edges.add(ins.operands[0].imm)

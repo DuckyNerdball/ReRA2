@@ -5,7 +5,8 @@ import json
 import re
 import shutil
 from tempfile import TemporaryDirectory
-from startup import YURI_DESTRUCTORS, YURI_RENDERERS, blocks, load, pefile, translate_block, SimpleNamespace
+from aot_audit import YURI_DESTRUCTORS
+from startup import YURI_RENDERERS, blocks, load, pefile, translate_block, SimpleNamespace
 
 def link(main,ares,out):
     if out.exists():raise FileExistsError(out)
@@ -38,7 +39,7 @@ def link(main,ares,out):
                 if any(lo<=target<hi for lo,hi in code):
                     callbacks.add(target)
             previous=instruction
-    units=blocks(tr,image,0,code,len(known)+35000,dict.fromkeys(known),sorted(callbacks),incremental=True)
+    units=blocks(tr,image,0,code,len(known)+35000,dict.fromkeys(known),sorted(callbacks),incremental=True,game='yuri')
     if not sites.keys()<=units.keys() or len(units)>=len(known)+35000:raise ValueError('incomplete site coverage')
     engine=tr.Translator(image,set(),SimpleNamespace(eager_flags=True,x87_direct=True))
     header=(main/next(iter(parts))).read_text().split('void fn_',1)[0]
@@ -77,6 +78,8 @@ def link(main,ares,out):
             shutil.copyfile(ares/'src'/name,src/name)
             parts[name]=pcs
         (src/'manifest.json').write_text(json.dumps(parts))
+        if (main/'coverage.json').exists():
+            shutil.copyfile(main/'coverage.json',src/'coverage.json')
         for name in ['license_ares.txt','data.bin','meta.json']:shutil.copyfile(ares/name,folder/name)
         folder.rename(out)
     print(len(sites),'sites',len(extra),'additional YR blocks')

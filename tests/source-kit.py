@@ -13,6 +13,11 @@ from source_site import TARGETS, assemble, relative, layout
 from site_index import write, refresh_offline
 from source_kit import export
 from source_build import build
+from aot_audit import REQUIRED
+
+
+def definitions(pcs):
+    return ''.join(f'void fn_{pc:08x}(X86 *c) {{}}\n' for pc in pcs)
 
 
 class SourceKit(unittest.TestCase):
@@ -33,9 +38,10 @@ class SourceKit(unittest.TestCase):
             for sub in ('', 'launcher'):
                 src = self.packages[game] / sub / 'src'
                 src.mkdir(parents=True)
-                (src / 'manifest.json').write_text('{"blocks_1.cpp":[1]}')
-                (src / 'blocks_1.cpp').write_text('// source')
-                (src / 'main.cpp').write_text('// main')
+                pcs = [1] if sub else REQUIRED[game]
+                write(src/'manifest.json', {'blocks_1.cpp': pcs})
+                (src/'blocks_1.cpp').write_text(definitions(pcs))
+                (src/'main.cpp').write_text('{1, fn_00000001}')
                 (src / 'ignored.dll').write_bytes(b'ignore me')
             files = {}
             config = dict(wasm=game+'.wasm', menu={'objects': {}})
@@ -185,15 +191,16 @@ class SourceKit(unittest.TestCase):
             (mo/name).write_bytes(name.encode())
         (mo/'unused.dll').touch()
         (mo/'src').mkdir()
-        write(mo/'src/manifest.json', {'extension.cpp':[1], 'extra.cpp':[2]})
-        for name in ('extension.cpp','extra.cpp'):
-            (mo/'src'/name).write_text('// test')
+        pcs = [1, 2, 1+0x5000000, *REQUIRED['yuri']]
+        write(mo/'src/manifest.json', {'extension.cpp':[0x20520], 'extra.cpp':pcs})
+        (mo/'src/extension.cpp').write_text(definitions([0x20520])+'{1,2},\nconst unsigned omegaCount=1;')
+        (mo/'src/extra.cpp').write_text(definitions(pcs))
         kit = self.root/'kit'
         export(kit, self.packages, self.stage, mo)
         self.assertEqual((kit/'src/omega/main/license_ares.txt').read_bytes(), b'license_ares.txt')
         self.assertFalse(any(p.suffix in ('.bin','.wasm','.exe','.dll') for p in kit.rglob('*')))
         def compile_omega(src, dest, jobs, optimize, **kwargs):
-            self.assertFalse(kwargs['bulk'])
+            self.assertTrue(kwargs['bulk'])
             (dest/'debug.wasm').write_bytes(b'debug.wasm')
         with patch('source_build.ROOT',kit), patch('source_build.aot.compile_guest',side_effect=compile_omega):
             build(self.root/'compiled', ['omega'], 1)

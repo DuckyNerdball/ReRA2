@@ -21,7 +21,7 @@ def export(out, packages, stage, omega=None):
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, path)
 
-        for item in ('tools/aot.py', 'tools/source_build.py', 'tools/hot_blocks.py',
+        for item in ('tools/aot.py', 'tools/aot_audit.py', 'tools/source_build.py', 'tools/hot_blocks.py',
                      'web/ddraw.cpp', 'web/expand565.cpp', 'web/battle.h', 'web/startup.cpp.in'):
             copy(ROOT / item, item)
         for item in ('LICENSE', 'runtime/guest_ddraw.hpp', 'runtime/ddraw_blit.hpp',
@@ -38,6 +38,8 @@ def export(out, packages, stage, omega=None):
         for game, package in packages.items():
             for sub in ('main', 'launcher'):
                 src = (package if sub == 'main' else package / sub) / 'src'
+                if (package/sub/'manifest.json').is_file():
+                    src = package/sub
                 dest = Path('src') / game / sub
                 parts = json.loads((src / 'manifest.json').read_text())
                 for name in parts:
@@ -45,6 +47,8 @@ def export(out, packages, stage, omega=None):
                         raise ValueError(name)
                     copy(src / name, dest / name)
                 copy(src / 'manifest.json', dest / 'manifest.json')
+                if (src/'coverage.json').exists():
+                    copy(src/'coverage.json', dest/'coverage.json')
                 if sub == 'launcher':
                     copy(src / 'main.cpp', dest / 'main.cpp')
         if omega is not None:
@@ -61,6 +65,8 @@ def export(out, packages, stage, omega=None):
                     raise ValueError(name)
                 copy(src/name, dest/name)
             copy(src/'manifest.json', dest/'manifest.json')
+            if (src/'coverage.json').exists():
+                copy(src/'coverage.json', dest/'coverage.json')
             copy(omega/'license_ares.txt', dest/'license_ares.txt')
             hashes['omega'] = digest(stage/'omega/debug.wasm')
         (kit / 'targets.json').write_text(json.dumps(hashes, indent=2))

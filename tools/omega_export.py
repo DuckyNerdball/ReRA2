@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from boot import checked_kit, load_image, pefile, translate_block
 from aot import guest_data
 from startup import blocks
+from omega_vectors import translate_crt
 
 BASE = 0x3100000
 DIGEST = '93ce890f387a6c1b3240a2dd7b674f25fec5a0e96f0b0d0306796b2edf7b5b83'
@@ -55,23 +56,31 @@ def export(root,out):
                 value,=struct.unpack_from('<I',image.data,item.rva)
                 if any(lo<=value<hi for lo,hi in code):targets.add(value)
     print(len(profile['bindings']),len(targets),'entries',flush=True)
-    # Collect unsupported block addresses without publishing them as executable.
-    gaps={}
+    # The error path calls the exception helper and is immediately followed
+    # by the five-entry switch table indexed at 03124e46. Never decode its
+    # first byte as OUTSD. Keep the call and its real stack return address.
+    table=BASE+0x24e98
+    if struct.unpack_from('<5I',image.data,table-BASE) != (
+            0x3124e6f,0x3124e4d,0x3124e68,0x3124e54,0x3124e8e):
+        raise ValueError('unexpected Ares switch table')
     def checked(kit,engine,run):
+        pc=BASE+run[0][0]
         try:
             lines=list(translate_block(kit,engine,run))
-            for line in lines:
-                if 'recomp_unmodelled(' in line or 'recomp_out(' in line or 'outsd(c)' in line:
-                    gaps[BASE+run[0][0]]=line.strip()
-                    return []
-            return lines
-        except translate.TranslateError as error:
-            gaps[BASE+run[0][0]]=str(error)
-            return []
-    units=blocks(translate,image,profile['entry'],code,100000,callbacks=sorted(targets),emit=checked)
-    for pc in gaps:del units[pc]
-    print(len(gaps),'untranslated blocks',list(gaps.items())[:4],flush=True)
-    profile['unsupported']=gaps
+        except translate.TranslateError:
+            if not 0x3176e81 <= pc <= 0x3191d63:
+                raise
+            lines=[]
+        if not lines or any('recomp_unmodelled(' in line for line in lines):
+            if not 0x3176e81 <= pc <= 0x3191d63:
+                raise ValueError(f'unsupported extension code at {pc:#x}')
+            lines=translate_crt(kit,engine,run)
+        if any('recomp_unmodelled(' in line or 'recomp_out(' in line or 'outsd(c)' in line for line in lines):
+            raise ValueError(f'incomplete translation at {pc:#x}')
+        return lines
+    units=blocks(translate,image,profile['entry'],code,100000,callbacks=sorted(targets),
+                 emit=checked,no_return={table-5})
+    profile['unsupported']={}
     if len(units)>=100000 or targets-units.keys():raise ValueError('Incomplete translation')
     out.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
