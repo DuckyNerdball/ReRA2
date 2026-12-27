@@ -39,7 +39,7 @@ export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=3
     updates++
     if(detail.tick>0 && detail.tick<100000){
       tick=detail.tick
-      if(!firstTick && mode==='skirmish'){
+      if(!firstTick && (mode==='skirmish' || mission==='ASUNLIGHT')){
         // Headless Chrome starts at the top-left, which scrolls into fog.
         const canvas=q('main canvas'),rect=canvas.getBoundingClientRect()
         canvas.dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',

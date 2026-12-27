@@ -169,7 +169,7 @@ with TemporaryDirectory() as tmp:
     text='''#include "x86.h"
 #define recomp_jump(c,t) ((c)->eip=(t))
 #define recomp_call(c,t) ((c)->eip=(t))
-unsigned moBudget, moLast;
+unsigned moBudget, moLast, moDepth;
 void fn_00400001(X86 *c) {
     if (!--c->remaining) { recomp_jump(c, 0x52dc8cu); return; }
     recomp_call(c, 0x400002u);
@@ -184,7 +184,17 @@ int main(){
         X86 c={0x400001,n};
         moLast=c.eip;
         moBudget=8191;
+        // The bounded host call stack can unwind into normal dispatch
+        // before the end of a slice. Charge the re-entered block as usual.
         fn_00400001(&c);
+        while(moBudget && (c.eip==0x400001 || c.eip==0x400002)){
+            if(moDepth) return 8;
+            --moBudget;
+            moLast=c.eip;
+            if(c.eip==0x400001) fn_00400001(&c);
+            else fn_00400002(&c);
+        }
+        if(moDepth) return 9;
         unsigned count=n<8192?n:8192;
         if(c.remaining!=n-count || moBudget!=8192-count) return 1;
         if(moLast!=(count%2?0x400001:0x400002)) return 2;
@@ -192,11 +202,21 @@ int main(){
     }
 }'''
     linked=chain_transfers(text,{0x400001,0x400002,0x52dc8c}-dispatch_hooks().keys())
-    assert linked.count('[[clang::musttail]]')==2
+    assert linked.count('[[clang::musttail]]')==1
     # A short callee consumes only its executed prefix, with exact-slice
     # termination and ordinary dispatch for a short budget or unknown exit.
     trace=(0x400010,0x400011)
     source='''#include "x86.h"
+void (*omegaIndex[0x400000])(X86*);
+void indirectJump(X86 *c) {
+    unsigned t_=c->eip;
+    recomp_jump(c, t_); return;
+}
+void indirect(X86 *c,unsigned t_) {
+    recomp_call(c, t_);
+    if (c->eip != 0x400012u) return;
+    ++c->remaining;
+}
 void probe(X86 *c) {
     recomp_call(c, 0x400010u);
     if (c->eip != 0x400012u) return;
@@ -209,6 +229,26 @@ void hot_00400011(X86 *c){ c->eip=0x400012u; }
     linked=linked.replace('int main(){', stub+omega_call(trace)+'''
 int main(){
     X86 a={0,1};
+    omegaIndex[17]=hot_00400011;
+    moBudget=1; moLast=99;
+    indirect(&a,0x20504); // import
+    if(a.eip!=0x20504 || moBudget!=1 || moLast!=99) return 10;
+    indirect(&a,0x400010); // unindexed
+    if(a.eip!=0x400010 || moBudget!=1 || moLast!=99) return 11;
+    moDepth=12;
+    indirect(&a,0x400011);
+    if(a.eip!=0x400011 || moBudget!=1 || moDepth!=12) return 12;
+    moDepth=0;
+    indirect(&a,0x400011);
+    if(a.remaining!=2 || moBudget!=0 || moDepth || moLast!=0x400011) return 13;
+    indirect(&a,0x400011);
+    if(a.eip!=0x400011 || a.remaining!=2 || moBudget || moDepth) return 14;
+    indirectJump(&a);
+    if(a.eip!=0x400011 || moBudget) return 15;
+    moBudget=1;
+    indirectJump(&a);
+    if(a.eip!=0x400012 || moLast!=0x400011 || moBudget || moDepth) return 16;
+    a.remaining=1;
     moBudget=1; moLast=99; probe(&a);
     if(a.eip!=0x400010 || moBudget!=1 || moLast!=99) return 4;
     moBudget=2; probe(&a);

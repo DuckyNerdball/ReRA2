@@ -416,9 +416,11 @@ async function execute({parent,child},session,files,signal) {
       session.sample=dirty=>{
         presents++
         session.observeRedraw?.(dirty)
-        if (dirty) session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
-          ...(meta.game==='yuri' && session.keys.has(2) && host.get(0x887324)
-            ? {camera:[host.get(host.get(0x887324)+176)|0,host.get(host.get(0x887324)+180)|0]} : {}),
+        if (!dirty)return
+        // Edge scrolling changes the camera without a pressed mouse button.
+        const camera=meta.game==='yuri' && session.inBattle() && host.get(0x887324)
+        session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
+          ...(camera?{camera:[host.get(camera+176)|0,host.get(camera+180)|0]}:{}),
           ...(session.match?.omega?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})
       }
@@ -428,11 +430,14 @@ async function execute({parent,child},session,files,signal) {
     const sync=!meta.launcher && session.sync
     const fastImports=!meta.launcher && session.omega && !sync
     if(sync)x.enablePeerFeedback?.()
+    // The optional Omega batch helper is specific to this guest import table.
+    const batch=fastImports && x.runBatch && x.batchCount && host.runBatch &&
+      meta.imports[0x21160]==='DDS!24' && meta.imports[0x7e11c8]==='kernel32.dll!InterlockedIncrement' &&
+      meta.imports[0x7e11cc]==='kernel32.dll!InterlockedDecrement' && meta.imports[0x7e14b4]==='user32.dll!SetRect'
     const stats=!meta.launcher && session.timings
-    // Repeated scheduler.yield() continuations can starve animation frames
-    // when scrolling keeps the engine runnable. Resume at normal task
-    // priority during camera drags and native dialogs, whose busy message
-    // loops can otherwise starve browser input and painting while paused.
+    // A busy battlefield can run for seconds without sleeping. Boosted
+    // scheduler.yield() continuations then starve paint and input even when
+    // no mouse button is held. Keep the faster launch path until gameplay.
     const resumeNormal=globalThis.scheduler?.postTask
       ? ()=>globalThis.scheduler.postTask(()=>{})
       : yieldTask
@@ -440,16 +445,18 @@ async function execute({parent,child},session,files,signal) {
     let deadline=performance.now()+budgetMs
     for (;;) {
       signal.throwIfAborted()
-      if (performance.now()>=deadline) {
-        const begin=stats?performance.now():0
-        if(!meta.launcher && (session.dialogOpen || session.keys.has(2)))await resumeNormal()
+      let begin=performance.now()
+      if (begin>=deadline) {
+        if(!meta.launcher && (session.dialogOpen || session.keys.has(2) || session.inBattle?.()))await resumeNormal()
         else await yieldTask()
         signal.throwIfAborted()
-        if (stats) stats.yieldMs+=performance.now()-begin
-        deadline=performance.now()+budgetMs
+        const resumed=performance.now()
+        if (stats) stats.yieldMs+=resumed-begin
+        begin=resumed
+        deadline=begin+budgetMs
       }
-      const begin=stats?performance.now():0
-      const pc=x.run(session.now()), name=meta.imports[pc]
+      const now=session.now(begin)
+      const pc=batch?host.runBatch(now):x.run(now), name=meta.imports[pc]
       if (session.waitForMap && !session.mapArt && !meta.launcher &&
           (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA')){
         session.mapArt=/(?:^|[\\/])load(?:md)?\.mix$/i.test(host.str(host.arg(0)))
@@ -505,7 +512,7 @@ export async function run({id,config,audioContext,module,files,container,signal,
   signal.throwIfAborted()
   const session={sync,volume:config.volume,server:programs.server,video:false,movies:new Set(),
     named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),
-    now:()=>Math.floor(performance.now()),
+    now:(t=performance.now())=>Math.floor(t),
     event(name) {container.dataset.event=name}}
   // The skip-intro path probes for movie archives even on a data-only installation.
   for (const name of id==="ra2"?["movies01.mix","movies02.mix"]:["movmd03.mix"]) {

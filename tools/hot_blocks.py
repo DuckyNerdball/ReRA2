@@ -144,6 +144,16 @@ YURI_HOT = {pc for loop in PIXEL_LOOPS for pc in loop} | {
 }
 
 
+# SUNLIGHT's base uses both the lighting overlay and transparent sprite
+# runs heavily. These loops use only integer state, like PIXEL_LOOPS.
+OMEGA_PIXEL_LOOPS = (
+    (0x7def2d,0x7def33,0x7defa8),
+    (0x49185e,0x491869,0x49187f,0x491894),
+)
+OMEGA_PIXEL_PCS = frozenset(pc for loop in OMEGA_PIXEL_LOOPS for pc in loop)
+OMEGA_PIXEL_DIGEST = 'ec514da7f9c74f31540ee8d309b8ee7db0b9268d42c03d4ea55a48667a2c558e'
+
+
 # Sampled on MO 3.3.6 AREDDAWN during initialization and in the field.
 # Route the original blocks through hot dispatch. Never inline a callback
 # bridge, its private alias, or a program entry intercepted by the launcher.
@@ -170,6 +180,8 @@ OMEGA_DIAGONAL = (
 def omega_blocks(parts):
     pcs = set().union(*parts.values())
     selected = {pc for pc in pcs if any(start <= pc < end for start,end in OMEGA_RANGES)}
+    if pcs.issuperset(OMEGA_PIXEL_PCS) and not any(pc+0x5000000 in pcs for pc in OMEGA_PIXEL_PCS):
+        selected.update(OMEGA_PIXEL_PCS)
     if pcs.issuperset(OMEGA_DIAGONAL):
         selected.update(OMEGA_DIAGONAL)
     return {pc for pc in selected | YURI_HOT if pc+0x5000000 not in pcs}
@@ -715,11 +727,13 @@ def omega_call(trace):
 
 
 def chain_transfers(text, targets, calls=()):
-    """Link constant guest branches without growing the host stack.
+    """Use tail jumps and bounded calls within a single guest slice.
 
     The helper has already set EIP. On budget exhaustion the ordinary return
-    leaves that destination pending for the next slice. A direct call may
-    also be linked because the guest return PC is already on its own stack.
+    leaves that destination pending for the next slice. Retain the generated
+    return-address check so matched calls can follow their continuation.
+    At depth 12 the next call falls back to dispatch. All guest stack writes
+    and the current PC survive unwinding, including imports and early exits.
     """
     declarations = set()
     def direct(match):
@@ -727,13 +741,39 @@ def chain_transfers(text, targets, calls=()):
         if target not in targets:
             return match[0]
         declarations.add(target)
+        if match[0].startswith('recomp_call'):
+            return (match[0] + f' if (moBudget > 0 && moDepth < 12) {{ --moBudget; moLast = {target}u; '
+                    f'++moDepth; fn_{target:08x}(c); --moDepth; }}')
         return (match[0] + f' if (moBudget > 0) {{ --moBudget; moLast = {target}u; '
                 f'[[clang::musttail]] return fn_{target:08x}(c); }}')
 
     pattern = (r'recomp_(?:jump|call)\(c, 0x([a-f0-9]+)u\);'
                r'(?=\s*(?:return;|if \(c->eip != 0x[a-f0-9]+u\) return;))')
     body = re.sub(pattern, direct, text)
-    prototypes = 'extern unsigned moBudget,moLast;\n'
+    prototypes = 'extern unsigned moBudget,moLast,moDepth;\n'
+    # The main index excludes inline entries. A missing or out-of-image
+    # target must return to the full dispatcher (including extension hooks).
+    if 'recomp_call(c, t_);' in body or 'recomp_jump(c, t_); return;' in body:
+        prototypes += 'extern void (*omegaIndex[0x400000])(X86*);\n'
+        body = body.replace('recomp_jump(c, t_); return;', """recomp_jump(c, t_);
+        if (moBudget && t_-0x400000u < 0x400000u) {
+            if (auto fn=omegaIndex[t_-0x400000u]) {
+                --moBudget;
+                moLast=t_;
+                [[clang::musttail]] return fn(c);
+            }
+        }
+        return;""")
+        body = body.replace('recomp_call(c, t_);', """recomp_call(c, t_);
+        if (moBudget && t_-0x400000u < 0x400000u && moDepth < 12) {
+            if (auto fn=omegaIndex[t_-0x400000u]) {
+                --moBudget;
+                moLast=t_;
+                ++moDepth;
+                fn(c);
+                --moDepth;
+            }
+        }""")
     for trace in calls:
         target = trace[0]
         site = f'recomp_call(c, 0x{target:x}u);'
@@ -753,6 +793,13 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     header = (kit/'x86.h').read_text()
     for var in ('g_watch_len','g_dirty_count'):
         header = replace_once(header, f'extern uint32_t {var};', f'static constexpr uint32_t {var} = 0;')
+    if chains is not None:
+        # Use WebAssembly popcnt for the low byte's even parity.
+        header = replace_once(header, '''    v &= 0xffu;
+    v ^= v >> 4;
+    v ^= v >> 2;
+    v ^= v >> 1;
+    return (~v) & 1u;''', '    return !__builtin_parity(v & 255u);')
     (work/'x86.h').write_text(header)
     main = replace_once(main, 'recomp_frame_watch, g_dirty_count, g_watch_len, g_watch_base',
                         'recomp_frame_watch, g_watch_base')
@@ -767,7 +814,10 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             raise ValueError('incomplete RA2 audio loop')
         hot = hot | AUDIO_PCS
     calls = tuple(t for t in OMEGA_CALLS if chains is not None and hot.issuperset(t))
-    loops = PIXEL_LOOPS
+    pixel_loops = PIXEL_LOOPS
+    if chains is not None and hot.issuperset(OMEGA_PIXEL_PCS):
+        pixel_loops += OMEGA_PIXEL_LOOPS
+    loops = pixel_loops
     if chains is not None:
         loops += ((0x47f226,0x47f233,0x47f236), (0x4e0563,0x4e0567))
     if hot.issuperset(HOT | ARMY_HOT):
@@ -795,7 +845,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if (chains is not None and pc in OMEGA_FIND) or (pixels and pc in PIXEL_PCS) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
+            if (chains is not None and pc in OMEGA_FIND) or (pixels and (pc in PIXEL_PCS or pc in OMEGA_PIXEL_PCS)) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -819,13 +869,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         raise ValueError('incompatible build or dispatch budget')
     functions.extend(omega_call(t) for t in calls)
     if pixels:
+        if chains is not None and hot.issuperset(OMEGA_PIXEL_PCS):
+            source = ''.join(guarded[pc] for pc in sorted(OMEGA_PIXEL_PCS))
+            if sha256(source.encode()).hexdigest() != OMEGA_PIXEL_DIGEST:
+                raise ValueError('changed Omega pixel loops')
         source = ''.join(guarded.get(pc, '') for pc in sorted(PIXEL_PCS))
         if sha256(source.encode()).hexdigest() != PIXEL_DIGEST:
             raise ValueError('changed Yuri pixel loops')
     if not hot:
         (work/'main.cpp').write_text(main)
         return
-    cases = ['\n'.join(pixel_cases(case, outgoing, pixels and case in PIXEL_LOOPS)) if isinstance(case, tuple) else case for case in cases]
+    cases = ['\n'.join(pixel_cases(case, outgoing, pixels and case in pixel_loops)) if isinstance(case, tuple) else case for case in cases]
     if chains is not None:
         if pixels and 0x4912da in hot:
             head = 0x4912da
@@ -896,6 +950,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     anchor = '        struct Block {'
     if chains is not None:
+        main = 'unsigned moDepth;\n'+main
+        main = replace_once(main, 'static Entry direct[0x400000];', 'auto &direct=omegaIndex;')
+        main = replace_once(main, '#define cpu ', 'void (*omegaIndex[0x400000])(X86*);\n#define cpu ')
         # Reuse the main image index to bypass the sparse switch for ordinary
         # returns and indirect calls. Only inline entries need the switch.
         # Imports, Ares PCs and holes still reach the original checked lookup.

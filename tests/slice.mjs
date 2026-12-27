@@ -85,6 +85,29 @@ assert.equal(host.get(address+12),2)
 await host.invokeFast('kernel32.dll!LeaveCriticalSection')
 await host.invokeFast(slice)
 
+// The Wasm batch must leave slot 32 for JS. Suspending or reaching
+// the end of a quantum also prevents consuming even one extra import.
+const startThread=host.pool.current
+const beforeBatch=selected.length
+let limit
+x.runBatch=(time,n)=>{limit=n;return 0x21160}
+x.batchCount=()=>limit
+x.run=()=>0x20504
+assert.equal(startThread.ticks,0)
+session.foreground=Promise.resolve()
+assert.equal(host.runBatch(7),0x20504)
+assert.equal(limit,undefined)
+session.foreground=null
+assert.equal(host.runBatch(8),0x21160)
+assert.equal(limit,31)
+assert.equal(startThread.ticks,31)
+assert.equal(host.runBatch(8),0x20504)
+assert.equal(startThread.ticks,31)
+assert.equal(selected.length,beforeBatch)
+await host.invokeFast('DDS!24')
+assert.ok(selected.length>beforeBatch)
+assert.notEqual(host.pool.current,startThread)
+
 // Optional import-only measurement. Exclude thread setup and array growth.
 if (process.env.MEASURE_SURFACE) {
   let calls=0,rotations=0

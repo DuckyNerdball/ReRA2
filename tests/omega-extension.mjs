@@ -24,6 +24,36 @@ if(process.argv.includes('--attach')){
   // FNOBODY can resume at the RET after POP ESI. Entering the previous
   // block would pop a second word and lose the caller's return address.
   const stack=x.stack()
+  if (x.runBatch) {
+    // A single return into another import must charge one scheduler tick,
+    // even at 32-bit overflow. Stop before the next call at the limit.
+    const cell=stack-1024,rect=cell+16
+    const surface=x.ddCreate(0x40000,8,8,16)
+    assert.ok(surface)
+    const words=[0x7e11c8,surface,0x7e11cc,cell,0x7e14b4,cell,0x20500,rect,-1,-2,10,14]
+    for(let limit=0;limit<=4;limit++){
+      x.enterGuest(0x21160,words.length)
+      words.forEach((word,i)=>host.put(x.stack()+4*i,word))
+      host.put(cell,0xffffffff)
+      assert.equal(x.runBatch(0,limit),[0x21160,0x7e11c8,0x7e11cc,0x7e14b4,0x20500][limit])
+      assert.equal(x.batchCount(),limit)
+      assert.equal(host.get(cell),limit===2?0:0xffffffff)
+      assert.equal(x.runBatch(0,31),0x20500)
+      assert.equal(x.batchCount(),4-limit)
+      assert.equal(x.retval(),1)
+      assert.equal(x.stack(),stack)
+      assert.deepEqual([0,4,8,12].map(i=>host.get(rect+i)|0),[-1,-2,10,14])
+    }
+    for (const pc of [0x21160,0x7e11c8,0x7e11cc,0x7e14b4]){
+      x.enterGuest(pc,2)
+      host.put(x.stack(),0x20500)
+      host.put(x.stack()+4,0xffffffff)
+      assert.equal(x.runBatch(0,31),pc)
+      assert.equal(x.batchCount(),0)
+      assert.equal(x.stack(),stack-8)
+      x.reply(0,1)
+    }
+  }
   x.enterGuest(0x62fe43,1)
   host.put(x.stack(),0x20500)
   assert.equal(x.run(0),0x20500,'Foehn conditional resume')

@@ -236,4 +236,44 @@ uint32_t run(uint32_t millis) {
     }
     return 0x20504; // yield at a translated block boundary
 }
+
+#if defined(RECOMP_OMEGA_CHAINS) && defined(RECOMP_BULK_STRINGS)
+// Collapse only synchronous stdcall round trips. Stop at the next scheduler
+// boundary, unknown API, or invalid argument, leaving the guest stack intact.
+uint32_t ddPixels(uint32_t);
+static uint32_t batched;
+uint32_t batchCount() { return batched; }
+uint32_t runBatch(uint32_t millis, uint32_t limit) {
+    batched=0;
+    for (;;) {
+        auto pc=run(millis);
+        if (batched>=limit || stack()>guestCapacity-24) return pc;
+        switch(pc) {
+        case 0x21160: // DDS!24
+            if (!ddPixels(rd32(stack()+4))) return pc;
+            reply(0,1);
+            break;
+        case 0x7e11c8: case 0x7e11cc: { // InterlockedIncrement/Decrement
+            auto p=rd32(stack()+4);
+            if (p>guestCapacity-4) return pc;
+            auto v=rd32(p)+(pc==0x7e11c8?1u:~0u);
+            wr32(p,v);
+            reply(v,1);
+            break;
+        }
+        case 0x7e14b4: { // SetRect, including overlapping arguments
+            auto p=rd32(stack()+4);
+            if (p>guestCapacity-16) return pc;
+            uint32_t rect[4];
+            for (unsigned j=0;j<4;j++) rect[j]=rd32(stack()+8+j*4);
+            for (unsigned j=0;j<4;j++) wr32(p+j*4,rect[j]);
+            reply(1,5);
+            break;
+        }
+        default: return pc;
+        }
+        ++batched;
+    }
+}
+#endif
 }

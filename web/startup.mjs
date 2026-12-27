@@ -912,10 +912,23 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   function invokeFast(name) {
     if(session.foreground || localPlayer)return dispatch(name)
     if(name==='host!slice')return pool.schedule(true)
+    if(name==='user32.dll!SetRect'){
+      ui.invoke('SetRect')
+      return pool.schedule()
+    }
     if(immediate(name))return pool.schedule()
     return dispatch(name)
   }
-  return {invokeFast,pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {
+  // Leave the 32nd import to the ordinary path so the scheduler can
+  // rotate threads. A slice or a blocking import can end a batch early.
+  function runBatch(time) {
+    const t=pool.current
+    if(session.foreground || localPlayer || t.poll || t.exit!==undefined || t.ticks>=31)return x.run(time)
+    const pc=x.runBatch(time,31-t.ticks)
+    t.ticks+=x.batchCount()
+    return pc
+  }
+  return {runBatch,invokeFast,pool,ui,dd,mappings,str,put,alloc,arg,get,mem,invoke(name) {
     // Slices have no guest reply. Keep the normal path for focus and player registration.
     if (name==='host!slice' && !session.foreground && !localPlayer) return pool.schedule(true)
     return dispatch(name)

@@ -163,7 +163,7 @@ export function bindMedia(session,context,page=window) {
       if (len) enqueue(m,pcmBuffer(context,{channels:2,rate:44100,bits:16,pcm:part.subarray(0,len)}))
     }
   }
-  Object.assign(session,{audio,movie,pcm,setVolumes,now:session.sync?clock:()=> (paused??clock())-elapsed})
+  Object.assign(session,{audio,movie,pcm,setVolumes,now:session.sync?clock:t=> (paused??clock(t))-elapsed})
   page.addEventListener('blur',focus)
   page.addEventListener('focus',focus)
   page.document.addEventListener('visibilitychange',focus)

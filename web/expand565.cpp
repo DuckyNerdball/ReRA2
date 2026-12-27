@@ -44,6 +44,23 @@ extern "C" uint32_t *convertPairs(const uint32_t *src, unsigned stride, unsigned
         unsigned x=x0;
         while (x<x1) {
             if (!reset && x+16<=x1) {
+#ifdef RECOMP_OMEGA_CHAINS
+                // During a pan most of the 32-pixel span changes. Two
+                // endpoint differences establish its exact dirty bounds.
+                if (row[x]!=last[x] && row[x+15]!=last[x+15]) {
+                    for (unsigned i=0;i<16;i+=4) {
+                        auto pixels=wasm_v128_load(row+x+i);
+                        wasm_v128_store(last+x+i,pixels);
+                        expand8(pixels,dest+2*(x+i));
+                    }
+                    if (x<l) l=x;
+                    if (x+16>r) r=x+16;
+                    if (y<t) t=y;
+                    b=y+1;
+                    x+=16;
+                    continue;
+                }
+#endif
                 auto changes=[&](unsigned i) {
                     return wasm_v128_xor(wasm_v128_load(row+i),wasm_v128_load(last+i));
                 };

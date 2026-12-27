@@ -150,6 +150,8 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if render_probe:
         flags.append('-DRECOMP_RENDER_PROBE')
         exports = EXPORTS + ['redraw']
+    if omega and fast_yuri and bulk:
+        exports = exports + ['runBatch','batchCount']
     parts = json.loads((src/'manifest.json').read_bytes())
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
         def compile_one(path):
