@@ -46,7 +46,7 @@ for region in OMEGA_REGIONS:
 code+='int main(){for(unsigned pc:{'+','.join(str(r[0])+'u' for r in OMEGA_REGIONS)+'}) {'
 code+=r"""
   for(unsigned slices=1;slices<=(pc==0x7579f0?2u:1u);slices++)
-  for(unsigned budget=0;budget<48;++budget)for(unsigned seed=0;seed<6;++seed){
+  for(unsigned budget=0;budget<48;++budget)for(unsigned seed=0;seed<(pc==0x7579f0?8u:6u);++seed){
     memset(memory,0,8192);
     memset(memory+0xaa1000,0,512);
     wr32(0xaa10bc,3000); wr32(0xaa10b8,3200);
@@ -72,6 +72,16 @@ code+=r"""
         wr32(3004,0xffffffffu);
         wr8(2048,2); wr8(2049,3); wr8(2050,9); wr8(2051,4);
         wr16(256+0x2a,0x100); wr16(256+0x2e,0x100);
+        if(seed>=6){
+            // Keep crossing the inner backedge, then exit through the outer
+            // loop. Alternate occluded and visible pixels across x wrap.
+            a.r[7]=0xfa00;
+            wr8(256+0x32,26); wr8(2049,24);
+            for(unsigned i=0;i<24;i++){
+                wr8(2050+i*2,9); wr8(2051+i*2,4);
+                if(i%3==0) wr8(0xb1d5e0+0x400+((252+i)&255),255);
+            }
+        }
     }
     X86 b=a;
     uint8_t initial[8192],result[8192],planes[0x24000],before[0x24000];
@@ -79,12 +89,12 @@ code+=r"""
     memcpy(original,memory+0xaa1000,sizeof(original));
     memcpy(before,memory+0xb1d5e0,sizeof(before));
     memcpy(initial,memory,sizeof(initial));
-    // Yield anywhere in a voxel and resume from the saved PC with a
+    // Yield anywhere in a span and resume from the saved PC with a
     // second slice. Compare both slices with a single uninterrupted trace.
     unsigned executed=0;
     for(unsigned pass=0;pass<slices;pass++){
       if(pass && (moBudget || a.eip<0x7579f0 || a.eip>0x757ba0))break;
-      const auto allowance=pass?13u:budget;
+      const auto allowance=pass?(seed>=6?8191u:13u):budget;
       moBudget=allowance; moLast=a.eip;
       switch(a.eip){
 """ + '\n'.join(heads) + r"""

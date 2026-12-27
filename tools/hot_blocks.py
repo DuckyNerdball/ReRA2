@@ -184,6 +184,8 @@ def omega_blocks(parts):
         selected.update(OMEGA_PIXEL_PCS)
     if pcs.issuperset(OMEGA_DIAGONAL):
         selected.update(OMEGA_DIAGONAL)
+    if OMEGA_AUDIO_PCS <= pcs and not any(pc+0x5000000 in pcs for pc in OMEGA_AUDIO_PCS):
+        selected.update(OMEGA_AUDIO_PCS)
     return {pc for pc in selected | YURI_HOT if pc+0x5000000 not in pcs}
 
 
@@ -488,6 +490,95 @@ AUDIO_PCS = {pc for pc in ARMY_HOT if 0x40abf0 <= pc <= 0x40ac7a} | set(sum(AUDI
 AUDIO_DIGEST = '8281680bd70c7f95f2d9a9f4f270dcea10a37ee8ff87846e1bcf8aa8371e206e'
 
 
+# The two ADPCM decoders have the same control flow. MO moves the code
+# by 0xe0 bytes and uses different step and index tables. Check the entire
+# translation, including both callers, before sharing the optimized loops.
+AUDIO_GROUP_PCS = (0x40aa81,0x40aad2,0x40ab15,0x40ab25,0x40ab2f,0x40ab8f,0x40abad)
+OMEGA_AUDIO_PCS = {pc+0xe0 for pc in AUDIO_PCS.union(AUDIO_GROUP_PCS)}
+OMEGA_AUDIO_DIGEST = '39109586f39c060a37c4e3dc273f3badd97b5ea26ead8c860e4f4d26dc357e15'
+
+
+def omega_audio_layout(code):
+    # Relocate only the guest PCs and generated helper names in this template.
+    code = re.sub(r'(0x|hot_00|audio_00)(40a[abc][0-9a-f]{2})',
+                  lambda m: m[1]+format(int(m[2],16)+0xe0,'x'), code)
+    return code.replace('0x7ccfe0','0x816518').replace('0x7cd020','0x816558')
+
+
+AUDIO_GROUPS=r"""
+template<bool stereo>
+static int audio_groups(X86 *c,uint32_t &last,int budget){
+    constexpr unsigned channels=stereo?2:1, worst=stereo?172:85;
+    const uint32_t sp=c->r[4], obj=c->r[6], src=c->r[5];
+    if(budget<int(worst) || sp<0x1000c || sp>GUEST_SIZE-32 ||
+       obj<0x10000 || obj>GUEST_SIZE-0xc4)return 0;
+    if(stereo && (c->r[0]!=2 || rd32(obj+0xa4)!=2))return 0;
+    const uint32_t left=rd32(sp+(stereo?16:20)),offset=rd32(obj+0x94);
+    const uint32_t dst=rd32(obj+0x90)+offset;
+    if(!left || left>0x7fffffff)return 0;
+    uint32_t count=stereo?(left+7)/8:left;
+    if(count>budget/worst)count=budget/worst;
+    const uint32_t bytes=count*channels*4;
+    if(src<0x10000 || src>GUEST_SIZE-bytes || dst<0x10000 || dst>GUEST_SIZE-4*bytes)return 0;
+    auto apart=[](uint32_t a,uint32_t n,uint32_t b,uint32_t m){return a+n<=b || b+m<=a;};
+    auto safe=[&](uint32_t a,uint32_t n){
+        return apart(a,n,src,bytes) && apart(a,n,0x7ccfe0,64+89*4);
+    };
+    if(!safe(sp-12,44) || !safe(obj,0xc4) || !safe(dst,bytes*4) ||
+       !apart(sp-12,44,obj,0xc4) || !apart(sp-12,44,dst,bytes*4) ||
+       !apart(obj,0xc4,dst,bytes*4))return 0;
+    if(rd32(obj+0xb8)>88 || (stereo && rd32(obj+0xc0)>88))return 0;
+
+    // Earlier groups leave only channel states, PCM, counters and stack
+    // scratch behind. Execute the final byte normally to restore all flags,
+    // scratch, and the last guest PC, including the outer-loop backedge.
+    int blocks=(count-1)*(stereo?4:1)+(stereo?2:0);
+    for(unsigned channel=0;channel<channels;++channel){
+        const uint32_t state=obj+0xb4+8*channel;
+        uint32_t sample=rd32(state), index=rd32(state+4);
+        for(unsigned g=0;g<count;++g){
+            for(unsigned j=0;j<4;++j){
+                const unsigned pos=(g*channels+channel)*4+j;
+                if(pos+1==bytes)break;
+                uint32_t data=rd8(src+pos);
+                blocks+=3;
+                for(unsigned k=0;k<2;++k,data>>=4){
+                    const unsigned bits=data&15;
+                    const int32_t step=rd32(0x7cd020+index*4);
+                    uint32_t delta=uint32_t(step>>3);
+                    if(bits&1)delta+=uint32_t(step>>2);
+                    if(bits&2)delta+=uint32_t(step>>1);
+                    if(bits&4)delta+=uint32_t(step);
+                    sample+=(bits&8)?0u-delta:delta;
+                    if(int32_t(sample)>32767)sample=32767;
+                    if(int32_t(sample)<-32768)sample=0xffff8000u;
+                    wr16(dst+2*((g*8+j*2+k)*channels+channel),sample);
+                    index+=rd32(0x7ccfe0+bits*4);
+                    blocks+=int32_t(index)<0?8:9;
+                    if(int32_t(index)<0)index=0;
+                    else if(index>88)index=88;
+                }
+            }
+        }
+        wr32(state,sample);wr32(state+4,index);
+    }
+    wr32(obj+0x94,offset+16*channels*(count-1));
+    c->r[5]=src+bytes-1;
+    c->r[7]=dst+bytes*4-2*channels-2;
+    if(stereo){
+        wr32(sp+16,left-8*(count-1));wr32(sp+20,obj+0xbc);
+        wr32(sp+24,1);wr32(sp+28,1);
+        blocks+=audio_0040ab4c(c,last,21);
+        hot_0040ab8f(c);hot_0040abad(c);
+        last=0x40abad;return blocks+2;
+    }
+    wr32(sp+20,left-count+1);wr32(sp+24,1);
+    blocks+=audio_0040aa97(c,last,21);
+    hot_0040aad2(c);last=0x40aad2;return blocks+1;
+}
+"""
+
+
 def audio_loop(loop):
     # Four nibble tests always execute four blocks. Their arithmetic flags
     # and EDI are overwritten by 40ac26. Use the real push/pop, accumulator,
@@ -516,6 +607,8 @@ def audio_loop(loop):
             n+=2;
         }
     """
+    if loop[0] in OMEGA_AUDIO_PCS:
+        decode = omega_audio_layout(decode)
     # One byte costs three caller blocks and two 8- or 9-block decodes.
     name = f'audio_{loop[0]:08x}'
     lines = [f'static int {name}(X86 *c, uint32_t &last, int budget) {{',
@@ -843,6 +936,7 @@ def fuse_regions(text, pcs, targets):
                     f'--moBudget; moLast={pc}u; goto local_{pc:x};')
 
         parts = []
+        fast = []
         spans = []
         for pc in region:
             start = text.index(f'void fn_{pc:08x}(')
@@ -853,7 +947,25 @@ def fuse_regions(text, pcs, targets):
             block = text[text.index('{',start):end]
             if 'recomp_call(' in block or 'recomp_shim_call(' in block:
                 raise ValueError(f'unexpected call in jump region at {pc:#x}')
-            block = re.sub(r'recomp_jump\(c, 0x([0-9a-f]+)u\); return;',branch,block)
+            jump = r'recomp_jump\(c, 0x([0-9a-f]+)u\); return;'
+            if region[0] == 0x7579f0:
+                # A strictly increasing sequence can visit each PC at most
+                # once. Check the budget at entry and on backedges only so
+                # clang can discard flags not observed by the scheduler.
+                def advance(match):
+                    dest = int(match[1],16)
+                    if dest not in region:
+                        return f'moLast={pc}u; c->eip={dest}u; return;'
+                    check = ''
+                    if dest <= pc:
+                        check = (f'if (moBudget < {len(region)}u) {{ moLast={dest}u; '
+                                 f'c->eip={dest}u; goto local_{dest:x}; }} ')
+                    return f'--moBudget; {check}goto fast_{dest:x};'
+
+                if 'return;' in re.sub(jump,'',block):
+                    raise ValueError(f'unexpected voxel exit at {pc:#x}')
+                fast.append(f'fast_{pc:x}: ' + re.sub(jump,advance,block))
+            block = re.sub(jump,branch,block)
             parts.append(f'local_{pc:x}: {block} return;')
         code = '\n'.join(parts)
         if region[0] == 0x7579f0:
@@ -863,7 +975,9 @@ def fuse_regions(text, pcs, targets):
             if set(re.findall(r'c->(\w+)',code)) - {'r','eip','eflags_cf','eflags_zf',
                                                     'eflags_sf','eflags_of','eflags_pf','eflags_af'}:
                 raise ValueError('non-integer voxel state')
-            entries = ''.join(f'case {pc}u: goto local_{pc:x};\n' for pc in region)
+            entries = ''.join(f'case {pc}u: if (budget >= {len(region)}u) goto fast_{pc:x}; '
+                              f'goto local_{pc:x};\n' for pc in region)
+            code = '\n'.join(fast) + '\n' + code
             helper = '''
 static __attribute__((noinline)) void voxel_region(X86 *c, unsigned entry) {
     X86 state;
@@ -1098,6 +1212,8 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if not AUDIO_PCS.issubset(set().union(*parts.values())):
             raise ValueError('incomplete RA2 audio loop')
         hot = hot | AUDIO_PCS
+    omega_audio = chains is not None and hot.issuperset(OMEGA_AUDIO_PCS)
+    audio_pcs = OMEGA_AUDIO_PCS if omega_audio else AUDIO_PCS
     calls = tuple(t for t in OMEGA_CALLS if chains is not None and hot.issuperset(t))
     pixel_loops = PIXEL_LOOPS
     if chains is not None and hot.issuperset(OMEGA_PIXEL_PCS):
@@ -1149,7 +1265,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if (chains is not None and pc in OMEGA_FIND) or (pixels and (pc in PIXEL_PCS or pc in OMEGA_PIXEL_PCS)) or pc in AUDIO_PCS or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
+            if (chains is not None and pc in OMEGA_FIND) or (pixels and (pc in PIXEL_PCS or pc in OMEGA_PIXEL_PCS)) or pc in audio_pcs or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -1235,14 +1351,23 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             function, case = register_trace(trace, occupants=trace == INFANTRY_PREFIX)
             functions.append(function)
             cases.insert(cases.index(f'case {trace[0]}: L{trace[0]}:')+1, case)
-    if audio:
-        source = ''.join(guarded[pc] for pc in sorted(AUDIO_PCS))
-        if sha256(source.encode()).hexdigest() != AUDIO_DIGEST:
-            raise ValueError('changed RA2 audio loop')
+    if audio or omega_audio:
+        source = ''.join(guarded[pc] for pc in sorted(audio_pcs))
+        digest = OMEGA_AUDIO_DIGEST if omega_audio else AUDIO_DIGEST
+        if sha256(source.encode()).hexdigest() != digest:
+            raise ValueError('changed audio loop')
         for loop in AUDIO_LOOPS:
+            if omega_audio:
+                loop = tuple(pc+0xe0 for pc in loop)
             function, case = audio_loop(loop)
+            head = loop[0]
             functions.append(function)
-            cases.insert(cases.index(f'case {loop[0]}: L{loop[0]}:')+1, case)
+            cases.insert(cases.index(f'case {head}: L{head}:')+1, case)
+        if omega_audio:
+            functions.append(omega_audio_layout(AUDIO_GROUPS))
+            for pc,stereo in ((0x40ab61,'false'),(0x40abf5,'true')):
+                case = f'{{int n=audio_groups<{stereo}>(&cpu,previous,8192-i);if(n){{i+=n-1;continue;}}}}'
+                cases.insert(cases.index(f'case {pc}: L{pc}:')+1, case)
     if cost:
         bodies = {pc: guarded[pc] for pc in sorted(cost)}
         # Incomplete translations and instrumented tests keep ordinary dispatch.

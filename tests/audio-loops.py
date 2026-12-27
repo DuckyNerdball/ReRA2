@@ -11,14 +11,29 @@ sys.path.insert(0, str(root/'tools'))
 if '--batch' in sys.argv:
     import hot_blocks
     runpy.run_path(str(root/'tests/audio-batch.py'))['install'](hot_blocks)
-from hot_blocks import AUDIO_DIGEST, AUDIO_PCS, AUDIO_LOOPS, audio_loop
+from hot_blocks import (AUDIO_DIGEST, AUDIO_PCS, AUDIO_LOOPS, audio_loop, AUDIO_GROUP_PCS,
+                        AUDIO_GROUPS, OMEGA_AUDIO_DIGEST, OMEGA_AUDIO_PCS, omega_audio_layout,
+                        omega_blocks)
+
+omega = '--omega' in sys.argv
+if omega and '--batch' in sys.argv:
+    raise ValueError('the experimental byte batch only supports RA2')
+if omega:
+    AUDIO_DIGEST, AUDIO_PCS = OMEGA_AUDIO_DIGEST, OMEGA_AUDIO_PCS
+    AUDIO_LOOPS = [tuple(pc+0xe0 for pc in loop) for loop in AUDIO_LOOPS]
+    assert AUDIO_PCS <= omega_blocks({'blocks':AUDIO_PCS})
+    for pc in AUDIO_PCS:
+        # A missing target or a callback anywhere in the group must
+        # prevent whole-group decoding, even if the loop head is intact.
+        assert not AUDIO_PCS <= omega_blocks({'blocks':AUDIO_PCS-{pc}})
+        assert not AUDIO_PCS <= omega_blocks({'blocks':AUDIO_PCS|{pc+0x5000000}})
 
 kit = root/'build/standalone-src'
-text = (kit/'src/ra2/main/blocks_00401000.cpp').read_text()
+text = (kit/'src'/('omega' if omega else 'ra2')/'main/blocks_00401000.cpp').read_text()
 code = ['''
 #include <cassert>
 #include "x86.h"
-static uint8_t arena[0x800000];
+static uint8_t arena[0x840000];
 uint8_t *g_mem=arena;
 uint32_t g_watch_len, g_watch_base, g_dirty_count;
 RecompDirty g_dirty[RECOMP_DIRTY_SLOTS];
@@ -34,8 +49,7 @@ for pc in sorted(AUDIO_PCS):
     body_hash.update(body.encode())
     code.append(body.replace('void fn_', 'inline void hot_'))
 assert body_hash.hexdigest() == AUDIO_DIGEST
-groups=runpy.run_path(str(root/'tests/audio-groups.py'))
-extra=set(groups['PCS'])
+extra=set() if omega else set(AUDIO_GROUP_PCS)
 for pc in sorted(extra-AUDIO_PCS):
     start=text.index(f'void fn_{pc:08x}(')
     code.append(text[start:text.index('\n}',start)+2].replace('void fn_', 'inline void hot_'))
@@ -45,7 +59,7 @@ for pc in sorted(AUDIO_PCS|extra):
 code.append('default: assert(false);}}')
 for loop in AUDIO_LOOPS:
     code.append(audio_loop(loop)[0])
-code.append(groups['GROUPS'])
+code.append(omega_audio_layout(AUDIO_GROUPS) if omega else AUDIO_GROUPS)
 code.append('int step(X86 &cpu,uint32_t &previous,int i){int start=i; for(;i<8192;++i){if(i!=start)break; switch(cpu.eip){')
 for loop in AUDIO_LOOPS:
     code.append(f'case {loop[0]}: '+audio_loop(loop)[1]+' break;')
@@ -177,6 +191,9 @@ int main(){
     }
 }
 ''')
+if omega:
+    # Relocate only the fixtures, never the original translated blocks.
+    code[-1]=omega_audio_layout(code[-1])
 with TemporaryDirectory() as tmp:
     src=Path(tmp)/'loops.cpp'
     src.write_text('#include <initializer_list>\n'+'\n'.join(code))
