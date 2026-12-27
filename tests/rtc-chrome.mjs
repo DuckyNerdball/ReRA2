@@ -44,6 +44,8 @@ try {
       if(page.result.value===url)break
     }
   }
+  // The startup about:blank tab can win focus and leave the game paused at tick 0.
+  await call('Page.bringToFront',{},sessionId)
   const {result,exceptionDetails}=await call('Runtime.evaluate',{
     expression,awaitPromise:true,returnByValue:true
   },sessionId)

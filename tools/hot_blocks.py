@@ -162,7 +162,7 @@ OMEGA_RANGES = (
     (0x4bbb4e,0x4bbbfc), (0x7c8d20,0x7c8d73), (0x7c8deb,0x7c8df0),
     (0x3164910,0x316499a), (0x3164c10,0x3164c47), (0x3164d7c,0x3164da5),
     (0x7de3c0,0x7de400), (0x55be87,0x55beab), (0x6551de,0x6551f5),
-    (0x4e0563,0x4e0574), (0x44e924,0x44ea80), (0x47f226,0x47f250),
+    (0x4e0563,0x4e056f), (0x47f226,0x47f250),
     (0x437889,0x437970), (0x69e580,0x69e5c0), (0x69e7e0,0x69e829),
     (0x6d981a,0x6d9a40), (0x71d238,0x71d290), (0x40acd0,0x40ad60),
 )
@@ -726,6 +726,153 @@ def omega_call(trace):
     return '\n'.join(lines+['}'])
 
 
+# Frequent branch paths in BLEED RED. Keep the individual entry points
+# available for callbacks, side exits, and resuming in the middle of a loop.
+OMEGA_REGIONS = (
+    (0x40cf13,0x40cf17),
+    (0x548d84,0x548d9b,0x548de4),
+    (0x58263c,0x582640),
+    (0x5784a2,0x5784b3,0x5784cc,0x5784cd,0x5784e5,0x578500,0x57851a,0x578525,0x57852e),
+    (0x44e904,0x44e916,0x44e924,0x44e932,0x44e940,0x44e94e,0x44e9a4,0x44e9b2,0x44ea07),
+    (0x44ea15,0x44ea1a,0x44ea22,0x44ea26,0x44ea2f,0x44ea52,0x44ea60,0x44ea6b,0x44ea6f,0x44ea71),
+    (0x4734b0,0x4734b9,0x4734f6),
+    (0x5f5230,0x5f524f,0x5f5257,0x5f5268,0x5f527a),
+    (0x65aad4,0x65aae0,0x65aafa,0x65ab05),
+    (0x7077ee,0x707803,0x707811,0x70781f,0x70782d,0x70783b,0x707849,
+     0x70785f,0x7078b2,0x7078db,0x707930,0x70793e,0x70794c,0x70795a,
+     0x7079a1,0x707a72,0x707a86),
+    (0x707acd,0x707ad1,0x707ad3,0x707ad9,0x707ae7,0x707aed,0x707afb),
+    (0x707b29,0x707b39,0x707b4e,0x707b64,0x707b8b,0x707bb2,0x707bc0,0x707bce),
+    (0x314a910,0x314a93b),
+    (0x315d300,0x315d312,0x315d31c),
+    (0x757a4a,0x757a9a,0x757aa4,0x757ac9,0x757b27,0x757b2a,0x757b57),
+)
+
+
+# Straight-line predictions through frequent reference checks. Each step
+# runs the original translation. A branch, changed vtable or unexpected
+# return leaves the actual target pending at an ordinary block boundary.
+REGION_AT = {region[0]: region for region in OMEGA_REGIONS}
+OMEGA_PATHS = (
+    (0x7077c0,0x65aac0,*REGION_AT[0x5f5230],0x65aad4,0x65aae0,0x65aafa,0x65ab05,0x7077d8,0x7077e2,
+     0x4734b0,0x4734b9,0x4734f6,*REGION_AT[0x7077ee],0x707a9a,0x41c010,0x707aa4,
+     0x707ac2,0x707ad3,*((0x707acd,0x707ad3)*7),0x707ad9,0x707ae7,0x707aed,0x707afb),
+    (*REGION_AT[0x707b29],0x707c64,0x4e0550,0x4e056f,0x707c7e,0x707ca4),
+    (*REGION_AT[0x44e904][:-2],0x44ea07,0x44ea0b,0x410210),
+    (0x44ea15,0x44ea1a,0x44ea26,*((0x44ea22,0x44ea26)*7),0x44ea2f,
+     0x44ea52,0x44ea60,0x44ea71,0x44ea6b,0x44ea71,0x44ea6b,0x44ea71,0x44ea77,
+     0x45a610,0x45a62f,0x44ea92,0x44eab8,0x44eb02),
+    (0x5f6bd0,0x41be00,0x5f65a0,0x41be0e,0x5f6be6,0x41be00,0x5f65a0,0x41be0e,0x5f6bf7),
+    (0x41be00,0x5f65a0,0x41be0e),
+    REGION_AT[0x5f5230],
+)
+
+
+def path_bodies(src, parts, targets):
+    # Exclude hook sites, including private aliases, and custom dispatch.
+    paths = [p for p in OMEGA_PATHS if all(pc in targets and pc+0x5000000 not in targets for pc in p)]
+    wanted = {pc for path in paths for pc in path}
+    bodies = {}
+    for name, pcs in parts.items():
+        selected = wanted.intersection(pcs)
+        if not selected:
+            continue
+        text = (src/name).read_text()
+        for pc in selected:
+            pos = text.index(f'void fn_{pc:08x}(')
+            body = text[text.index('{',pos):text.index('\n}',pos)+2]
+            # Only integer state through PF and AF is local to the path.
+            if set(re.findall(r'c->(\w+)',body)) - {'r','eip','eflags_cf','eflags_zf',
+                                                      'eflags_sf','eflags_of','eflags_pf','eflags_af'}:
+                raise ValueError(f'non-integer state in path at {pc:#x}')
+            bodies[pc] = body
+    return {p[0]:p for p in paths}, bodies
+
+
+def add_paths(text, pcs, paths, bodies):
+    helpers = []
+    for head in sorted(set(pcs).intersection(paths)):
+        path = paths[head]
+        pos = text.index(f'void fn_{head:08x}(X86 *RECOMP_CTX c) {{')
+        pos = text.index('{',pos)+1
+        lines = [f'\n    if (moBudget >= {len(path)-1}) {{',
+                 '        X86 state; constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
+                 '        __builtin_memcpy(&state,c,bytes);',
+                 '        do {']
+        for i,pc in enumerate(path):
+            if i:
+                lines.append(f'            if (state.eip != {pc}u) [[unlikely]] {{ moLast={path[i-1]}u; moBudget-={i-1}; break; }}')
+            lines.append(f'            step_{pc:x}(&state);')
+        lines.extend([f'            moLast={path[-1]}u; moBudget-={len(path)-1};',
+                      '        } while(false);',
+                      '        __builtin_memcpy(c,&state,bytes); return;\n    }'])
+        text = text[:pos]+'\n'.join(lines)+text[pos:]
+        helpers.extend(path)
+    if helpers:
+        # Insert after chain_transfers so the template steps do not themselves
+        # recurse into translated targets. Calls still push guest return PCs.
+        steps = ''.join(f'static inline __attribute__((always_inline)) void step_{pc:x}(X86 *c) {bodies[pc]}\n'
+                        for pc in sorted(set(helpers)))
+        pos = text.index('\n',text.index('#define recomp_shim_call'))+1
+        text = text[:pos]+steps+text[pos:]
+    return text
+
+
+def fuse_regions(text, pcs, targets):
+    """Lower local transfers to branches within the same Wasm function."""
+    available = {pc for pc in pcs if pc in targets and pc+0x5000000 not in targets}
+    for region in OMEGA_REGIONS:
+        if not available.issuperset(region):
+            continue
+        # Only direct jumps between ordinary translated blocks can be folded.
+        # The outer caller already charged the entry. Charge each additional
+        # block when taking its branch, preserving the exact last PC at yield.
+        def branch(match):
+            pc = int(match[1],16)
+            if pc not in region:
+                return match[0]
+            return (f'c->eip={pc}u; if (!moBudget) return; '
+                    f'--moBudget; moLast={pc}u; goto local_{pc:x};')
+
+        parts = []
+        for pc in region:
+            start = text.index(f'void fn_{pc:08x}(')
+            end = text.index('\n}',start)+2
+            if pc == region[0]:
+                head, tail = text.index('{',start)+1, end-1
+            block = text[text.index('{',start):end]
+            if 'recomp_call(' in block or 'recomp_shim_call(' in block:
+                raise ValueError(f'unexpected call in jump region at {pc:#x}')
+            block = re.sub(r'recomp_jump\(c, 0x([0-9a-f]+)u\); return;',branch,block)
+            parts.append(f'local_{pc:x}: {block} return;')
+        text = text[:head] + '\n'.join(parts) + text[tail:]
+    return text
+
+
+def chain_hooks(text, targets, bindings):
+    """Follow a verified hook and its normal return within the guest budget."""
+    def hook(match):
+        site, index = int(match[1],16), int(match[2])
+        entry = bindings[index]
+        alias = site+0x5000000
+        if not {entry,alias,0x20520} <= targets:
+            return match[0]
+        # Keep the real callback stack. Other returns (including a second
+        # handler at this site) rejoin dispatch at their actual guest PC.
+        return f"""void fn_{entry:08x}(X86*);
+void fn_00020520(X86*);
+void fn_{site:08x}(X86 *c) {{
+    omegaEnter(c,{index});
+    if (c->eip!={entry}u || moBudget==0 || moDepth>=12) return;
+    --moBudget; moLast={entry}u;
+    ++moDepth; fn_{entry:08x}(c); --moDepth;
+    if (c->eip!=0x20520 || moBudget==0) return;
+    --moBudget; moLast=0x20520; fn_00020520(c);
+    if (c->eip==0x{alias:x}u) {{ recomp_jump(c, 0x{alias:x}u); return; }}
+}}"""
+    return re.sub(r'void fn_([0-9a-f]{8})\(X86 \*c\) \{ omegaEnter\(c,([0-9]+)\); \}',hook,text)
+
+
 def chain_transfers(text, targets, calls=()):
     """Use tail jumps and bounded calls within a single guest slice.
 
@@ -750,7 +897,7 @@ def chain_transfers(text, targets, calls=()):
     pattern = (r'recomp_(?:jump|call)\(c, 0x([a-f0-9]+)u\);'
                r'(?=\s*(?:return;|if \(c->eip != 0x[a-f0-9]+u\) return;))')
     body = re.sub(pattern, direct, text)
-    prototypes = 'extern unsigned moBudget,moLast,moDepth;\n'
+    prototypes = '#ifdef __wasm__\nextern unsigned __attribute__((address_space(1))) moBudget,moLast,moDepth;\n#else\nextern unsigned moBudget,moLast,moDepth;\n#endif\n'
     # The main index excludes inline entries. A missing or out-of-image
     # target must return to the full dispatcher (including extension hooks).
     if 'recomp_call(c, t_);' in body or 'recomp_jump(c, t_); return;' in body:
@@ -794,6 +941,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     for var in ('g_watch_len','g_dirty_count'):
         header = replace_once(header, f'extern uint32_t {var};', f'static constexpr uint32_t {var} = 0;')
     if chains is not None:
+        header = replace_once(header, 'extern const int recomp_resumable_stacks;',
+                              'static constexpr int recomp_resumable_stacks = 1;')
+        main = replace_once(main, 'const int recomp_resumable_stacks = 1;', '')
         # Use WebAssembly popcnt for the low byte's even parity.
         header = replace_once(header, '''    v &= 0xffu;
     v ^= v >> 4;
@@ -833,6 +983,11 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         # A partial translation can still use the shorter linear trace.
         traces = ARMY_TRACES[1:] + (PATH_TRACES[:1] if use_region else PATH_TRACES)
     guarded = {}
+    if chains is not None:
+        paths, bodies = path_bodies(src, parts, chains)
+    bindings = []
+    if chains is not None and 'extension.cpp' in parts:
+        bindings = [int(n) for n in re.findall(r'^\{\d+,(\d+)\},', (src/'extension.cpp').read_text(), re.M)]
     for name, pcs in parts.items():
         text = (src/name).read_text()
         # The Ares callback bridge has no translated blocks or jump macros.
@@ -840,7 +995,13 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             (work/name).write_text(text)
             continue
         unit = replace_once(text,'#include <setjmp.h>', '\n'.join(helpers))
-        (work/name).write_text(chain_transfers(unit, chains, calls) if chains is not None else unit)
+        if chains is not None:
+            unit = fuse_regions(unit, pcs, chains)
+            if bindings:
+                unit = chain_hooks(unit, chains, bindings)
+            unit = chain_transfers(unit, chains, calls)
+            unit = add_paths(unit, pcs, paths, bodies)
+        (work/name).write_text(unit)
         for pc in sorted(hot.intersection(pcs)):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
@@ -950,7 +1111,10 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     main = replace_once(main, '#define cpu','\n'.join(functions)+'\n#define cpu')
     anchor = '        struct Block {'
     if chains is not None:
-        main = 'unsigned moDepth;\n'+main
+        # The scheduler variables are private to this Wasm instance and
+        # never addressed by guest memory. Keep them in mutable globals.
+        main = replace_once(main, 'unsigned moBudget,moLast;',
+                            'unsigned __attribute__((address_space(1))) moBudget,moLast,moDepth;')
         main = replace_once(main, 'static Entry direct[0x400000];', 'auto &direct=omegaIndex;')
         main = replace_once(main, '#define cpu ', 'void (*omegaIndex[0x400000])(X86*);\n#define cpu ')
         # Reuse the main image index to bypass the sparse switch for ordinary
