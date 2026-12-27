@@ -4,7 +4,8 @@ import {readFile} from 'node:fs/promises'
 import {basename} from 'node:path'
 import {runChrome} from './rtc-chrome.mjs'
 
-async function play(name,bytes,game,engine){
+// Pass --score after the engine for a fixture that ends on its own.
+async function play(name,bytes,game,engine,score){
   const q=s=>document.querySelector(s)
   const deadline=performance.now()+180000
   let failure,first,last
@@ -42,11 +43,31 @@ async function play(name,bytes,game,engine){
     }
   })
   launch.click()
+  if(score){
+    await until(()=>q('main [data-event="dialog:264"]'))
+    await new Promise(resolve=>setTimeout(resolve,3900))
+    const rect=q('main canvas').getBoundingClientRect()
+    return {title,x:rect.left+rect.width*.9,y:rect.top+rect.height*.926}
+  }
   await until(()=>last && last.tick>=first+60)
   return {title,game,engine,slots,first,tick:last.tick,counts:last.counts}
 }
 const file=process.argv[2]
 const game=process.argv[3]??{mpr:'ra2',yrm:'yuri',map:'mental-omega'}[file.split('.').pop().toLowerCase()]
-const args=[basename(file),await readFile(file,'base64'),game,process.argv[4]??game]
+async function continueScore({title,x,y},call){
+  for(const type of ['mouseMoved','mousePressed','mouseReleased']){
+    await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1,buttons:type==='mousePressed'?1:0})
+    await new Promise(resolve=>setTimeout(resolve,160))
+  }
+  for(let i=0;i<150;i++){
+    const {result}=await call('Runtime.evaluate',{expression:"document.querySelector('.match[open] .plate span')?.textContent",returnByValue:true})
+    if(result.value?.endsWith(title))return {title,restored:true}
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  throw Error('Score did not return to web skirmish settings')
+}
+const score=process.argv[5]==='--score'
+const args=[basename(file),await readFile(file,'base64'),game,process.argv[4]??game,score]
 const expression='('+play+')(...'+JSON.stringify(args)+')'
-console.log(await runChrome(expression,'http://127.0.0.1:'+(process.env.PORT??8940)+'/#measure',200000))
+console.log(await runChrome(expression,'http://127.0.0.1:'+(process.env.PORT??8940)+'/#measure',200000,
+  score?continueScore:undefined))

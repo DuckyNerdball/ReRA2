@@ -183,8 +183,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
   }
   function leave() {
     const restore=active?.restore
-    active?.controller.abort()
+    const controller=active?.controller
     active=undefined
+    controller?.abort()
     get('main').replaceChildren()
     document.body.classList.remove('playing')
     status.textContent=''

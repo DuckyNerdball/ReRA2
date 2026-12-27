@@ -534,15 +534,18 @@ export async function run({id,config,audioContext,module,files,container,signal,
       const windows=session.desktops.get(2)?.windows
       session.saved=windows && [...windows.values()].some(w=>w.resourceId===692)
     }
-    // Quit returns to a guest menu without terminating the process. Startup
-    // and loading a save also visit those menus, so require the Quit command.
-    let quit=false
+  }
+  if(campaign){
+    // Startup and loading a save also visit these menus. Wait for a confirmed
+    // quit or the skirmish results dialog, then leave only on the menu transition.
+    let quit=false,scored=false
     session.onCommand=(box,id)=>{
-      if(box.resourceId===182)quit=id===1737
+      if(!sync && box.resourceId===182)quit=id===1737
     }
     session.onDialog=box=>{
-      if(quit && [226,256,258].includes(box.resourceId)){
-        quit=false
+      if(box.resourceId===264)scored=true
+      if((quit || scored) && [226,256,258].includes(box.resourceId)){
+        quit=scored=false
         container.dispatchEvent(new Event('gameexit'))
       }
     }
