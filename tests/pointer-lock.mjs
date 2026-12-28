@@ -39,6 +39,10 @@ async function start(game,quit){
       const credits=q('.rules [step="500"]')
       credits.value=8500
       credits.oninput()
+      window.currentTick=()=>tick
+      window.battleReady=()=>until(()=>tick>=35)
+      const r=q('.battlefield .start-battle').getBoundingClientRect()
+      return {x:r.left+r.width/2,y:r.top+r.height/2}
     }
     q('.battlefield .start-battle').click()
     await until(()=>tick>=20)
@@ -84,7 +88,39 @@ await runChrome('('+start+')('+JSON.stringify(game)+','+JSON.stringify(quit)+')'
       await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1,buttons:type==='mousePressed'?1:0})
     await wait("document.pointerLockElement===document.querySelector('main canvas')")
   }
-  await click()
+  if(quit==='skirmish'){
+    await click() // The only click before playing is Start Game.
+    const ready=await call('Runtime.evaluate',{expression:'battleReady()',awaitPromise:true})
+    assert(!ready.exceptionDetails,ready.exceptionDetails?.exception?.description)
+    assert(await read("document.pointerLockElement===document.querySelector('main canvas')"))
+    // Drag a box over the initial army without a preceding focus click.
+    const green=()=>read(`(()=>{
+      const c=document.querySelector('main canvas')
+      const data=c.getContext('2d').getImageData(60,60,540,460).data
+      let n=0
+      for(let i=0;i<data.length;i+=4)
+        if(data[i+1]>150 && data[i+1]-data[i]>85 && data[i+1]-data[i+2]>85)n++
+      return n
+    })()`)
+    const move=(x,y,buttons=0)=>read(`(()=>{
+      const c=document.querySelector('main canvas'),r=c.getBoundingClientRect()
+      c.dispatchEvent(new MouseEvent('mousemove',{movementX:Math.round(${x}*r.width/c.width),
+        movementY:Math.round(${y}*r.height/c.height),buttons:${buttons}}))
+    })()`)
+    const step=async()=>wait('currentTick()>'+(await read('currentTick()')+4))
+    await move(-300,-200)
+    await step()
+    const before=await green()
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1,buttons:1})
+    await step()
+    await move(475,370,1)
+    await step()
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1,buttons:0})
+    await step()
+    const after=await green()
+    assert(after>before+100,JSON.stringify({game,before,after}))
+    console.log(game,'First drag selected units',{before,after})
+  }else await click()
   const offsets=[]
   for(const args of game?[]:['0,1','0,-1','1,0','-1,0']){
     const {result}=await call('Runtime.evaluate',{expression:'pan('+args+')',awaitPromise:true})

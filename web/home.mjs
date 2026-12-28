@@ -83,6 +83,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     editor.reset(values.keys)
   }
   function options() {
+    // F10 can open settings before the game's input handlers are installed.
+    if(active && !active.config && active.container.contains(document.pointerLockElement))
+      document.exitPointerLock()
     get("#leave").hidden=!active
     fill(settings)
     dialog.showModal()
@@ -131,7 +134,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     status.textContent = [current.warning,screenWarning].filter(Boolean).join(text('。',' '))
     session.container.dispatchEvent(new CustomEvent('settings',{detail:current.settings}))
   }
-  async function start(id,campaign,{bind,restore}={}) {
+  async function start(id,campaign,{bind,restore,capture}={}) {
     if(modErrors[id]) {status.textContent=modErrors[id];return}
     const missions=get('.missions[open]')
     if(missions){
@@ -151,7 +154,6 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         if(campaign.kind==='load')page.querySelector('.saved-games')?.click()
       }
     }
-    const screen=fullscreen(settings.fullscreen)
     radar?.abort()
     active?.controller.abort()
     const session = active = {restore,controller:new AbortController(),container:document.createElement('div')}
@@ -162,6 +164,9 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     document.body.classList.add('playing')
     session.container.addEventListener('gameexit',leave,{signal})
     get('main').replaceChildren(session.container)
+    // Both APIs need the Start gesture. Fullscreen can consume it.
+    if(capture)run.preparePointer?.(session.container,signal)
+    const screen=fullscreen(settings.fullscreen)
     let progress
     if (campaign?.kind==='new' || campaign?.kind==='skirmish') {
       const title=missions?.querySelector('[name=mission]')?.selectedOptions[0]?.textContent

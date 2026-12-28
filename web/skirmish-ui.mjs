@@ -282,7 +282,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local,librar
   const weapons=check(t('Superweapons','超级武器'),false)
   rules.prepend(pace.parentElement)
   const launch=el('button',t('Start Game','开始游戏'),'start-battle')
-  launch.onclick=()=>{
+  launch.onclick=event=>{
     const players=slots.filter(s=>s.active).map(({side,color,level,position,team})=>({
       country:side.value==='-1'?Math.floor(Math.random()*faction.length):Number(side.value),
       color:Number(color.value),ai:Number(level.value??1),position:Number(position.value),team:Number(team.value)
@@ -298,7 +298,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local,librar
     }
     dialog.close()
     // Keep the actual roster, map, generated terrain and rules for the return trip.
-    start(game,request,{restore(){
+    start(game,request,{capture:event.isTrusted && event.pointerType==='mouse',restore(){
       document.body.append(dialog)
       dialog.showModal()
       if(mo && !preview.firstChild)refresh()

@@ -45,12 +45,20 @@ export function loadingArt(bytes,w,h,pitch) {
   return false
 }
 
-function display(container,session,signal,settings) {
-  session.waitForMap=!!container.dataset.loading
+function createCanvas(container,signal){
   const canvas=document.createElement('canvas')
   canvas.tabIndex=0
   canvas.style.cssText='display:block;margin:auto;touch-action:none;image-rendering:pixelated'
   container.append(canvas)
+  signal.addEventListener('abort',()=>{
+    if(document.pointerLockElement===canvas)document.exitPointerLock()
+  },{once:true})
+  return canvas
+}
+
+function display(container,session,signal,settings) {
+  session.waitForMap=!!container.dataset.loading
+  const canvas=container.querySelector('canvas') ?? createCanvas(container,signal)
   const context=canvas.getContext('2d',{alpha:false})
   let frame,update,owner,accelerated,remap=keyMap(settings.keys)
   function resize() {
@@ -88,6 +96,13 @@ function display(container,session,signal,settings) {
       session.waitForMap=false
       area=undefined
     }
+    // A lock acquired on Start predates both the game window and its final
+    // resolution. Seed the guest cursor once, after the battlefield appears.
+    if(starting && session.inBattle?.()){
+      starting=false
+      position=[canvas.width>>1,canvas.height>>1]
+      pointer({type:'pointermove',pointerType:'mouse',buttons:0})
+    }
     const stats=session.timings
     const before=stats?performance.now():0
     const dirty=update(bytes,pitch,area)
@@ -115,6 +130,7 @@ function display(container,session,signal,settings) {
   }
   let position,free=false,unsupported=false
   const locked=()=>document.pointerLockElement===canvas
+  let starting=locked()
   // Native briefing and pause screens stop drawing the battlefield cursor.
   // Pointer lock also hides the OS cursor, so use the same hotspot as hit testing.
   const arrow=document.createElement('span')
@@ -171,10 +187,12 @@ function display(container,session,signal,settings) {
   document.addEventListener('pointerlockchange',()=>{
     if(locked()){
       intentionalUnlock=false
-      position=[session.mouseX??canvas.width/2,session.mouseY??canvas.height/2]
+      starting=!session.inBattle?.()
+      if(!starting)position=[session.mouseX??canvas.width/2,session.mouseY??canvas.height/2]
       free=false
       canvas.style.cursor=''
-    }else if(position){
+    }else if(position || starting){
+      starting=false
       position=null
       free=true
       canvas.style.cursor='default'
@@ -184,27 +202,27 @@ function display(container,session,signal,settings) {
     }
     syncCursor()
   },{signal})
-  signal.addEventListener('abort',()=>{if(locked())document.exitPointerLock()},{once:true})
   function captureMouse(){
     canvas.focus()
     try { canvas.requestPointerLock()?.catch(fallback) } catch { fallback() }
   }
   function pointer(e) {
-    if (!ui()) return
+    if (starting || !ui()) return
     const msg=mouseMessage(e)
     if (msg===undefined) return
     const box=target()
     if (!box) return
     const rect=canvas.getBoundingClientRect()
     if(!rect.width || !rect.height)return
-    const absolute=mousePoint(e,rect,canvas.width,canvas.height,!box.items)
+    const [x,y]=locked() && position?position.map(Math.floor):mousePoint(e,rect,canvas.width,canvas.height,!box.items)
     if(!locked() && !unsupported && !box.items && e.pointerType==='mouse' &&
        e.isTrusted && canvas.requestPointerLock && session.inBattle?.()){
-      if(e.type==='pointerdown' && e.button===0)captureMouse()
-      if(free)return
+      if(e.type==='pointerdown' && e.button===0){
+        free=false
+        captureMouse()
+      }else if(free)return
     }
     const flags=mouseState(session.keys,e)
-    const [x,y]=locked() && position?position.map(Math.floor):absolute
     session.mouseX=x
     session.mouseY=y
     if(box.items || !arrow.hidden)syncCursor(box,rect)
@@ -229,7 +247,7 @@ function display(container,session,signal,settings) {
     pointer(e)
   },{signal})
   canvas.addEventListener('mousemove',e=>{
-    if(!locked())return
+    if(starting || !locked())return
     const rect=canvas.getBoundingClientRect()
     if(!rect.width || !rect.height)return
     position=relativePoint(position??[session.mouseX,session.mouseY],e,rect,canvas.width,canvas.height)
@@ -587,6 +605,7 @@ export async function run({id,config,audioContext,module,engine,files,container,
     if (!signal.aborted) container.dispatchEvent(new Event('gameexit'))
   }).catch(e=>{
     if (signal.aborted) return
+    if(document.pointerLockElement?.parentElement===container)document.exitPointerLock()
     container.querySelector('.deployment')?.remove()
     delete container.dataset.loading
     console.error(e)
@@ -600,6 +619,13 @@ export async function run({id,config,audioContext,module,engine,files,container,
       message.append(' ',back)
     }
   })
+}
+
+// Keep the same lock target across asynchronous engine and map loading.
+// If denied, the first battlefield click can still capture and issue orders.
+run.preparePointer=(container,signal)=>{
+  const canvas=createCanvas(container,signal)
+  try { canvas.requestPointerLock?.()?.catch(()=>{}) } catch {}
 }
 
 // Unlock audio while the Start click still has transient activation.
