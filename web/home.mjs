@@ -16,7 +16,7 @@ import {titles, defaults, validate, runtimeOptions, resolutions, Installations, 
 export let launchOriginal
 
 export async function home({index,store,run,chooseDirectory,installations}) {
-  const local = chooseDirectory && (installations ?? new Installations(index))
+  const local = installations ?? (chooseDirectory && new Installations(index))
   const get = selector=>document.querySelector(selector)
   const dialog = get('dialog'), form = get('form'), controls = form.elements
   const status = get('[role=status]')
@@ -275,7 +275,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       art.append(img.cloneNode())
       const panel=element('div','panel')
       panel.append(element('h2','',title))
-      const missing=local?.missing(id)
+      const missing=local?.missing?.(id)
       const playable=id==='mental-omega' && index[id]?.omega && !missing?.length
       const mo=id==='mental-omega' && !index[id]?.omega && index[id]?.inspection
       const diagnosis=mo && text(
@@ -335,7 +335,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
           mods[id]?.packs.some(p=>p.enabled)?text('请先禁用模组再联机。','Disable mods to play online.'):'')
         openLobby(id,settings.language,{
           profile:unavailable?null:{...profile,mapStore:store},startMatch,mountInternet,unavailable,
-          assist:!local && !index[id]?.installed
+          assist:!chooseDirectory && !index[id]?.installed
         })
       },false)
       multiplayer.setAttribute('aria-haspopup','dialog')
@@ -355,7 +355,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
         battle(rows,selected)
       }
       extras.append(mapButton(store,id,settings.language,error?null:battle,error,id==='mental-omega'?playYuri:null))
-      if(local && index[id]?.required) action(missing.length?panel:extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
+      if(chooseDirectory && index[id]?.required) action(missing.length?panel:extras,'pick',text('选择安装目录','Select installation folder'),async()=>{
         try {
           const dir=await chooseDirectory(id)
           await local.select(id,dir)

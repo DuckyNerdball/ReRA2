@@ -118,3 +118,55 @@ jobs:
             --target "$GITHUB_SHA" --latest \
             --title "ReRA2 — Build $(TZ=Asia/Shanghai date +%Y.%m.%d)" \
             --notes "Extract **ReRA2-wasm.zip**. With Python 3.11+ installed, run **start.bat** on Windows or **sh start.sh** on macOS and Linux. Open the game in Chrome or Edge and select your local game installation folder. Game data is separate. [Setup guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md)."
+
+  pages:
+    needs: [build, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'MapleRecompile/ReRA2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ReRA2-wasm.zip
+          path: build
+          skip-decompress: true
+      - name: Verify the desktop ZIP and assemble the static site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "$EXPECTED  build/ReRA2-wasm.zip" | sha256sum --check
+          node tests/pages.mjs
+          bash tools/build_pages.sh
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/pages
+
+  deploy:
+    needs: pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Check that this is still the latest main commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then echo 'publish=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment
+        if: steps.current.outputs.publish == 'true'

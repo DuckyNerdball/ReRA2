@@ -9,10 +9,11 @@ import {launcherWait} from './threads.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
 
-async function packageData(id,config,module,signal) {
+async function packageData(id,config,module,signal,engine) {
   const base=new URL(config.wasm,document.baseURI)
   async function read(path,type='arrayBuffer') {
-    const response=await fetch(new URL(path,base),{signal})
+    const url=new URL(path,base)
+    const response=engine && path.endsWith('.wasm') ? await engine(url,signal) : await fetch(url,{signal})
     if (!response.ok) throw Error('无法读取 '+path)
     return response[type]()
   }
@@ -511,8 +512,8 @@ async function execute({parent,child},session,files,signal) {
   try {await processGuest(parent)} catch(e) {if (e!==done) throw e}
 }
 
-export async function run({id,config,audioContext,module,files,container,signal,settings,campaign,sync}) {
-  const programs=await packageData(id,config,module,signal)
+export async function run({id,config,audioContext,module,engine,files,container,signal,settings,campaign,sync}) {
+  const programs=await packageData(id,config,module,signal,engine)
   signal.throwIfAborted()
   const session={sync,volume:config.volume,video:false,movies:new Set(),
     named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),

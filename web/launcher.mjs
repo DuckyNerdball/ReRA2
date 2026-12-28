@@ -153,7 +153,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const wasm=omega?'./omega/debug.wasm':config.wasm
   signal.throwIfAborted()
   const [module,entries,overlay,settings] = await Promise.all([
-    request(wasm,signal).then(async response=>{
+    (installations?.engine ?? request)(wasm,signal).then(async response=>{
       const mime=response.headers.get('Content-Type')?.split(';')[0].trim()
       return mime==='application/wasm' && WebAssembly.compileStreaming ?
         WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer())
@@ -186,6 +186,6 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }
   }
   signal.throwIfAborted()
-  await run({id,config,audioContext,module,files,signal,container,options,campaign,...current})
+  await run({id,config,audioContext,module,engine:installations?.engine,files,signal,container,options,campaign,...current})
   return config
 }

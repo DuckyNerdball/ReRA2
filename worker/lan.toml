@@ -6,7 +6,7 @@ workers_dev = true
 preview_urls = false
 
 [vars]
-LAN_ORIGINS = "http://127.0.0.1:8940,http://localhost:8940,http://127.0.0.1:8943"
+LAN_ORIGINS = "http://127.0.0.1:8940,http://localhost:8940,http://127.0.0.1:8943,https://maplerecompile.github.io"
 
 [[durable_objects.bindings]]
 name = "DISCOVERY"
