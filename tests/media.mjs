@@ -60,15 +60,23 @@ visible=false
 page.dispatchEvent(new Event('blur'))
 assert.equal(session.keys.size,0)
 time=520
-assert.equal(session.now(),20)
-const pending=session.foreground
-assert(pending)
+assert.equal(session.now(),520)
+assert.equal(session.foreground,undefined)
+assert.equal(gains[0].gain.value,.1)
+assert(!src.stopped)
+page.document.hidden=true
+page.document.dispatchEvent(new Event('visibilitychange'))
+time=560
+assert.equal(session.now(),560)
+assert.equal(session.foreground,undefined)
+assert.deepEqual(states,['resume'])
+page.document.hidden=false
+page.document.dispatchEvent(new Event('visibilitychange'))
 visible=true
 page.dispatchEvent(new Event('focus'))
-await pending
-time=540
+// 560 ms on a looping 100 ms buffer leaves the play cursor at 60 ms.
 call(4,100,0)
-assert.equal(get(100),882*4)
+assert.equal(get(100),1323*4)
 call(13,882*4)
 assert(src.stopped)
 assert.deepEqual(sources[1].args,[0,.04])
@@ -103,20 +111,37 @@ args=[mono];ds.buffer(2)
 assert(sources.at(-1).stopped)
 await close()
 await close()
-assert.deepEqual(states,['resume','suspend','resume','close'])
-console.log('DirectSound, movie PCM and foreground clock OK')
+assert.deepEqual(states,['resume','close'])
+console.log('DirectSound, movie PCM and continuous single-player clock OK')
 
 // Losing focus must not block an opponent's simulation barrier.
+const mark=states.length
 const peer={sync:{},keys:new Set([1]),now:()=>time}
 const stopPeer=bindMedia(peer,context,page)
 visible=false
 page.dispatchEvent(new Event('blur'))
 assert.equal(peer.foreground,undefined)
 assert.equal(peer.keys.size,0)
+page.document.hidden=true
+page.document.dispatchEvent(new Event('visibilitychange'))
 time+=300
 assert.equal(peer.now(),time)
+assert.equal(peer.foreground,undefined)
+assert.deepEqual(states.slice(mark),['resume'])
+page.document.hidden=false
+page.document.dispatchEvent(new Event('visibilitychange'))
 visible=true
 page.dispatchEvent(new Event('focus'))
 assert.equal(peer.now(),time)
 await stopPeer()
-assert.deepEqual(states.slice(-4),['resume','suspend','resume','close'])
+assert.deepEqual(states.slice(mark),['resume','close'])
+visible=false
+page.document.hidden=true
+const hidden={sync:{},keys:new Set([1]),now:()=>time}
+const stopHidden=bindMedia(hidden,context,page)
+assert.equal(hidden.foreground,undefined)
+assert.equal(hidden.keys.size,0)
+assert.equal(hidden.now(),time)
+await stopHidden()
+assert.deepEqual(states.slice(mark),['resume','close','resume','close'])
+console.log('Multiplayer audio and clock continue on blur, hidden start and visibility changes')

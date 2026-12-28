@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
 import {onlineLink} from '../web/online-link.mjs'
+import {duel,duelPreset} from '../web/online-duel.mjs'
 import {encode} from '../web/protocol.mjs'
 
 const scope={mode:'online',session:'test',revision:1}
@@ -79,4 +80,19 @@ await wait(32)
 assert.equal(timeout.messages.at(-1).reason,'timeout')
 await timeout.link.handle({...relay,op:'relay-error'})
 assert.equal(timeout.link.state,'relay-denied')
+// Before the data channel opens, neither agreement nor a pending map
+// transfer should replace the transport failure with its own error.
+const preset=await duelPreset('yuri',{saves:{build:'test'}})
+for(const [seat,map] of [[0,preset.config.map],[1,preset.config.map],[1,'f'.repeat(64)]]) {
+  let hooks
+  const reasons=[]
+  duel(preset,{transport:options=>{hooks=options;return {close(){},send:assert.fail}},
+    onRoom(){},onStart:assert.fail,onEnd:reason=>reasons.push(reason)})
+  hooks.onRoom({op:'start',game:'yuri',build:preset.config.build,map,scope,seat,
+    players:[{name:'host'},{name:'guest'}]})
+  hooks.onState('paused',1-seat)
+  hooks.onState('relay-denied',1-seat)
+  hooks.onEnd('signaling-lost')
+  assert.deepEqual(reasons,['relay-denied'])
+}
 console.log('online direct, grace, timeout, single-link fallback, checkpoint and fail-closed OK')

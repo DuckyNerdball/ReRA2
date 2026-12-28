@@ -47,18 +47,68 @@ export function seatControl(game,{get,put,mem},local,scripted=false,count=2) {
     }
     return result
   }
-  function orders(inputs,validTarget){
+  // The native Techno vector includes infantry, vehicles, aircraft and
+  // buildings, including neutral objects that may carry a player's bomb.
+  const technos=yr?0xa8ec78:0xa40c20
+  const tables=yr?[0x7f5c70,0x7eb058,0x7e22a4,0x7e3ebc]:[0x7addf8,0x7a3540,0x79b12c,0x79cbbc]
+  function actors(){
+    verify()
+    require(get(player)===seats[local])
+    const n=get(technos+16),list=get(technos+4)
+    if(!n)return roster()
+    require(n<=65536&&list&&list+n*4<=mem.length)
+    const result=new Map()
+    for(let i=0;i<n;i++){
+      const p=get(list+i*4)
+      require(p&&p+owner+4<=mem.length&&tables.includes(get(p)))
+      const id=get(p+16),health=get(p+108)|0
+      if(health<=0)continue
+      require(id&&!result.has(id))
+      result.set(id,{seat:seats.indexOf(get(p+owner)),id,health,x:get(p+xyz),y:get(p+xyz+4),p})
+    }
+    return result
+  }
+  // Pending orders may outlive a unit (e.g. a second click on a deploying
+  // MCV). Only discard them before sending, so all seats get the same list.
+  function currentOrders(commands){
+    let live
+    return commands.filter(({unit,op})=>{
+      if(unit===undefined)return true
+      live??=actors()
+      const actor=live.get(unit)
+      if(op==='detonate')return actor?.p&&get(actor.p+0x38)
+      return actor?.seat===local
+    })
+  }
+  function orders(inputs,validTarget,frame){
     require(inputs.length===count)
-    const live=roster(),orders=[]
+    const orders=[]
+    let live
     for(const [i,{seat,commands}] of inputs.entries()){
       require(i===seat&&Array.isArray(commands)&&commands.length<=32)
-      for(const {op,unit,target} of commands) {
-        const actor=live.get(unit)
-        require(actor?.seat===i&&validTarget(actor,op,target))
-        orders.push({op,unit,target,house:i})
+      for(const command of commands){
+        const {op,unit,target}=command
+        if(op==='ally')require(command.player<count&&command.player!==seat)
+        if(unit!==undefined){
+          live??=actors()
+          const actor=live.get(unit)
+          if(op==='detonate'){
+            // The bomb belongs to the issuing house, its carrier may not.
+            const bomb=actor?.p&&get(actor.p+0x38)
+            require(bomb&&bomb+0x30<=mem.length&&get(bomb)===(yr?0x7e3d10:0x79ca08)&&
+              get(bomb+0x2c)===actor.p&&get(bomb+0x28)===seats[i])
+          }else{
+            if(actor?.seat!==i){
+              const reason=actor?'owner '+actor.seat:'no live unit'
+              throw Error(`Unit ownership mismatch at frame ${frame}: seat ${i}, ${op} ${unit}, ${reason}`)
+            }
+            if(op==='move'||op==='deploy')require(validTarget(actor,op,target))
+          }
+        }
+        orders.push({...command,house:i})
       }
     }
     return orders
   }
-  return {roster,orders}
+  return {roster,orders,currentOrders}
 }

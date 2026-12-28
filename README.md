@@ -81,7 +81,7 @@ Mental Omega/
 
 If the launcher reports missing files, click **Show missing files**. It checks file contents against the [installation manifest](profiles/desktop/versions.json). A version mismatch means the file differs from the expected copy. Game data and campaign movies are separate from the download.
 
-Press **Esc** to release the pointer and open the in-game menu. Press **F10** for player settings. Saves live in the browser. Export backups from **Saved games** before clearing site data. Press **Ctrl+C** in the terminal to stop the launcher.
+Switching apps or tabs keeps the game and audio running unless the browser or system suspends the page. Press **Esc** to release the pointer and open the in-game menu. This pauses single-player games. Press **F10** for player settings. Saves live in the browser. Export backups from **Saved games** before clearing site data. Press **Ctrl+C** in the terminal to stop the launcher.
 
 ## LAN/Multiplayer
 
@@ -94,7 +94,7 @@ The host selects **Create room** and chooses a map. LAN and Internet rooms suppo
 
 The loading panel shows a separate progress bar for each player. It stays visible while the game engine loads the battlefield. The host waits for the first simulation input from every player before releasing the match. A timeout ends the launch.
 
-Multiplayer is experimental. Local tests cover starts with up to eight players. Vehicle movement and construction yard deployment have been tested with two players. Other commands may interrupt the match.
+Multiplayer is experimental. Local tests cover starts with up to eight players. Two-player tests cover movement, MCV deployment, construction, infantry production, combat orders, repairs and building sales in Red Alert 2 and Yuri’s Revenge. Full matches and mod-specific commands still need testing.
 
 ## How to Build
 

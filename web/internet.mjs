@@ -10,6 +10,17 @@ function button(cls,label,action) {
   return node
 }
 
+function connectionError(reason,linking,t) {
+  if(reason==='map-transfer')return t('Map transfer failed. Check the host map.','地图传输失败，请检查房主地图。')
+  if(reason==='relay-denied'||reason==='invalid-relay')
+    return t('Direct connection failed. The relay is unavailable.','玩家之间无法直连，中继服务暂不可用。')
+  if(reason==='relay-timeout'||reason==='relay-failed')
+    return t('Direct and relay connections failed. Check your network and try again.','直连和中继连接均失败，请检查网络后重试。')
+  if(linking)return t('Could not connect to all players. Check your network and try again.','未能连接所有玩家，请检查网络后重试。')
+  if(reason==='room-rejected')return t('Room request rejected. Check the roster or try another name.','房间请求被拒绝，请检查房间或更换昵称后重试。')
+  return t('Room connection lost. Please reconnect.','房间连接已断开，请重新连接。')
+}
+
 export function mountInternet({dialog,light:status,lock,game,profile,t,startMatch,view}) {
   // The standalone development server only serves static files.
   const onlineOrigin=profile.onlineOrigin??(/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && ['8940','8941'].includes(location.port)?
@@ -85,9 +96,7 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
       if(closed||!dialog.open)return
       lock(false)
       view.directory([create,refresh])
-      if(reason!=='left')error.textContent=reason==='map-transfer'?t('Map transfer failed. Check the host map.','地图传输失败，请检查房主地图。'):localPreview && linking?
-        t('Direct connection failed. Check your network and VPN settings.','直连失败，请检查网络和 VPN 设置。'):
-        t('Connection ended. Check the roster or try another name.','连接已断开，请检查房间或更换昵称后重试。')
+      if(reason!=='left')error.textContent=connectionError(reason,linking,t)
       load()
     }
     try {

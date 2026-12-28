@@ -47,16 +47,113 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
   }
   inputs[1].commands[0].unit=41
   const secondUnit=get(512+4)
+  const mine=get(512+4*(count-1)),sender=count-1
+  const own=inputs[sender].commands[0]
+  const pending=[own,{op:'build',building:0}]
+  assert.deepEqual(control.currentOrders(pending),pending)
+  put(mine+108,0)
+  assert.deepEqual(control.currentOrders(pending),pending.slice(1))
+  put(mine+108,100)
+  put(mine+owner,4096)
+  assert.deepEqual(control.currentOrders(pending),pending.slice(1))
+  put(mine+owner,count*4096)
   put(secondUnit+108,0)
-  assert.throws(apply,/ownership/)
+  assert.throws(apply,/ownership mismatch at frame 1: seat 1, deploy 41, no live unit/)
   put(secondUnit+108,100)
   put(secondUnit+owner,4096)
   assert.throws(apply,/ownership/)
   put(secondUnit+owner,8192)
   assert.throws(()=>queue.applyBatch(1,inputs,control,actor=>!actor.seat),/ownership/)
   assert.deepEqual(mem.slice(q,q+12+111*count),clean)
+  const production=inputs.map(({seat})=>({seat,commands:[{op:'build',building:0,house:0}]}))
+  assert.deepEqual(control.orders(production,()=>false).map(o=>o.house),inputs.map(i=>i.seat))
+  const technos=yr?0xa8ec78:0xa40c20
+  const tables=yr?[0x7f5c70,0x7eb058,0x7e22a4,0x7e3ebc]:[0x7addf8,0x7a3540,0x79b12c,0x79cbbc]
+  put(technos+4,512)
+  put(technos+16,count+3)
+  for(let k=1;k<=3;k++){
+    const p=0x30000+k*4096
+    put(512+4*(count+k-1),p)
+    put(p,tables[k]);put(p+owner,4096);put(p+16,100+k);put(p+108,100)
+  }
+  const issue=(seat,commands)=>control.orders(inputs.map(o=>o.seat===seat?{seat,commands}:o),()=>true)
+  // Replay mixed-selection event bytes through capture, ownership and apply.
+  const mixed=missionQueue(game,host,0)
+  for(const [i,id] of [40,101,102].entries()){
+    const p=q+12+111*i
+    mem[p]=4
+    put(p+3,8)
+    put(p+7,id)
+    mem[p+11]=52
+    mem[p+12]=i===2?1:2
+    if(i===2){
+      put(p+14,41)
+      mem[p+18]=52
+    }else{
+      put(p+19,71123)
+      mem[p+23]=11
+    }
+  }
+  put(q,3)
+  put(q+8,3)
+  const captured=mixed.take(8)
+  assert.deepEqual(captured,[
+    {op:'move',unit:40,target:71123},{op:'move',unit:101,target:71123},
+    {op:'mission',unit:102,mission:1,target:{id:41},destination:null,follow:null,planned:false}
+  ])
+  assert.deepEqual(issue(0,captured).slice(0,3),captured.map(o=>({...o,house:0})))
+  assert.throws(()=>issue(1,captured),/ownership/)
+  const actions=[{op:'scatter',unit:101},{op:'mission',unit:102,mission:1,target:{id:41},
+    destination:null,follow:null,planned:false},{op:'repair',unit:103}]
+  assert.deepEqual(issue(0,actions).slice(0,3),actions.map(o=>({...o,house:0})))
+  for(const action of actions)assert.throws(()=>issue(1,[action]),/ownership/)
+  for(const player of [0,count])assert.throws(()=>issue(0,[{op:'ally',player}]),/ownership/)
+  const bomb=0x38000
+  put(secondUnit+0x38,bomb)
+  put(bomb,yr?0x7e3d10:0x79ca08)
+  put(bomb+0x2c,secondUnit)
+  put(bomb+0x28,4096)
+  const detonate=[{op:'detonate',unit:41}]
+  assert.equal(issue(0,detonate)[0].house,0)
+  assert.throws(()=>issue(1,detonate),/ownership/)
   apply()
   assert.equal(get(q),count)
   for(let i=0;i<count;i++)assert.equal(mem[q+14+111*i],i)
+
+  // Saturate the native ring from every seat simultaneously for several ticks.
+  put(q,0);put(q+4,get(q+8));put(tick,0);put(player,4096)
+  for(let i=0;i<count;i++)put(4096+i*4096+human,i?0:257)
+  const seen=[]
+  let resume
+  const bulk=lockstep({game,count,seat:0,seeds:[1,2],validTarget:()=>true,
+    signal:new AbortController().signal,
+    inspect({frame,pending}){
+      if(frame===1)for(let j=0;j<89;j++)pending.push({op:'move',unit:40,target:100000+j})
+    },
+    submit(frame,commands){
+      seen.push(...commands.map(c=>c.target))
+      const batch={frame,inputs:inputs.map(({seat})=>({seat,
+        commands:commands.map(c=>({...c,unit:40+seat}))}))}
+      if(frame===2)resume=()=>bulk.apply(batch)
+      else bulk.apply(batch)
+      return true
+    }})
+  for(let i=0;i<2;i++)bulk.poll(host,cpu,'kernel32.dll!GetTickCount')
+  bulk.poll(host,cpu)
+  for(let frame=1;frame<=6;frame++){
+    put(tick,frame)
+    const step=bulk.poll(host,cpu)
+    if(frame===2){
+      await new Promise(resolve=>setTimeout(resolve,20))
+      assert.equal(get(q),0)
+      resume()
+    }
+    await step
+    assert(get(q)<=128)
+    bulk.poll(host,cpu)
+    put(q,0);put(q+4,get(q+8))
+    bulk.poll(host,cpu)
+  }
+  assert.deepEqual(seen,Array.from({length:89},(_,j)=>100000+j))
 }
-console.log('2, 3 and 8 seat ownership, stale units, target rejection and atomic writes OK')
+console.log('2, 3 and 8 seats, mixed forces, stale units, target rejection, atomic writes and bulk orders OK')

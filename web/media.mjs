@@ -1,5 +1,3 @@
-// Bind before creating the guest, from a user gesture. The AudioContext
-// belongs to this session, so suspending it cannot pause another instance.
 function pcmBuffer(context,{channels,bits,rate,pcm}) {
   const stride=channels*(bits/8)
   const frames=Math.floor(pcm.byteLength/stride)
@@ -23,23 +21,14 @@ export function bindMedia(session,context,page=window) {
   // available there, and on hosts where an older offline cache lacks the module.
   session.audioReady=context.audioWorklet?.addModule(new URL('./pcm-loop.mjs',import.meta.url))
     .then(()=>{canStream=true},error=>console.warn('PCM worklet unavailable',error))
-  const clock=session.now??(()=>performance.now())
-  let paused, elapsed=0, wake, closed=false
-  function focus() {
-    const active=!page.document.hidden && page.document.hasFocus()
-    if (active===(paused===undefined)) return
-    if (!active) {
-      paused=clock()
-      session.keys?.clear()
-      // A peer waiting on our input cannot follow a local focus pause.
-      if(!session.sync)session.foreground=new Promise(resolve=>{wake=resolve})
-      return context.suspend()
-    }
-    elapsed+=clock()-paused
-    paused=undefined
-    delete session.foreground
-    wake?.()
-    return context.resume()
+  let closed=false
+  // Losing focus can swallow a key-up. Release held input without pausing
+  // either the guest or the audio clock.
+  function releaseKeys() {
+    session.keys?.clear()
+  }
+  function visibility(){
+    if(page.document.hidden)releaseKeys()
   }
   let music=1,effects=1
   function setVolumes(settings) {
@@ -185,27 +174,22 @@ export function bindMedia(session,context,page=window) {
     const pos=Math.floor(cursor+elapsed*v.rate/context.sampleRate)
     return (pos%Math.floor(bytes/stride))*stride
   }
-  Object.assign(session,{audio,movie,pcm,setVolumes,now:session.sync?clock:t=> (paused??clock(t))-elapsed})
-  page.addEventListener('blur',focus)
-  page.addEventListener('focus',focus)
-  page.document.addEventListener('visibilitychange',focus)
-  focus()
-  if (paused===undefined) context.resume()
+  Object.assign(session,{audio,movie,pcm,setVolumes})
+  page.addEventListener('blur',releaseKeys)
+  page.document.addEventListener('visibilitychange',visibility)
+  if(page.document.hidden || !page.document.hasFocus())releaseKeys()
+  context.resume()
   return async function close() {
     if (closed) return
     closed=true
-    page.removeEventListener('blur',focus)
-    page.removeEventListener('focus',focus)
-    page.document.removeEventListener('visibilitychange',focus)
+    page.removeEventListener('blur',releaseKeys)
+    page.document.removeEventListener('visibilitychange',visibility)
     for (const id of voices.keys()) audio(id,'stop')
     for (const id of movies.keys()) movie(id,'stop')
     delete session.audio
     delete session.musicPosition
     delete session.movie
     delete session.pcm
-    delete session.foreground
-    session.now=clock
-    wake?.()
     await context.close()
   }
 }

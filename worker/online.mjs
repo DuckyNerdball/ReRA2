@@ -175,7 +175,13 @@ export class Room {
     const current=()=>this.started && this.revision===revision &&
       this.members[0]===host && this.members[to]===guest && guest.generation===generation &&
       [host,guest].every(p=>p.expires>Date.now() && p.ws.readyState===1)
-    const fail=()=>{ if (current()) host.ws.send(JSON.stringify({op:'relay-error',...reply})) }
+    const fail=()=>{
+      if (!current()) return
+      // Notify both endpoints before either can tear down the room.
+      const message={op:'relay-error',...reply}
+      guest.ws.send(JSON.stringify({...message,seat:0}))
+      host.ws.send(JSON.stringify(message))
+    }
     // Each of the seven guest seats has its own quota, shared across offer generations.
     if (Date.now()<guest.nextRelay) return fail()
     guest.nextRelay=Date.now()+relayCooldown

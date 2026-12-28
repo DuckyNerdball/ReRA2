@@ -1,3 +1,4 @@
+import {orderLimit} from './protocol.mjs'
 import {missionQueue} from './mission-queue.mjs'
 import {bindAtSpawn} from './seat-control.mjs'
 
@@ -29,8 +30,9 @@ export function lockstep({game,scripted=false,seat,count=2,seeds,submit,validTar
     }
     inspect?.({frame,control,host,pending})
     if(closed)throw closed
-    const commands=pending
-    pending=[]
+    // Reserve an equal share of the 128 native slots per player. A large
+    // selection drains in order without overrunning a simultaneous batch.
+    const commands=pending.length?control.currentOrders(pending.splice(0,orderLimit(count))):[]
     let timer
     try {
       const batch=await new Promise((resolve,reject)=>{

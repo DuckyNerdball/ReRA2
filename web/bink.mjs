@@ -198,8 +198,9 @@ export function campaignPlayer({size,clips},container,signal,settings) {
     signal.throwIfAborted()
     signal.addEventListener('abort',close,opts)
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden)video.pause()
-      else if(video.isConnected)video.play().catch(close)
+      // Keep in-game clips playing when switching apps. Resume on return
+      // if the browser itself suspended playback.
+      if(!document.hidden && video.isConnected && video.paused && !video.ended)video.play().catch(close)
     },opts)
     video.addEventListener('ended',close,opts)
     video.addEventListener('error',close,opts)

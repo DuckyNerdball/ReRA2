@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 import {runChrome} from './rtc-chrome.mjs'
 const {Miniflare}=createRequire(import.meta.url)('miniflare')
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
-const files=Object.fromEntries(['lan-discovery','lan-duel','data-channel'].map(name=>
+const files=Object.fromEntries(['lan-discovery','lan-duel','data-channel','lan-tabs'].map(name=>
   ['/'+name+'.mjs',read('web/'+name+'.mjs')]))
 const mf=new Miniflare({
   cf:false,port:0,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
@@ -25,7 +25,7 @@ const mf=new Miniflare({
       return new Response(null,{status:404})
     }}`
 })
-async function check(native){
+async function check(native,tabs){
   const {discover}=await import('./lan-discovery.mjs')
   const masked=crypto.randomUUID()+'.local'
   let nearby=0,answers=0
@@ -43,7 +43,9 @@ async function check(native){
       super.send(data)
     }
   }
-  if(!native)window.RTCPeerConnection=class extends RTCPeerConnection {
+  if(!tabs)window.SharedWorker=undefined
+  if(tabs)window.RTCPeerConnection=class {constructor(){throw Error('Unexpected WebRTC probe')}}
+  else if(!native)window.RTCPeerConnection=class extends RTCPeerConnection {
     get localDescription(){
       const {sdp,type}=super.localDescription
       return {type,sdp:sdp.replace(/^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 /gm,'$1'+masked+' ')
@@ -65,15 +67,16 @@ async function check(native){
       await new Promise(r=>setTimeout(r,150))
       const [row]=(await b.post('list')).rooms
       if(!row)continue
-      if(!nearby||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
+      if((!tabs&&!nearby)||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
       const join=await b.post('join',{room:row.id,name:'Bob',build})
       if(join.room?.count!==2||(await a.post('list')).room.players[1]?.name!=='Bob')throw Error('Join')
-      return {nearby,answers,native,joined:true}
+      return {nearby,answers,native,tabs,joined:true}
     }
     throw Error('No verified room after '+nearby+' requests, '+answers+' answers')
   } finally {a.close();b.close()}
 }
 const native=process.argv.includes('--native')
-process.env.TEST_RTC_LOOPBACK=native?'0':'1'
-try {console.log(await runChrome('('+check+')('+native+')',(await mf.ready).href))}
+const tabs=process.argv.includes('--tabs')
+process.env.TEST_RTC_LOOPBACK=native||tabs?'0':'1'
+try {console.log(await runChrome('('+check+')('+native+','+tabs+')',(await mf.ready).href))}
 finally {await mf.dispose()}

@@ -185,6 +185,7 @@ try {
   await a.next('error')
   a.send('relay',{...relay,generation:1,reason:'renew'})
   assert.deepEqual(await a.next('relay-error'),{op:'relay-error',session,revision,seat:1,generation:2})
+  assert.deepEqual(await c.next('relay-error'),{op:'relay-error',session,revision,seat:0,generation:2})
   assert.equal(calls.length,2)
   await a.next('done')
   const renew={...relay,generation:1,reason:'renew'}
@@ -209,6 +210,7 @@ try {
   a.send('advance')
   a.send('relay',{...relay,generation:4})
   assert.deepEqual(await a.next('relay-error'),{op:'relay-error',session,revision,seat:1,generation:5})
+  assert.deepEqual(await c.next('relay-error'),{op:'relay-error',session,revision,seat:0,generation:5})
   await a.next('done')
   assert.equal(calls.length,8)
   a.send('offer',{...offer,revision,generation:5})

@@ -48,6 +48,7 @@ python3.11 -B tests/lobby.py
 node tests/lan-worker.mjs
 node tests/lan-sdp.mjs
 node tests/lan-proxy.mjs
+node tests/lan-proxy.mjs --tabs
 node tests/internet.mjs --deployed-lan
 TEST_STAGE=build/cloudflare/site TEST_DOWNLOAD=build/download node tests/internet.mjs --lan
 build/lan-venv/bin/python tests/lan-discovery.py build/ReRA2.app/Contents/MacOS/ReRA2
@@ -66,7 +67,7 @@ build/lan-venv/bin/python tests/lan-discovery.py build/ReRA2.app/Contents/MacOS/
 | 本地目录 LAN 和 Internet | 1 | 尤里的复仇，MinPlayer=1 自制地图 | 均到达第 40 帧 |
 | Internet | 1 | 心灵终结，Amazonas Delta | 到达第 41 帧 |
 
-浏览器测试需要设置 `TEST_STAGE` 指向带当前网页代码及引擎的本地测试站点，并能加载 Miniflare。使用 `--slow` 延迟引擎请求，使用 `--native-slow` 在引擎产生原版加载图后暂停最后一个客户端。测试检查每个页面的昵称、进度、加载面板及画布，恢复后检查模拟帧和退出。协议测试覆盖两个入口的每一种人数，以及仅上报百分比、缺失首帧输入和超时等情况。
+浏览器测试需要设置 `TEST_STAGE` 指向带当前网页代码及引擎的本地测试站点，并能加载 Miniflare。辅助发现下，`--tabs` 检查所有席位均未创建 WebRTC 连接。`--mixed-tabs` 禁用最后一个席位的 SharedWorker，检查它与房主各建立房间和对局两条 WebRTC 连接，其余客机均用浏览器内通道。使用 `--slow` 延迟引擎请求，使用 `--native-slow` 在引擎产生原版加载图后暂停最后一个客户端。测试检查每个页面的昵称、进度、加载面板及画布，恢复后检查模拟帧和退出。协议测试覆盖两个入口的每一种人数，以及仅上报百分比、缺失首帧输入和超时等情况。
 
 ```sh
 node tests/protocol.mjs
@@ -75,9 +76,95 @@ node tests/seat-control.mjs
 node tests/map-transfer.mjs
 python3 -B tests/lobby.py --directory-only
 TEST_RTC_LOOPBACK=1 TEST_PLAYERS=8 TEST_GAME=yuri node tests/internet.mjs --native-slow
+TEST_RTC_LOOPBACK=0 TEST_PLAYERS=2 TEST_GAME=yuri node tests/internet.mjs --assisted --tabs --native-slow
+TEST_RTC_LOOPBACK=1 TEST_PLAYERS=3 TEST_GAME=yuri node tests/internet.mjs --assisted --mixed-tabs
 TEST_RTC_LOOPBACK=1 TEST_PLAYERS=8 TEST_GAME=ra2 node tests/internet.mjs --assisted --native-slow
 TEST_RTC_LOOPBACK=1 TEST_PLAYERS=3 TEST_GAME=ra2 node tests/internet.mjs --lan --abort-load
 TEST_RTC_LOOPBACK=1 TEST_PLAYERS=1 TEST_GAME=yuri node tests/internet.mjs --lan --slow
+```
+
+### 双人建筑生产与放置
+
+本机 Chrome 的两个 Wasm 实例用 LAN 对局端口传递有序批次。测试从展开基地车开始，房主和客机分别点击侧栏开工、暂停。客机取消，房主继续生产、放置电厂，再开工兵营。逐帧比较可观测的单位、建筑、工厂、下一对象编号和随机数状态，结束时检查建筑归属及坐标。红警 2 通过 1,084 帧，尤里的复仇通过 1,356 帧。此测试直接连接两个 LAN 游戏端口，找房由上面的辅助发现测试覆盖。
+
+```sh
+TEST_RTC_LOOPBACK=0 node tests/rtc-pair.mjs ra2 construction --tabs
+TEST_RTC_LOOPBACK=0 node tests/rtc-pair.mjs yuri construction --tabs
+```
+
+### 双人战场指令
+
+双方需刷新到相同版本。房主通过鼠标继续放置兵营、切换侧栏并训练步兵。自动出兵事件使用工厂当前产品编号 `-1`。随后测试从各自存活单位中选出步兵和车辆，向双方输入队列加入整组移动、攻击对方基地、停止命令，再加入分散、停止、警戒、集结点、维修和攻击命令，最后房主出售兵营。检查步兵增加、建筑减少和每一帧的观测值。两种通道在同一版本下得到相同的模拟摘要。
+
+| 引擎 | LAN 同机端口 | Internet 本地大厅与 WebRTC |
+| --- | --- | --- |
+| 红警 2 | 2,214 帧 | 2,214 帧 |
+| 尤里的复仇 | 2,486 帧 | 2,486 帧 |
+
+协议和事件队列另有红警 2 的 103 组、尤里的复仇的 112 组往返样例，包含不同任务编号、空军、车辆、舰船、路径规划、结盟和超级武器。2、3、8 席位的模拟内存测试从原生事件格式读入坦克、步兵和飞机命令，检查己方可控制、对方不可控制。各席位同时提交 89 条移动命令时，测试确认分批发送后序号完整、未重复，单帧总量不超过 128。菜单、存档和退出保留在本地。原版网络管理事件与修改全局规则的事件不作为玩家指令发送。上述样例不能代替逐项鼠标操作、跨机、模组专属命令或完整对局验收。
+
+```sh
+node tests/game-orders.mjs
+node tests/mission-queue.mjs
+node tests/seat-control.mjs
+node tests/protocol.mjs
+export TEST_STAGE=build/lan-browser-stage
+for game in ra2 yuri; do
+  TEST_RTC_LOOPBACK=0 node tests/rtc-pair.mjs "$game" orders --tabs
+  TEST_RTC_LOOPBACK=1 node tests/rtc-pair.mjs "$game" orders
+done
+```
+
+### 美国大兵成组部署
+
+在本机 Chrome 双端测试中，房主点选一名美国大兵，按 T 选同类，检查选区只有 5 名大兵。第 75 帧按 D，第 110 帧检查两端 5 人都已架枪。第 130 帧再次按 D，第 170 帧检查全员收起。然后点击地面并按 S，检查部署、收起、移动和停止四批命令各包含相同的 5 个不同单位编号。测试逐帧对比两端 240 帧内的步兵动作和战场采样。
+
+修复前，生成第二条指令时，引擎已把事件写在队尾，正等待 `timeGetTime` 返回。同步层取走第一条指令后回退了写入位置，导致第二条提交时重复读取第一名大兵的编号。现在回退时同时保留写入中的事件。`tests/mission-queue.mjs` 另行模拟了在计时调用中取走已提交的指令，以及从第 127 槽回到第 0 槽的情况。
+
+```sh
+export TEST_STAGE=build/lan-browser-stage
+node tests/mission-queue.mjs
+for game in ra2 yuri; do
+  TEST_RTC_LOOPBACK=0 node tests/rtc-pair.mjs "$game" group --tabs
+  TEST_RTC_LOOPBACK=1 node tests/rtc-pair.mjs "$game" group
+done
+```
+
+### 切换到其他应用
+
+联机失焦时清除按键，保留音频上下文及音量。页面隐藏后用专用 Worker 安排短等待，游戏仍由原有逐帧同步控制。单机也使用后台计时，按 Esc 打开游戏菜单可手动暂停。Chrome 测试在同一页面内运行两个 Wasm 实例，将空白标签置前 12 秒，随后切回，检查真实的可见性、音频时钟、两个席位的模拟帧号和后续建造结果。
+
+| 测试 | 切走前 | 后台 12 秒 | 返回 1.5 秒后 |
+| --- | --- | --- | --- |
+| 红警 2 LAN 同机端口，主线程计时对照 | 58 / 58 | 72 / 71 | 117 / 117 |
+| 红警 2 LAN 同机端口，后台 Worker | 56 / 56 | 429 / 429 | 476 / 476 |
+| 尤里的复仇 Internet 本地 WebRTC，后台 Worker | 56 / 56 | 402 / 402 | 450 / 449 |
+
+两组 Worker 测试的两个音频时钟都持续运行，分别继续完成 1,084 和 1,356 帧的对照。自动化对局音量设为零，仅检查音频上下文状态和计时，未检查扬声器输出。操作系统休眠、浏览器冻结页面、长时间后台和两台物理机尚未覆盖。未能通过切换页面复现单位归属错误。提交前会过滤已失效的本地单位命令，接收端仍验证归属。
+
+```sh
+node tests/media.mjs
+export TEST_STAGE=build/lan-browser-stage
+TEST_RTC_LOOPBACK=0 node tests/rtc-pair.mjs ra2 construction --tabs --background
+TEST_RTC_LOOPBACK=1 node tests/rtc-pair.mjs yuri construction --background
+```
+
+### 单人后台运行
+
+在本机 Chrome 中打开单人游戏，切换到空白标签页 12 秒，再回到游戏 1.5 秒。测试读取游戏模拟帧号和音频上下文状态。三组音频时钟都持续推进，未检查扬声器输出。红警 2 另用原有鼠标锁定测试确认按 Esc 后模拟暂停，点击继续后恢复。
+
+| 单人场景 | 切走前 | 后台 12 秒 | 返回 1.5 秒后 |
+| --- | --- | --- | --- |
+| 红警 2 遭遇战 | 56 | 429 | 477 |
+| 尤里的复仇战役 | 56 | 405 | 435 |
+| 心灵终结遭遇战 | 55 | 432 | 479 |
+
+```sh
+export SITE=http://127.0.0.1:8943/
+node tests/solo-background.mjs ra2
+node tests/solo-background.mjs yuri --campaign
+node tests/solo-background.mjs mental-omega
+node tests/pointer-lock.mjs
 ```
 
 ### X-Arena TD 自制地图传输

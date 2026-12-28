@@ -224,11 +224,12 @@ function display(container,session,signal,settings) {
     const rect=canvas.getBoundingClientRect()
     if(!rect.width || !rect.height)return
     const [x,y]=locked() && position?position.map(Math.floor):mousePoint(e,rect,canvas.width,canvas.height,!box.items)
+    let requestLock=false
     if(!locked() && !unsupported && !box.items && e.pointerType==='mouse' &&
        e.isTrusted && canvas.requestPointerLock && session.inBattle?.()){
       if(e.type==='pointerdown' && e.button===0){
         free=false
-        captureMouse()
+        requestLock=true
       }else if(free)return
     }
     const flags=mouseState(session.keys,e)
@@ -240,7 +241,10 @@ function display(container,session,signal,settings) {
       dx>=w.x && dx<w.x+w.w && dy>=w.y && dy<w.y+w.h)
     if (e.type==='pointerdown') {
       canvas.focus()
+      // Chrome can reject pointer capture as soon as a lock is requested,
+      // before pointerLockElement changes. Preserve the initial button press.
       if(!locked())canvas.setPointerCapture(e.pointerId)
+      if(requestLock)captureMouse()
     }
     // Resume Mission is a trusted gesture. Keep the click in dialog
     // coordinates before switching back to relative battlefield input.
@@ -320,6 +324,38 @@ function display(container,session,signal,settings) {
     session.keys[down?'add':'delete'](code)
     ui().post(box.hwnd,down?0x100:0x101,code,down?1:0xc0000001)
   },{signal})
+}
+
+// Hidden documents can coalesce short main-thread timers into one-second
+// intervals. Keep a single clock per match and leave foreground pacing alone.
+function matchDelay(signal){
+  let worker,serial=0,disabled=false
+  const waits=new Map()
+  function close(){
+    disabled=true
+    worker?.terminate()
+    for(const resolve of waits.values())resolve()
+    waits.clear()
+  }
+  signal.addEventListener('abort',close,{once:true})
+  return ms=>new Promise(resolve=>{
+    if(document.hidden&&!disabled){
+      try{
+        if(!worker){
+          worker=new Worker(new URL('./match-clock.mjs',import.meta.url))
+          worker.onmessage=({data:id})=>{
+            waits.get(id)?.()
+            waits.delete(id)
+          }
+          worker.onerror=close
+        }
+        worker.postMessage({id:++serial,ms})
+        waits.set(serial,resolve)
+        return
+      }catch{close()}
+    }
+    setTimeout(resolve,ms)
+  })
 }
 
 // The translated launcher owns the inherited mappings. Keep its scheduler
@@ -484,7 +520,8 @@ async function execute({parent,child},session,files,signal) {
       signal.throwIfAborted()
       let begin=performance.now()
       if (begin>=deadline) {
-        if(!meta.launcher && (session.dialogOpen || session.keys.has(2) || session.inBattle?.()))await resumeNormal()
+        if(!meta.launcher && document.hidden)await session.delay(0)
+        else if(!meta.launcher && (session.dialogOpen || session.keys.has(2) || session.inBattle?.()))await resumeNormal()
         else await yieldTask()
         signal.throwIfAborted()
         const resumed=performance.now()
@@ -601,6 +638,7 @@ export async function run({id,config,audioContext,module,engine,files,container,
   signal.throwIfAborted()
   display(container,session,signal,settings)
   if(config.briefingMedia)session.decodeMenu=campaignPlayer(config.briefingMedia,container,signal,settings)
+  session.delay=matchDelay(signal)
   const stopAudio=bindMedia(session,audioContext.take())
   const close=()=>{
     for (const clip of session.movies) clip.close()
@@ -618,20 +656,15 @@ export async function run({id,config,audioContext,module,engine,files,container,
     container.querySelector('.deployment')?.remove()
     delete container.dataset.loading
     console.error(e)
-    if(sync?.loading){
-      // Abort the match immediately so other seats cannot wait on a failed load.
+    if(sync){
+      // A failed engine cannot submit another frame. Close its link now
+      // so the remaining seats don't report a misleading input timeout.
       container.dispatchEvent(new CustomEvent('gameexit',{detail:{error:e.message}}))
       return
     }
     const message=document.createElement('p')
     message.textContent=e.message
     container.prepend(message)
-    if(sync) {
-      const back=document.createElement('button')
-      back.textContent=settings.language==='zh-CN'?'返回':'Back'
-      back.onclick=()=>container.dispatchEvent(new Event('gameexit'))
-      message.append(' ',back)
-    }
   })
 }
 

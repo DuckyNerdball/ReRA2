@@ -1,5 +1,5 @@
 // ReRA2 match v1. One UTF-8 JSON value per reliable channel message.
-// The engine adapter supports a subset of protocol commands.
+// Both transports share this schema. Engine-specific limits are checked at the queue.
 export const protocolVersion=1
 const limit=32768
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true})
@@ -31,7 +31,44 @@ const config=record({
   mods:array(record({id:token,digest:hash}),32),
   players:array(token,8,1),seed:uint,first:uint,delay:integer(60)
 })
-const command=record({op:choice('move','stop','deploy'),unit:uint,target:uint})
+// Never transmit native records or allow commands to choose a house.
+// Object IDs and map cells are distinct even when their numbers coincide.
+const id=n=>{check(uint(n)>0);return n}
+const coordinate=integer(511),index=integer(65535),flag=choice(true,false)
+const cell=n=>{check(uint(n)<512000 && n%1000<512);return n}
+const objectRef=record({id}),cellRef=record({cell})
+const ref=r=>r===null?null:r?.id!==undefined?objectRef(r):cellRef(r)
+const actions=new Map()
+function define(names,fields){
+  for(const op of names)actions.set(op,record({op:choice(op),...fields}))
+}
+define(['move'],{unit:id,target:cell})
+define(['deploy','stop'],{unit:id,target:choice(0)})
+define(['powerOn','powerOff','scatter','deployUnit','detonate','primary','repair','sell'],{unit:id})
+define(['mission','formation'],{unit:id,mission:integer(31),target:ref,destination:ref,follow:ref,planned:flag})
+define(['rally','planConnect'],{unit:id,target:ref})
+define(['planDelete'],{target:ref})
+define(['resign','planCommit','cheer'],{})
+define(['ally'],{player:seat})
+define(['speed'],{speed:integer(6)})
+define(['sellCell'],{x:coordinate,y:coordinate})
+define(['superweapon'],{weapon:index,x:coordinate,y:coordinate})
+define(['animation'],{effect:integer(65536),x:integer(131071),y:integer(131071),owned:flag})
+define(['build','hold','cancel','cancelAll'],{building:index})
+define(['place'],{building:index,x:coordinate,y:coordinate})
+const product={kind:choice('infantry','vehicle','aircraft'),naval:flag}
+define(['produce','suspend','abandon','abandonAll'],{...product,index})
+define(['release'],{...product,index:n=>n===-1?-1:index(n),x:integer(65535),y:integer(65535)})
+export function command(value){
+  const read=actions.get(value?.op)
+  check(read,'unknown player order')
+  const order=read(value)
+  if(order.naval)check(order.kind==='vehicle')
+  if(order.op==='release')check(order.x===65535&&order.y===65535 || order.x<512&&order.y<512)
+  return order
+}
+// One batch must fit the native 128-slot queue, even with eight senders.
+export const orderLimit=count=>Math.min(32,Math.floor(128/count))
 const commands=array(command,32)
 const types={
   room:config,ready:config,start:config,
@@ -127,6 +164,7 @@ export function createSession(room,settings,localSeat) {
       return
     }
     if (type==='input') {
+      check(body.commands.length<=orderLimit(count),'too many orders')
       check(localSeat===0 && body.frame>=params.first && body.frame-frame<64 &&
             body.seq===body.frame-params.first)
       if (body.frame<frame) return
@@ -140,7 +178,7 @@ export function createSession(room,settings,localSeat) {
     check(type==='batch' && sender===0 && body.frame>=params.first)
     if (body.frame<frame) return
     check(body.frame===frame && body.inputs.length===count &&
-          body.inputs.every((v,i)=>v.seat===i && v.seq===frame-params.first),'invalid batch')
+          body.inputs.every((v,i)=>v.seat===i && v.seq===frame-params.first && v.commands.length<=orderLimit(count)),'invalid batch')
     if (localSeat===0) {
       const expected=batch()
       check(expected && json(decode(expected).body)===json(body),'incomplete batch')

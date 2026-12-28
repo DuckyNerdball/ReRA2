@@ -21,9 +21,52 @@ export function localSDP(sdp,mdnsOnly=false) {
   return lines.join('\r\n')
 }
 
-// One private offer/answer per host–guest link. Directory requests are
+// MessagePorts are ordered but have no bufferedAmount. Bound the number of
+// bytes in flight so a large map cannot flood a slow or background window.
+function tabLink(port,seat,receive,state){
+  let closed=false,waiting=false,buffered=0
+  function close(){
+    if(closed)return
+    closed=true
+    window.removeEventListener('pagehide',close)
+    port.postMessage(null)
+    port.close()
+    state('closed')
+  }
+  window.addEventListener('pagehide',close)
+  port.addEventListener('close',close)
+  port.onmessageerror=close
+  port.onmessage=({data})=>{
+    if(closed)return
+    if(Number.isInteger(data)&&data>0&&data<=buffered){
+      buffered-=data
+      if(waiting&&buffered<=64*1024){
+        waiting=false
+        state('open')
+      }
+    }else if(data instanceof Uint8Array && data.length && data.length<=256*1024){
+      port.postMessage(data.length)
+      receive(data,seat)
+    }else close()
+  }
+  return {close,send(bytes){
+    if(closed||waiting)return false
+    if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>256*1024)throw RangeError('invalid channel payload')
+    // Map chunks can be views into the entire file.
+    const payload=bytes.slice()
+    port.postMessage(payload,[payload.buffer])
+    buffered+=bytes.length
+    if(buffered>=256*1024){
+      waiting=true
+      state('waiting')
+    }
+    return true
+  }}
+}
+
+// One private offer/answer per network link. Directory requests are
 // serialized because the assisted discovery channel supports one pending RPC.
-export function lanTransport(room,post) {
+export function lanTransport(room,post,takePort) {
   return ({game,build,map,onRoom,onState,onEnd,receive})=>{
     const {session,revision}=room
     const players=room.players.slice().sort((a,b)=>Number(b.host)-Number(a.host))
@@ -37,15 +80,18 @@ export function lanTransport(room,post) {
     const deadline=setTimeout(()=>onEnd('timeout'),30000)
     for(let i=0;i<players.length;i++){
       if(i===seat || (seat && i))continue
-      const pc=new RTCPeerConnection({iceServers:[]})
-      const link=createLink(pc,{session,seat:i,generation:0},receive,{
-        onState(state) {
-          if(state==='open')opened.add(i)
-          if(opened.size===peers.size)clearTimeout(deadline)
-          onState(state,i)
-        }
-      })
-      peers.set(i,{pc,link})
+      const state=next=>{
+        if(next==='open')opened.add(i)
+        if(opened.size===peers.size)clearTimeout(deadline)
+        onState(next,i)
+      }
+      const port=takePort?.(session,players[i].id)
+      if(port)peers.set(i,{link:tabLink(port,i,receive,state),state})
+      else {
+        const pc=new RTCPeerConnection({iceServers:[]})
+        const link=createLink(pc,{session,seat:i,generation:0},receive,{onState:state})
+        peers.set(i,{pc,link})
+      }
     }
     if(!peers.size)clearTimeout(deadline)
     async function exchange(op,fields) {
@@ -66,14 +112,18 @@ export function lanTransport(room,post) {
       signal.throwIfAborted()
       onRoom({op:'start',scope:{mode:'lan',session,revision},seat,game,build,map,
         players:players.map(p=>({name:p.id,displayName:p.name}))})
-      const pending=new Map(peers)
+      const pending=new Map()
+      for(const [i,peer] of peers){
+        if(peer.pc)pending.set(i,peer)
+        else peer.state('open')
+      }
       let current=room
       async function publish(i,sdp){
         signal.throwIfAborted()
         current=await exchange('signal',{room:room.id,revision,session,player:players[i].id,sdp})
       }
       if(!seat){
-        const offers=await Promise.all([...peers].map(async([i,{pc}])=>[i,await describe(pc)]))
+        const offers=await Promise.all([...pending].map(async([i,{pc}])=>[i,await describe(pc)]))
         for(const [i,sdp] of offers)await publish(i,sdp)
       }
       while(pending.size){

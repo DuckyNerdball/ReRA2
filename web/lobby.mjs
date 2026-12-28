@@ -65,7 +65,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
   const entry=group('entry')
   const lower=group('lower',feed,entry)
   const status=el('div','readline',profile?
-    t('1–8 players · Host selects the map · Vehicle movement and MCV deployment are synced.','1–8 人 · 房主选择地图 · 目前同步车辆移动与基地车展开。'):
+    t('1–8 players · Host selects the map · Build, train and command your forces.','1–8 人 · 房主选择地图 · 同步建造、生产和作战指令。'):
     unavailable||t('Rooms and ready checks only. Matches are not available yet.','仅可组房与准备，暂不能对战。'))
   const instrument=group('meter')
   const info=group('plate')
@@ -122,8 +122,8 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
     }
     if(!rows.length && discovery) {
       const message=discovery==='checking'?t('Checking the local connection…','正在验证局域网直连…'):
-        discovery==='failed'?t('Local connection failed. Retrying automatically. Check that the VPN or TUN allows LAN traffic and mDNS.',
-          '局域网直连失败，正在自动重试。请检查 VPN 或 TUN 是否允许局域网流量和 mDNS。'):
+        discovery==='failed'?t('A room was detected but the local connection failed. Retrying automatically.',
+          '已检测到房间，但局域网直连失败，正在自动重试。'):
         t('Searching for local rooms… If you use a VPN or TUN, allow LAN traffic and mDNS.',
           '正在搜索局域网房间… 如使用 VPN 或 TUN，请确保局域网流量和 mDNS 可用。')
       list.append(el('div','empty',message))
@@ -490,7 +490,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     try {
       const [{duel},{lanTransport}]=await Promise.all([import('./online-duel.mjs'),import('./lan-duel.mjs')])
       if(closed || room!==r || pending)return
-      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post),onRoom:()=>{},onEnd:end,onProgress:view.onProgress,
+      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post,cloud?.takePort),onRoom:()=>{},onEnd:end,onProgress:view.onProgress,
         onStart(campaign,bind) {
           disconnect=startMatch(campaign,bind)
           playing=true

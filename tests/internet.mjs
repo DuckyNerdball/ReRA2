@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto'
 import {once} from 'node:events'
 import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
-async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source) {
+async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs) {
   const clients=[]
   const testId=crypto.randomUUID().slice(0,6)
   let offline=false
@@ -84,6 +84,14 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
     if(!multi||multi.disabled||menu.querySelector('.lan,.online'))throw Error('mode controls')
     if(directory) {
       const win=view.contentWindow,request=win.fetch.bind(win)
+      if(tabs){
+        // Simulate a separate browser on the last seat of a mixed room.
+        if(tabs==='mixed' && i===count-1)win.SharedWorker=undefined
+        client.rtc=0
+        win.RTCPeerConnection=class extends win.RTCPeerConnection {
+          constructor(...args){super(...args);client.rtc++}
+        }
+      }
       client.discovery=0
       win.WebSocket=class extends win.WebSocket {
         constructor(url,...args) {
@@ -193,6 +201,10 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
   start.click()
   if(directory) {
     await until(()=>clients.every(c=>c.doc.body.classList.contains('playing')),'direct link',40)
+    if(tabs){
+      const expected=clients.map((_,i)=>tabs==='mixed'&&(i===0||i===count-1)?2:0)
+      if(clients.some((c,i)=>c.rtc!==expected[i]))throw Error('Unexpected RTC counts '+clients.map(c=>c.rtc))
+    }
     offline=true
   }
   await until(()=>clients.every(c=>c.doc.querySelectorAll('.load-player [role=progressbar]').length===count),'loading roster',40)
@@ -272,6 +284,9 @@ if(process.argv.includes('--pack')){
     text:generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed}).text}))).toString('base64')
 }
 const count=Number(process.env.TEST_PLAYERS||2)
+const tabs=process.argv.includes('--mixed-tabs')?'mixed':process.argv.includes('--tabs')?'local':null
+if(tabs && (!process.argv.includes('--assisted')||count<(tabs==='mixed'?3:2)))
+  throw Error('Tab tests require --assisted and at least two seats (three for mixed)')
 const abortLoad=process.argv.includes('--abort-load')
 const slow=abortLoad||process.argv.includes('--native-slow')?'native':process.argv.includes('--slow')
 if(!Number.isInteger(count)||count<1||count>8)throw Error('Expected TEST_PLAYERS in 1–8')
@@ -348,7 +363,7 @@ try {
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
-      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source])+')'
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
       const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,Math.max(55000*count,game==='mental-omega'?410000:280000),undefined,isolate)
       console.log({host,guest,...result})

@@ -37,6 +37,12 @@ for (const mode of ['lan','online']) for (const game of ['ra2','yuri']) {
   assert.throws(()=>host.receive(loading(guest,43),0),/seat/)
   for(const bad of [-1,101,3.5,'2'])assert.throws(()=>loading(guest,bad))
   const input=(peer,seq,commands=[])=>peer.send('input',{frame:10+seq,seq,commands})
+  const building=[{op:'build',building:0},{op:'hold',building:0},{op:'cancel',building:0},
+    {op:'place',building:3,x:131,y:77}]
+  assert.deepEqual(decode(input(guest,0,building)).body.commands,building)
+  for(const bad of [{...building[0],house:0},{...building[0],building:-1},
+    {...building.at(-1),x:512},{...building.at(-1),y:0.5},{op:'place',building:0}])
+    assert.throws(()=>input(guest,0,[bad]))
   const move={op:'move',unit:2,target:42},stop={op:'stop',unit:2,target:0}
   assert.throws(()=>host.receive(input(guest,0),0),/seat/)
   assert.throws(()=>input(host,0,[{...move,packet:''}]))
@@ -74,3 +80,27 @@ for (const mode of ['lan','online']) for (const game of ['ra2','yuri']) {
   console.log(mode,game,'synthetic protocol OK')
 }
 assert.equal(outputs.size,1)
+
+// A peer cannot exhaust the shared ring, even by bypassing local batching.
+{
+  const scope={mode:'lan',session:'full',revision:1}
+  const players=Array.from({length:8},(_,i)=>'seat'+i)
+  const config={game:'ra2',build:hash('test'),rules:hash('r'),map:hash('m'),
+    mods:[],players,seed:1,first:1,delay:1}
+  const peers=players.map((_,seat)=>createSession(scope,config,seat))
+  const host=peers[0],room=host.send('room',config)
+  for(const [seat,peer] of peers.entries()){
+    peer.receive(room,0)
+    host.receive(peer.send('ready',config),seat)
+  }
+  const start=host.send('start',config)
+  for(const peer of peers)peer.receive(start,0)
+  const commands=Array(17).fill({op:'formation',unit:0xffffffff,mission:29,target:{id:0xffffffff},
+    destination:{cell:511511},follow:{id:0xffffffff},planned:true})
+  const body={frame:1,seq:0,commands}
+  assert.throws(()=>host.receive(peers[1].send('input',body),1),/too many orders/)
+  commands.pop()
+  for(const [seat,peer] of peers.entries())host.receive(peer.send('input',body),seat)
+  const batch=host.batch()
+  for(const peer of peers)assert.equal(peer.receive(batch,0).inputs.flatMap(i=>i.commands).length,128)
+}
