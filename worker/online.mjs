@@ -268,7 +268,7 @@ export class Room {
       p.ready=m.ready
     } else {
       keys(m,...fields)
-      check(m.op==='start' && !seat && this.members.length>=2 && this.members.every(peer=>peer.ready))
+      check(m.op==='start' && !seat && this.members.length>=1 && this.members.every(peer=>peer.ready))
       this.started=true
     }
     this.broadcast(false)

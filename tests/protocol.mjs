@@ -29,6 +29,13 @@ for (const mode of ['lan','online']) for (const game of ['ra2','yuri']) {
   host.receive(guest.send('ready',config),1)
   const start=host.send('start',config)
   for (const peer of [host,guest]) peer.receive(start,0)
+  const loading=(peer,...values)=>peer.send('loading',{values})
+  assert.deepEqual(host.receive(loading(guest,43),1),[43])
+  assert.deepEqual(guest.receive(loading(host,21,43),0),[21,43])
+  assert.throws(()=>host.receive(loading(guest,21,43),1),/loading/)
+  assert.throws(()=>guest.receive(loading(host,21),0),/loading/)
+  assert.throws(()=>host.receive(loading(guest,43),0),/seat/)
+  for(const bad of [-1,101,3.5,'2'])assert.throws(()=>loading(guest,bad))
   const input=(peer,seq,commands=[])=>peer.send('input',{frame:10+seq,seq,commands})
   const move={op:'move',unit:2,target:42},stop={op:'stop',unit:2,target:0}
   assert.throws(()=>host.receive(input(guest,0),0),/seat/)
@@ -54,6 +61,7 @@ for (const mode of ['lan','online']) for (const game of ['ra2','yuri']) {
     host.receive(guest.send('digest',digest),1)
   }
   assert.deepEqual(replay,[[],[move,stop]])
+  assert.throws(()=>host.receive(loading(guest,99),1),/loading/)
   outputs.add(JSON.stringify(replay))
   host.receive(second,1)
   assert.equal(host.batch(),null)

@@ -45,6 +45,12 @@ def validate(msg):
     fields = {'op', 'game', 'token'} | FIELDS[op]
     if op in ('create', 'join') and 'build' in msg:
         fields.add('build')
+    if op == 'create' and 'capacity' in msg:
+        if 'build' not in msg or type(msg['capacity']) is not int or msg['capacity'] != CAPACITY:
+            raise ValueError
+        fields.add('capacity')
+    if op == 'signal' and 'player' in msg:
+        fields.add('player')
     if set(msg) != fields:
         raise ValueError
     if op == 'signal':
@@ -68,10 +74,10 @@ def validate(msg):
 
 
 class Room:
-    def __init__(self, game, title, build=None):
+    def __init__(self, game, title, build=None, capacity=None):
         self.build = build
         self.map = None
-        self.capacity = 2 if build else CAPACITY
+        self.capacity = capacity or (2 if build else CAPACITY)
         self.session = None
         self.deadline = None
         self.signals = {}
@@ -112,9 +118,10 @@ class Room:
             for k, p in self.members.items()])
         if self.session:
             result['session'] = self.session
-            for peer, sdp in self.signals.items():
-                if peer != token:
-                    result['sdp'] = sdp
+            result['sdps'] = {self.members[src]['id']: sdp for (src, dest), sdp in self.signals.items()
+                              if dest == token}
+            if self.capacity == 2 and result['sdps']:
+                result['sdp'] = next(iter(result['sdps'].values()))
         return result
 
 
@@ -168,7 +175,7 @@ class Directory:
             if op == 'create':
                 if len(self.rooms) >= 32:
                     return {'error': 'busy'}
-                room = Room(game, msg['title'], msg.get('build'))
+                room = Room(game, msg['title'], msg.get('build'), msg.get('capacity'))
                 self.rooms[room.id] = room
             else:
                 room = self.rooms.get(msg['room'])
@@ -188,10 +195,14 @@ class Directory:
             if msg['revision'] != room.revision:
                 return {'error': 'stale'}
             if op == 'signal':
-                if (room.session != msg['session'] or token in room.signals
-                        or (token != room.host and room.host not in room.signals)):
+                peer = next((k for k, p in room.members.items() if p['id'] == msg.get('player')), None)
+                if room.capacity == 2 and 'player' not in msg:
+                    peer = next((k for k in room.members if k != token), None)
+                if (room.session != msg['session'] or not peer or (token, peer) in room.signals
+                        or (token == room.host) == (peer == room.host)
+                        or (token != room.host and (peer, token) not in room.signals)):
                     return {'error': 'stale'}
-                room.signals[token] = msg['sdp']
+                room.signals[token, peer] = msg['sdp']
             elif room.session:
                 return {'error': 'stale'}
             elif op == 'map':
@@ -200,7 +211,7 @@ class Directory:
                 room.map = msg['map']
                 room.changed()
             elif op == 'start':
-                if (not room.build or token != room.host or len(room.members) != 2
+                if (not room.build or token != room.host or (room.capacity == 2 and len(room.members) != 2)
                         or not all(m['ready'] for m in room.members.values())):
                     return {'error': 'stale'}
                 room.session = secrets.token_hex(16)

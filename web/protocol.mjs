@@ -29,14 +29,15 @@ const scope=record({mode:choice('lan','online'),session:token,revision:uint})
 const config=record({
   game:choice('ra2','yuri','mental-omega'),build:hash,rules:hash,map:hash,
   mods:array(record({id:token,digest:hash}),32),
-  players:array(token,8,2),seed:uint,first:uint,delay:integer(60)
+  players:array(token,8,1),seed:uint,first:uint,delay:integer(60)
 })
 const command=record({op:choice('move','stop','deploy'),unit:uint,target:uint})
 const commands=array(command,32)
 const types={
   room:config,ready:config,start:config,
+  loading:record({values:array(integer(100),8,1)}),
   input:record({frame:uint,seq:uint,commands}),
-  batch:record({frame:uint,inputs:array(record({seat,seq:uint,commands}),8,2)}),
+  batch:record({frame:uint,inputs:array(record({seat,seq:uint,commands}),8,1)}),
   digest:record({frame:uint,hash}),
   leave:record({})
 }
@@ -110,6 +111,12 @@ export function createSession(room,settings,localSeat) {
       return
     }
     check(phase==='playing','not playing')
+    if (type==='loading') {
+      check(frame===params.first && (localSeat===0
+        ? sender!==0 && body.values.length===1
+        : sender===0 && body.values.length===count),'unexpected loading progress')
+      return body.values
+    }
     if (type==='digest') {
       check(body.frame>=params.first && body.frame<frame && frame-body.frame<=64)
       if (!digests.has(body.frame)) digests.set(body.frame,body.hash)

@@ -278,3 +278,14 @@ export const maps={
     [174, "Tournament Map (2-8)", 8, ["standard", "meatgrind", "navalwar", "teamgame"]],
   ].map(([id,name,capacity,tags])=>({id,name,capacity,tags})),
 }
+
+// Fixed seat assignments shared by the lobby, loading screen and engine.
+export const seatColors=[2,1,0,3,4,5,6,7]
+export function playerPalette(mo){
+  return mo?['#00a8a8','#ef170a','#00ffff','#20ee11','#b45be5','#ffd800','#0096ff','#ff8400']:
+    ['#f6cf48','#ff271a','#287ded','#31d955','#ff9535','#60e0e8','#bd78eb','#f595b8']
+}
+export function colorNames(mo,t){
+  return mo?t(['Teal','Red','Aqua','Lime','Purple','Yellow','Blue','Orange'],['蓝绿','红','水蓝','亮绿','紫','黄','蓝','橙']):
+    t(['Gold','Red','Blue','Green','Orange','Cyan','Purple','Pink'],['金','红','蓝','绿','橙','青','紫','粉'])
+}

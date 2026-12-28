@@ -1,0 +1,79 @@
+// Simulate two different proxy exits and mDNS resolution. Signaling, local
+// WebRTC transport and the room handshake use the production implementations.
+import {createRequire} from 'node:module'
+import {readFileSync} from 'node:fs'
+import {runChrome} from './rtc-chrome.mjs'
+const {Miniflare}=createRequire(import.meta.url)('miniflare')
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
+const files=Object.fromEntries(['lan-discovery','lan-duel','data-channel'].map(name=>
+  ['/'+name+'.mjs',read('web/'+name+'.mjs')]))
+const mf=new Miniflare({
+  cf:false,port:0,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
+  durableObjects:{DISCOVERY:'Discovery'},
+  script:read('worker/lan.mjs').replace('export default {','const lan={')+`
+    const files=${JSON.stringify(files)}
+    let connections=0
+    export default {fetch(req,env){
+      const path=new URL(req.url).pathname
+      if(path.startsWith('/lan/')){
+        const local=new Request(req)
+        local.headers.set('CF-Connecting-IP',connections++?'2001:db8:3::1':'192.0.2.1')
+        return lan.fetch(local,env)
+      }
+      if(path==='/')return new Response('<title>LAN</title>',{headers:{'Content-Type':'text/html'}})
+      if(files[path])return new Response(files[path],{headers:{'Content-Type':'text/javascript'}})
+      return new Response(null,{status:404})
+    }}`
+})
+async function check(native){
+  const {discover}=await import('./lan-discovery.mjs')
+  const masked=crypto.randomUUID()+'.local'
+  let nearby=0,answers=0
+  window.WebSocket=class extends WebSocket {
+    constructor(...args){
+      super(...args)
+      this.addEventListener('message',({data})=>{
+        if(JSON.parse(data).op==='answer')answers++
+      })
+    }
+    send(data){
+      const msg=JSON.parse(data)
+      if(msg.op==='nearby')nearby++
+      if(data.includes('Test room')||data.includes('Alice'))throw Error('Cloud metadata')
+      super.send(data)
+    }
+  }
+  if(!native)window.RTCPeerConnection=class extends RTCPeerConnection {
+    get localDescription(){
+      const {sdp,type}=super.localDescription
+      return {type,sdp:sdp.replace(/^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 /gm,'$1'+masked+' ')
+        .replace(/^c=IN IP4 .+$/gm,'c=IN IP4 0.0.0.0')}
+    }
+    setRemoteDescription({sdp,type}){
+      const candidates=sdp.split('\r\n').filter(l=>l.startsWith('a=candidate:'))
+      if(!candidates.length||candidates.some(l=>!l.includes(' '+masked+' ')))throw Error('Non-mDNS probe')
+      return super.setRemoteDescription({type,sdp:sdp.replaceAll(masked,'127.0.0.1')})
+    }
+  }
+  const build='a'.repeat(64)
+  const a=await discover('yuri',build),b=await discover('yuri',build)
+  try {
+    const {room}=await a.post('create',{name:'Alice',title:'Test room',build})
+    if((await b.post('list')).rooms.length)throw Error('Unverified room')
+    const end=Date.now()+16000
+    while(Date.now()<end){
+      await new Promise(r=>setTimeout(r,150))
+      const [row]=(await b.post('list')).rooms
+      if(!row)continue
+      if(!nearby||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
+      const join=await b.post('join',{room:row.id,name:'Bob',build})
+      if(join.room?.count!==2||(await a.post('list')).room.players[1]?.name!=='Bob')throw Error('Join')
+      return {nearby,answers,native,joined:true}
+    }
+    throw Error('No verified room after '+nearby+' requests, '+answers+' answers')
+  } finally {a.close();b.close()}
+}
+const native=process.argv.includes('--native')
+process.env.TEST_RTC_LOOPBACK=native?'0':'1'
+try {console.log(await runChrome('('+check+')('+native+')',(await mf.ready).href))}
+finally {await mf.dispose()}

@@ -13,7 +13,7 @@ export function skirmishRequest(game,options,custom) {
   const type=modes.find(([id])=>id===mode)
   if (!entry || !type || !entry.tags.includes(type[3]) || !range(speed,6) || !range(credits,10000) || credits<5000 || credits%500 ||
       !range(units,10) || ![shortGame,crates,superWeapons,redeploy].every(v=>typeof v==='boolean') ||
-      !Array.isArray(players) || players.length<Math.max(2,custom?.min??2) || players.length>entry.capacity)
+      !Array.isArray(players) || players.length<(custom?.min??2) || players.length>entry.capacity)
     throw Error('Invalid match rules')
   const colors=new Set()
   const starts=new Set()

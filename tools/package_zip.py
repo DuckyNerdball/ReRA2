@@ -68,6 +68,13 @@ def package(engines, output):
         files['web/'+base+'config.json'] = encode(dict(
             profile=game, release=profile['release'], saves=profile['saves'], volume=profile.pop('volume'),
             wasm='./'+base+game+'.wasm', menuClip='./'+clip+'.bin'))
+    # MO multiplayer peers compare the same engine and content identities
+    # in both the standalone ZIP and the Pages build derived from it.
+    files['web/omega/checksums.json'] = encode({
+        'debug.wasm': checks['omega.wasm'],
+        'files.json': sha256((PROFILE/'omega-files.json').read_bytes()).hexdigest(),
+        'required': sha256(encode(versions['mental-omega']['required'])).hexdigest(),
+    })
     files['web/versions.json'] = encode(versions)
     files['web/engine-routes.json'] = encode(routes)
     output.parent.mkdir(parents=True, exist_ok=True)

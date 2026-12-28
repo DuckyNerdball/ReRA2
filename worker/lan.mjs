@@ -1,6 +1,6 @@
 // Anonymous discovery only. The display name, title and membership stay on
 // the host's machine until a direct channel has verified the room handshake.
-const lease=45000, lifetime=20000
+const lease=45000, lifetime=20000, ticketLifetime=6000
 const deny=status=>new Response(null,{status})
 // IPv6 privacy addresses usually differ for each device on a home network.
 function network(ip) {
@@ -21,14 +21,27 @@ export default {
     if(req.method!=='GET'||!ip||!source||(source!==url.origin&&!allowed.includes(source)))return deny(403)
     if(url.search||!/^\/lan\/v1\/(ra2|yuri|mental-omega)\/[a-f0-9]{64}$/.test(url.pathname))return deny(404)
     if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return deny(426)
-    // Shared egress narrows discovery only. It never grants room membership.
-    const id=env.DISCOVERY.idFromName(network(ip)+url.pathname)
+    // Match the game/build first. Lists and ordinary offers stay scoped to one
+    // egress, but a proxy or mixed IPv4/IPv6 can split one physical LAN.
+    const id=env.DISCOVERY.idFromName(url.pathname)
     return env.DISCOVERY.get(id).fetch(req)
   }
 }
 
+// A cross-egress ticket allows only browser-generated mDNS host candidates.
+// No IP literals, arbitrary DNS names, related addresses or other media.
+function mdnsOnly(sdp) {
+  return sdp.split('\r\n').every(line=>{
+    if(/^a=candidate:/i.test(line))
+      return /^a=candidate:\S+ 1 udp \d+ [a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.local \d+ typ host(?: (?:generation|network-id|network-cost) \d+| ufrag [a-zA-Z0-9+/]+)*$/i.test(line)
+    if(/^c=/i.test(line))return line==='c=IN IP4 0.0.0.0'
+    if(/^o=/i.test(line))return /^o=- \d+ \d+ IN IP4 127\.0\.0\.1$/.test(line)
+    return !/^a=(?:remote-candidates|rtcp):/i.test(line)
+  })
+}
+
 function description(sdp) {
-  return typeof sdp==='string' && sdp.length<=16384 && sdp.startsWith('v=0\r\n') &&
+  return typeof sdp==='string' && sdp.length<=16384 && sdp.startsWith('v=0\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(sdp) &&
     /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?$/m.test(sdp) &&
     !/^m=(?!application )/m.test(sdp) && /^a=candidate:/m.test(sdp) &&
     sdp.split('\r\n').every(line=>!line.startsWith('a=candidate:') ||
@@ -49,12 +62,13 @@ export class Discovery {
     try{p.ws.close(1000,'left')}catch{}
     if(!this.peers.size)clearInterval(this.timer)
   }
-  fetch() {
+  fetch(req) {
     this.expire(Date.now())
-    if(this.peers.size>=48)return deny(429)
+    const scope=network(req.headers.get('CF-Connecting-IP'))
+    if(this.peers.size>=512||[...this.peers.values()].filter(p=>p.scope===scope).length>=48)return deny(429)
     const [client,ws]=Object.values(new WebSocketPair())
     ws.accept()
-    const p={ws,id:crypto.randomUUID(),until:Date.now()+lease,budget:40,reset:Date.now()+10000}
+    const p={ws,scope,cursor:0,id:crypto.randomUUID(),until:Date.now()+lease,budget:40,reset:Date.now()+10000}
     if(!this.peers.size)this.timer=setInterval(()=>this.expire(Date.now()),5000)
     this.peers.set(p.id,p)
     ws.addEventListener('close',()=>this.drop(p))
@@ -68,35 +82,54 @@ export class Discovery {
       try {this.handle(p,JSON.parse(data),now)}
       catch {ws.send('{"op":"error"}')}
     })
-    ws.send(JSON.stringify({op:'hello',id:p.id}))
+    ws.send(JSON.stringify({op:'hello',id:p.id,mdns:true}))
     return new Response(null,{status:101,webSocket:client})
   }
   handle(p,m,now) {
     const keys=Object.keys(m).sort().join()
     if(keys==='op') {
-      if(m.op==='host')p.host=true
-      else if(m.op!=='list')throw Error()
+      if(m.op==='host'||m.op==='host-mdns') {
+        p.host=true
+        p.mdns=m.op==='host-mdns'
+      } else if(m.op==='nearby'&&!p.host) {
+        // Never list other networks. Issue a single short-lived, guest-bound
+        // ticket, rotating across willing hosts, with bounded work per host.
+        if(p.nextTicket>now)return
+        p.nextTicket=now+ticketLifetime
+        const hosts=[...this.peers.values()].filter(q=>q.mdns&&q.scope!==p.scope)
+        if(!hosts.length)return
+        const host=hosts[p.cursor++%hosts.length]
+        if(host.nextProbe>now)return
+        p.ticket={host:host.id,id:crypto.randomUUID(),until:p.nextTicket}
+        return p.ws.send(JSON.stringify({op:'nearby',id:p.ticket.id}))
+      } else if(m.op!=='list')throw Error()
       p.until=now+lease
-      const ids=Array.from(this.peers.values()).filter(q=>q.host&&q!==p).map(q=>q.id)
+      const ids=Array.from(this.peers.values()).filter(q=>q.host&&q!==p&&q.scope===p.scope).map(q=>q.id)
       return p.ws.send(JSON.stringify({op:'list',ids}))
     }
     if(keys!=='id,op,sdp'||!description(m.sdp))throw Error()
     if(m.op==='offer') {
-      const host=this.peers.get(m.id)
+      const ticket=p.ticket?.id===m.id?p.ticket:null
+      const host=this.peers.get(ticket?.host??m.id)
       if(!host?.host||p.host)throw Error()
+      if(ticket) {
+        if(ticket.until<=now||host.nextProbe>now||!host.mdns||!mdnsOnly(m.sdp))throw Error()
+        p.ticket=null
+        host.nextProbe=now+2000
+      } else if(p.scope!==host.scope)throw Error()
       let incoming=0
       for(const pair of this.pending.values()) {
-        if(pair.guest===p)throw Error()
-        if(pair.host===host)incoming++
+        if(pair.guest===p&&!!pair.mdns===!!ticket)throw Error()
+        if(pair.host===host&&!!pair.mdns===!!ticket)incoming++
       }
-      if(incoming>=4)throw Error()
+      if(incoming>=(ticket?2:4))throw Error()
       const id=crypto.randomUUID()
-      this.pending.set(id,{host,guest:p,until:now+lifetime})
-      return host.ws.send(JSON.stringify({op:'offer',id,sdp:m.sdp}))
+      this.pending.set(id,{host,guest:p,mdns:ticket?.id,until:now+(ticket?9000:lifetime)})
+      return host.ws.send(JSON.stringify({op:'offer',id,sdp:m.sdp,mdns:ticket?.id}))
     }
     const pair=this.pending.get(m.id)
-    if(m.op!=='answer'||pair?.host!==p)throw Error()
+    if(m.op!=='answer'||pair?.host!==p||(pair.mdns&&!mdnsOnly(m.sdp)))throw Error()
     this.pending.delete(m.id)
-    pair.guest.ws.send(JSON.stringify({op:'answer',id:p.id,sdp:m.sdp}))
+    pair.guest.ws.send(JSON.stringify({op:'answer',id:pair.mdns??p.id,sdp:m.sdp}))
   }
 }

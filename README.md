@@ -85,14 +85,16 @@ Press **Esc** to release the pointer and open the in-game menu. Press **F10** fo
 
 ## LAN/Multiplayer
 
-Both players should use the same release and game. Open **Multiplayer** and choose the same tab.
+All players should use the same release and game. Open **Multiplayer** and choose the same tab.
 
-- **LAN** — The browser uses the shared discovery service when the local directory is unavailable. For desktop discovery, install the optional dependencies on both computers before starting the launcher. Run `py -3 -m pip install -r requirements.txt` on Windows or `python3 -m pip install -r requirements.txt` on macOS or Linux. Allow local network access. If the room does not appear, use **Direct Connect** with the lobby's LAN address and port `8942`.
+- **LAN** — The browser uses the shared discovery service when the local directory is unavailable. In this mode a room appears only after a local WebRTC connection succeeds. If a VPN or TUN sends the two browsers through different public IPs, automatic discovery can also try browser-generated mDNS names. This requires both browsers to provide reachable local candidates and the network to allow mDNS and local UDP traffic. For desktop discovery, install the optional dependencies on both computers before starting the launcher. Run `py -3 -m pip install -r requirements.txt` on Windows or `python3 -m pip install -r requirements.txt` on macOS or Linux. Allow local network access. For a desktop-hosted directory, **Direct Connect** accepts the lobby's LAN address and port `8942`.
 - **Internet** — Enter a nickname and use the shared lobby. The lobby handles signaling. Players connect directly over WebRTC, so some network configurations can prevent a match from starting.
 
-One player selects **Create room** and chooses a map. The other joins the room. Both players select **Ready up**, then the host selects **Start game**. Changing the map resets readiness. If the guest lacks a custom map, the host sends it at match start and the guest can reuse it later.
+The host selects **Create room** and chooses a map. LAN and Internet rooms support 1–8 players within the selected map’s limits. You can start alone on maps that allow one player. Everyone selects **Ready up**, then the host selects **Start game**. Changing the map resets readiness. The host sends missing custom maps directly to guests at match start.
 
-Multiplayer is experimental. Two-player starts, vehicle movement and construction yard deployment have been tested. Other commands may interrupt the match.
+The loading panel shows a separate progress bar for each player. It stays visible while the game engine loads the battlefield. The host waits for the first simulation input from every player before releasing the match. A timeout ends the launch.
+
+Multiplayer is experimental. Local tests cover starts with up to eight players. Vehicle movement and construction yard deployment have been tested with two players. Other commands may interrupt the match.
 
 ## How to Build
 

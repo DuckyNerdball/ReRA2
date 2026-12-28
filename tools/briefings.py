@@ -51,7 +51,8 @@ def omega(patch):
             results.append(dict(id=key, group=group, name=name,
                                 brief=item.get('LongDescription', '').replace('@', '\n')))
     maps = ini(patch/'INI/MentalOmegaMaps.ini')
-    catalog = [dict(name=v['Description'], modes=v['GameModes'].split(','), players=v['MaxPlayers'])
+    catalog = [dict(name=v['Description'], modes=v['GameModes'].split(','),
+                    min=int(v['MinPlayers']), players=v['MaxPlayers'])
                for k, v in maps.items() if k.startswith('MAPSMO') and
                all(field in v for field in ('Description','GameModes','MaxPlayers'))]
     return dict(missions=results, maps=catalog)

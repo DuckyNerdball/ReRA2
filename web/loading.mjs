@@ -1,4 +1,4 @@
-import {maps} from './battle-maps.mjs'
+import {maps,playerPalette,seatColors} from './battle-maps.mjs'
 
 // A known startup set contributes 70 points. The remaining points are real
 // launcher / guest milestones. No clock or network speed estimates.
@@ -80,17 +80,26 @@ export function loading(container,id,name,campaign,mission,language,signal){
   bar.setAttribute('aria-label',t('Loading progress','加载进度'))
   container.append(screen)
   const mib=n=>(n/1048576).toFixed(1)
-  let current,frame
+  let current,frame,roster
   function paint(){
     frame=0
     const {phase,value,verified,total,count,received,cached,reading,decoding}=current
+    screen.dataset.phase=phase
     const message=reading&&decoding?t('Downloading and unpacking','下载并解压资源'):
       reading?t('Downloading resources','下载资源'):decoding?t('Unpacking resources','解压资源'):
       (phase==='engine'&&total)||(count&&verified<total)?t('Verifying resources','校验资源'):t(...phases[phase].slice(1))
-    if(status.textContent!==message)status.textContent=message
-    percent.textContent=value+'%'
-    bar.setAttribute('aria-valuenow',value)
-    fill.style.transform='scaleX('+(value/100)+')'
+    if(roster) {
+      const {rows,seat}=roster
+      const ready=rows.filter(row=>row.value===100).length
+      status.textContent=ready===rows.length?t('Starting game…','正在开局…'):
+        rows[seat].value===100?t('Waiting for other players…','等待其他玩家加载…'):message
+      percent.textContent=t('Ready ','已就绪 ')+ready+' / '+rows.length
+    } else {
+      if(status.textContent!==message)status.textContent=message
+      percent.textContent=value+'%'
+      bar.setAttribute('aria-valuenow',value)
+      fill.style.transform='scaleX('+(value/100)+')'
+    }
     info.firstChild.textContent=[
       received?t('Received ','已接收 ')+mib(received)+' MiB':'',
       cached?t('Cached ','来自缓存 ')+mib(cached)+' MiB':''
@@ -107,9 +116,51 @@ export function loading(container,id,name,campaign,mission,language,signal){
   const progress=meter(state=>{
     if(signal.aborted)return
     current=state
+    if(roster && state.value<100)roster.report(state.value)
     if(state.value===100){cancelAnimationFrame(frame);paint();close()}
     else if(!frame)frame=requestAnimationFrame(paint)
   })
+  progress.multiplayer=(names,seat,report)=>{
+    const mode=t('Multiplayer','多人游戏')
+    q('.load-mode span').textContent=container.dataset.loading=mode
+    screen.classList.add('multiplayer')
+    const palette=playerPalette(id==='mental-omega')
+    const list=document.createElement('div')
+    list.className='load-players'
+    const rows=names.map((name,i)=>{
+      const row=document.createElement('div')
+      row.className='load-player'
+      row.style.setProperty('--player',palette[seatColors[i]])
+      const label=document.createElement('strong'),number=document.createElement('b')
+      const track=bar.cloneNode(true)
+      label.textContent=name
+      if(i===seat){
+        const you=document.createElement('small')
+        you.textContent=t('You','你')
+        label.append(you)
+      }
+      label.title=label.textContent
+      track.setAttribute('aria-label',name)
+      track.setAttribute('aria-valuenow',0)
+      number.textContent='0%'
+      row.append(label,track,number)
+      list.append(row)
+      return {track,number,value:0}
+    })
+    bar.replaceWith(list)
+    roster={rows,seat,report}
+    cancelAnimationFrame(frame)
+    paint()
+    return (i,value)=>{
+      if(signal.aborted)return
+      const row=rows[i]
+      row.value=value
+      row.number.textContent=value+'%'
+      row.track.setAttribute('aria-valuenow',value)
+      row.track.firstElementChild.style.transform='scaleX('+(value/100)+')'
+      if(!frame)frame=requestAnimationFrame(paint)
+    }
+  }
   progress.stage('setup')
   return progress
 }

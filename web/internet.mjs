@@ -41,7 +41,7 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
       const rows=await listRooms(game,preset.config.build,signal,onlineOrigin)
       if(request.signal!==signal || closed||!dialog.open || client)return
       view.listings(rows.filter(item=>/^[a-f0-9]{64}$/.test(item.map) && item.game===game && item.build===preset.config.build)
-        .map(item=>({id:item.session,host:item.host,title:item.host+t('’s Game','的房间'),count:item.count,capacity:2})),join)
+        .map(item=>({id:item.session,host:item.host,title:item.host+t('’s Game','的房间'),count:item.count,capacity:8})),join)
       status.className='light ok'
       status.textContent=t('Connected','已连接')
       create.disabled=false
@@ -104,7 +104,7 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
             controls.unshift(button('ready',ready?t('Cancel ready','取消准备'):t('Ready','准备'),()=>client.ready(!ready)))
             if(m.seat===0) {
               const launch=button('start action',t('Start','开始'),()=>client.start())
-              launch.disabled=m.players.length!==2||!m.players.every(p=>p.ready)
+              launch.disabled=!selected.canStart||!m.players.every(p=>p.ready)
               controls.unshift(launch)
             }
           } else deadline=setTimeout(()=>client?.close(),selected.campaign.custom||selected.campaign.pendingMap?100000:30000)

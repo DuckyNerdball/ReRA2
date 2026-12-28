@@ -4,8 +4,8 @@ import {extension,inspect,mapAction,customModes,importMaps,listMaps} from './map
 
 const chunk=16384,request=1,ready=2
 
-export function transferMap({game,seat,campaign,store,key,send,onDone,onError,onProgress}){
-  const host=seat===0,remote=1-seat,id=game==='mental-omega'?'mo':game
+export function transferMap({game,seat,remote=seat?0:1,count=2,campaign,store,key,send,onDone,onError,onProgress}){
+  const host=seat===0,id=game==='mental-omega'?'mo':game
   let phase='preparing',open=false,bytes,mode,offset=0,header,verified
   let closed=false
   const timer=setTimeout(fail,90000)
@@ -57,8 +57,9 @@ export function transferMap({game,seat,campaign,store,key,send,onDone,onError,on
     const file=new Blob([await info.file.arrayBuffer()])
     if(closed)return
     mode=campaign.mode
-    if(!customModes(game,info).includes(mode)||info.min>2||!await key(info.digest,mode))throw Error('Map changed')
+    if(!customModes(game,info).includes(mode)||count<info.min||count>info.max||!await key(info.digest,mode))throw Error('Map changed')
     verified=snapshot(info,file)
+    if(count===1)return finish()
     bytes=new Uint8Array(await file.arrayBuffer())
     if(closed)return
     header=new Uint8Array(5)
@@ -69,7 +70,7 @@ export function transferMap({game,seat,campaign,store,key,send,onDone,onError,on
   }
   async function verify(file,save=false){
     const info=await inspect(id,file,true)
-    if(info.min>2 || !customModes(game,info).includes(mode) || !await key(info.digest,mode))
+    if(count<info.min||count>info.max || !customModes(game,info).includes(mode) || !await key(info.digest,mode))
       throw Error('Unexpected map')
     if(closed)return
     if(save){

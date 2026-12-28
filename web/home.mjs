@@ -162,7 +162,10 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       status.textContent=text('存档写入失败，已保留原档。','Save failed. The previous save was preserved. ')+e.detail
     },{signal})
     document.body.classList.add('playing')
-    session.container.addEventListener('gameexit',leave,{signal})
+    session.container.addEventListener('gameexit',e=>{
+      leave()
+      if(e.detail?.error)status.textContent=e.detail.error
+    },{signal})
     get('main').replaceChildren(session.container)
     // Both APIs need the Start gesture. Fullscreen can consume it.
     if(capture)run.preparePointer?.(session.container,signal)
@@ -173,7 +176,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
       progress=loading(session.container,id,names[id],campaign,title,settings.language,signal)
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
-      const sync=bind?.(signal)
+      const sync=bind?.(signal,progress)
       const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
       session.config = await launch({id,campaign,index,progress,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})

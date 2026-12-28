@@ -110,7 +110,7 @@ async function skirmish(data,modes,options,map,mode,choice,speed,signal){
   if((enabled(rules.MultiplayerOnly)||enabled(info.MultiplayerOnly)) && !choice.online)throw Error('Multiplayer only')
   const scripted=enabled(info.IsCoopMission)
   const roster=choice.players??[{country:0,color:6},{country:3,color:1,ai:1}]
-  const minimum=Math.max(scripted?1:2,+info.MinPlayers,+(rules.MinPlayersOverride??0))
+  const minimum=Math.max(scripted||map.file||choice.online?1:2,+info.MinPlayers,+(rules.MinPlayersOverride??0))
   if(!Array.isArray(roster)||roster.length<minimum || roster.length>map.capacity)throw Error('Invalid player count')
   const players=roster.map(({country,color,ai,team=-1,position=-1})=>({country,color,ai,team,position}))
   if(scripted){

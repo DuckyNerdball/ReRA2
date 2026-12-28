@@ -15,6 +15,7 @@ export async function discover(game,build,signal) {
   const ws=new WebSocket(url)
   const links=new Set(),visible=new Map(),attempted=new Map()
   let self,hosting,joined,probing,ids=[],closed=false,refresh
+  let mdns=false,nearby,failed=false,lastFailure=-Infinity
   const send=m=>ws.send(JSON.stringify(m))
   function close() {
     closed=true
@@ -22,12 +23,12 @@ export async function discover(game,build,signal) {
     ws.close()
     for(const link of links)link.drop()
   }
-  function pair(host,remote) {
+  function pair(host,remote,ticket) {
     const pc=new RTCPeerConnection({iceServers:[]})
     const dc=pc.createDataChannel('directory',{negotiated:true,id:1,ordered:true})
-    const timeout=setTimeout(drop,18000)
+    const timeout=setTimeout(drop,ticket?9000:18000)
     let pending,replyTimer,verified=false
-    const link={pc,drop,remote,request(op,fields) {
+    const link={pc,drop,remote,ticket,request(op,fields) {
       if(pending||dc.readyState!=='open')return Promise.resolve(missing)
       return new Promise(resolve=>{
         pending=resolve
@@ -39,10 +40,17 @@ export async function discover(game,build,signal) {
     function drop() {
       if(!links.delete(link))return
       clearTimeout(timeout)
-      if(visible.get(remote)===link)visible.delete(remote)
-      if(probing===link)probing=null
+      if(link.summary&&visible.get(link.summary.id)===link)visible.delete(link.summary.id)
+      if(probing===link) {
+        failed=ids.includes(remote)
+        probing=null
+      }
+      if(nearby===link) {
+        lastFailure=Date.now()
+        nearby=null
+      }
       if(joined===link)joined=null
-      if(hosting?.guest===link)removeGuest()
+      if(hosting?.links.includes(link))removeGuest(link)
       clearTimeout(replyTimer)
       pending?.(missing)
       dc.close()
@@ -51,23 +59,28 @@ export async function discover(game,build,signal) {
     dc.onclose=dc.onerror=drop
     pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')drop()}
     dc.onopen=()=>{
-      if(!host)dc.send(JSON.stringify({op:'hello',build,room:remote}))
+      if(!host)dc.send(JSON.stringify({op:'hello',build,room:ticket??remote}))
     }
     dc.onmessage=({data})=>{
       try {
-        if(typeof data!=='string'||data.length>24576)return drop()
+        if(typeof data!=='string'||data.length>(host?24576:8*24576))return drop()
         const m=JSON.parse(data)
         if(!verified) {
-          if(m.op!=='hello'||m.build!==build||m.room!==(host?self:remote))return drop()
+          if(m.op!=='hello'||m.build!==build||m.room!==(ticket??(host?self:remote)))return drop()
           if(host) {
             if(!hosting||hosting.session)return drop()
             dc.send(JSON.stringify({...m,summary:summary()}))
           } else {
             const s=m.summary
-            if(s.id!==remote||!valid(s.title,72)||!valid(s.host,40))return drop()
+            // A cross-egress probe learns the room ID only through this channel.
+            if(!valid(s.id,36)||(!ticket&&s.id!==remote)||visible.has(s.id))return drop()
+            if(!valid(s.title,72)||!valid(s.host,40))return drop()
             link.summary=s
-            visible.set(remote,link)
-            probing=null
+            visible.set(s.id,link)
+            if(ticket)nearby=null
+            else probing=null
+            failed=false
+            lastFailure=-Infinity
           }
           verified=true
           clearTimeout(timeout)
@@ -85,11 +98,11 @@ export async function discover(game,build,signal) {
   }
   async function describe(link,offer) {
     try {
-      const {pc,remote}=link
-      if(offer)await pc.setRemoteDescription({type:'offer',sdp:localSDP(offer)})
+      const {pc,remote,ticket}=link
+      if(offer)await pc.setRemoteDescription({type:'offer',sdp:localSDP(offer,!!ticket)})
       await pc.setLocalDescription()
       while(pc.iceGatheringState!=='complete'&&links.has(link))await pause(50)
-      if(links.has(link))send({op:offer?'answer':'offer',id:remote,sdp:localSDP(pc.localDescription.sdp)})
+      if(links.has(link))send({op:offer?'answer':'offer',id:remote,sdp:localSDP(pc.localDescription.sdp,!!ticket)})
     } catch {link.drop()}
   }
   function probe() {
@@ -105,72 +118,97 @@ export async function discover(game,build,signal) {
     if(closed)return
     if(m.op==='hello') {
       self=m.id
+      mdns=m.mdns===true
       send({op:'list'})
     } else if(m.op==='list') {
       ids=m.ids
-      for(const [i,l] of visible)if(!ids.includes(i)&&l!==joined)l.drop()
+      if(!ids.length)failed=false
+      for(const [i,l] of visible)if(!l.ticket&&!ids.includes(i)&&l!==joined)l.drop()
       for(const i of attempted.keys())if(!ids.includes(i))attempted.delete(i)
       probe()
-    } else if(m.op==='offer'&&hosting&&links.size<8)describe(pair(true,m.id),m.sdp)
-    else if(m.op==='answer'&&probing?.remote===m.id) {
-      const l=probing
-      l.pc.setRemoteDescription({type:'answer',sdp:localSDP(m.sdp)}).catch(l.drop)
+    } else if(m.op==='nearby'&&mdns&&!hosting&&!joined&&!nearby&&!visible.size) {
+      nearby=pair(false,m.id,m.id)
+      describe(nearby)
+    } else if(m.op==='offer'&&hosting&&!hosting.session&&links.size<12&&hosting.players.length<8)
+      describe(pair(true,m.id,m.mdns),m.sdp)
+    else if(m.op==='answer') {
+      const l=nearby?.remote===m.id?nearby:probing
+      if(l?.remote!==m.id)return
+      try {
+        l.pc.setRemoteDescription({type:'answer',sdp:localSDP(m.sdp,!!l.ticket)}).catch(l.drop)
+      } catch {l.drop()}
     }
   }
   function summary() {
     return {id:self,title:hosting.title,host:hosting.players.find(p=>p.host).name,
-      count:hosting.players.length,capacity:2,build,map:hosting.map}
+      count:hosting.players.length,capacity:8,build,map:hosting.map}
   }
   const player=(name,host)=>({name,id:id(),host,ready:false})
-  function removeGuest() {
-    hosting.guest=null
-    hosting.players.length=1
-    Object.assign(hosting.players[0],{host:true,ready:false})
-    hosting.revision++
-    hosting.session=null
-    hosting.signals=[]
+  function changed() {
+    const h=hosting
+    h.revision++
+    for(const p of h.players)p.ready=false
+    h.session=null
+    h.signals.clear()
+    if(mdns&&ws.readyState===1)send({op:h.players.length<8?'host-mdns':'host'})
+  }
+  function removeGuest(link) {
+    const h=hosting,i=h.links.indexOf(link)
+    if(i<1)return
+    h.links.splice(i,1)
+    if(h.players.splice(i,1)[0].host)h.players[0].host=true
+    changed()
   }
   function apply(link,op,f={}) {
     const h=hosting
     if(!h)return missing
-    const i=link?1:0
+    let i=h.links.indexOf(link)
     if(op==='join') {
-      if(!link||f.room!==self||f.build!==build||!valid(f.name,40))return missing
-      if(h.guest)return {error:'full'}
-      if(h.players[0].name===f.name)return {error:'name'}
-      h.guest=link
-      h.players[0].ready=false
+      if(!link||i!==-1||f.room!==self||f.build!==build||!valid(f.name,40)||h.session)return missing
+      if(h.players.length>=8)return {error:'full'}
+      if(h.players.some(p=>p.name===f.name))return {error:'name'}
+      i=h.links.push(link)-1
       h.players.push(player(f.name,false))
-      h.revision++
-    } else if(link&&link!==h.guest)return missing
+      changed()
+    } else if(i<0)return missing
     else if(op==='leave') {
-      if(link)removeGuest()
+      if(link)removeGuest(link)
       return {rooms:[]}
     } else if(op!=='list') {
       const me=h.players[i]
       if(f.room!==self||f.revision!==h.revision)return {error:'stale'}
       if(h.session) {
-        if(op!=='signal'||f.session!==h.session||h.signals[i]||!valid(f.sdp,16384)||
-           (!me.host&&!h.signals[1-i]))return {error:'stale'}
-        h.signals[i]=localSDP(f.sdp)
+        const target=h.players.find(p=>p.id===f.player)
+        const offer=me.host?h.signals.get(target?.id):h.signals.get(me.id)
+        if(op!=='signal'||f.session!==h.session||!target||target.host===me.host||
+           !valid(f.sdp,16384)||(me.host?offer:!offer||offer.answer))return {error:'stale'}
+        if(me.host)h.signals.set(target.id,{sdp:localSDP(f.sdp)})
+        else offer.answer=localSDP(f.sdp)
       } else if(op==='ready'&&typeof f.ready==='boolean')me.ready=f.ready
-      else if(op==='map' && me.host && typeof f.map==='string' && /^[0-9a-f]{64}$/.test(f.map)){
+      else if(op==='map'&&me.host&&typeof f.map==='string'&&/^[0-9a-f]{64}$/.test(f.map)){
         h.map=f.map
-        for(const p of h.players)p.ready=false
-        h.revision++
-      }
-      else if(op==='transfer'&&me.host&&h.players[1-i]&&h.players[1-i].id===f.player) {
-        for(const p of h.players){p.host=!p.host;p.ready=false}
-        h.revision++
-      } else if(op==='start'&&me.host&&h.players.length===2&&h.players.every(p=>p.ready))h.session=id()
-      else return {error:'stale'}
+        changed()
+      } else if(op==='transfer'&&me.host&&h.players.some(p=>p.id===f.player&&!p.host)) {
+        for(const p of h.players)p.host=p.id===f.player
+        changed()
+      } else if(op==='start'&&me.host&&h.players.every(p=>p.ready)){
+        h.session=id()
+        if(mdns&&ws.readyState===1)send({op:'host'})
+      } else return {error:'stale'}
     }
-    return {room:{...summary(),revision:h.revision,session:h.session,sdp:h.signals[1-i],
+    const me=h.players[i],sdps={}
+    if(me.host) {
+      for(const [peer,pair] of h.signals)if(pair.answer)sdps[peer]=pair.answer
+    } else {
+      const offer=h.signals.get(me.id)
+      if(offer)sdps[h.players.find(p=>p.host).id]=offer.sdp
+    }
+    return {room:{...summary(),revision:h.revision,session:h.session,sdps,
       players:h.players.map((p,j)=>({...p,me:i===j}))}}
   }
   async function post(op,f) {
     if(hosting) {
-      if(!hosting.guest&&ws.readyState!==1)throw Error('discovery unavailable')
+      if(hosting.players.length===1&&ws.readyState!==1)throw Error('discovery unavailable')
       return apply(null,op,f)
     }
     if(joined) {
@@ -180,8 +218,8 @@ export async function discover(game,build,signal) {
     }
     if(op==='create') {
       for(const l of links)l.drop()
-      hosting={title:f.title,players:[player(f.name,true)],revision:1,signals:[]}
-      send({op:'host'})
+      hosting={title:f.title,players:[player(f.name,true)],revision:1,links:[null],signals:new Map()}
+      send({op:mdns?'host-mdns':'host'})
       return apply(null,'list')
     }
     if(op==='join') {
@@ -194,12 +232,22 @@ export async function discover(game,build,signal) {
     if(op!=='list')return missing
     if(ws.readyState!==1)throw Error('discovery unavailable')
     probe()
-    return {rooms:[...visible.values()].map(l=>l.summary)}
+    const rooms=[...visible.values()].map(l=>l.summary)
+    if(!rooms.length) {
+      if(failed)return {rooms,discovery:'failed'}
+      if(probing)return {rooms,discovery:'checking'}
+      // A failed cross-egress probe may simply belong to another LAN.
+      if(nearby||Date.now()-lastFailure<15000)return {rooms,discovery:'searching'}
+    }
+    return {rooms}
   }
   for(let n=0;!self&&n<120&&ws.readyState<2&&!signal?.aborted;n++)await pause(50)
   if(!self){close();throw Error('discovery unavailable')}
   refresh=setInterval(()=>{
-    if(ws.readyState===1&&!closed)send({op:'list'})
+    if(ws.readyState!==1||closed)return
+    send({op:'list'})
+    // The fallback runs independently so it never blocks a same-egress room.
+    if(mdns&&!hosting&&!joined&&!visible.size&&!nearby&&(!ids.length||failed))send({op:'nearby'})
   },3000)
   return {post,close}
 }

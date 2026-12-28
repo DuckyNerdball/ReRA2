@@ -91,7 +91,16 @@ function display(container,session,signal,settings) {
       canvas.focus()
     }
     if(session.waitForMap){
-      if(!session.inBattle?.() && !(session.mapArt && loadingArt(bytes,w,h,pitch)))return
+      // A duel's native load screen only knows the local player. Keep the
+      // shared panel through the first lockstep barrier and battlefield paint.
+      if(session.sync?.loading){
+        if(session.mapArt && !session.nativeLoad && !session.inBattle?.() && loadingArt(bytes,w,h,pitch)){
+          session.nativeLoad=true
+          session.progress?.stage('map')
+        }
+        return
+      }
+      if(!session.inBattle?.() && (session.sync || !session.mapArt || !loadingArt(bytes,w,h,pitch)))return
       // Fill every pixel on the first visible present even for partial blits.
       session.waitForMap=false
       area=undefined
@@ -207,7 +216,7 @@ function display(container,session,signal,settings) {
     try { canvas.requestPointerLock()?.catch(fallback) } catch { fallback() }
   }
   function pointer(e) {
-    if (starting || !ui()) return
+    if (starting || (session.sync && session.waitForMap) || !ui()) return
     const msg=mouseMessage(e)
     if (msg===undefined) return
     const box=target()
@@ -300,7 +309,7 @@ function display(container,session,signal,settings) {
   const held=new Map()
   canvas.addEventListener('blur',()=>{held.clear();session.keys.clear()},{signal})
   for (const type of ['keydown','keyup']) canvas.addEventListener(type,e=>{
-    if (!ui() || e.metaKey || (e.key==='Escape' && type==='keyup' && !held.has(e.keyCode))) return
+    if ((session.sync && session.waitForMap) || !ui() || e.metaKey || (e.key==='Escape' && type==='keyup' && !held.has(e.keyCode))) return
     const box=target()
     if (!box) return
     e.preventDefault()
@@ -488,7 +497,7 @@ async function execute({parent,child},session,files,signal) {
       if (session.waitForMap && !session.mapArt && !meta.launcher &&
           (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA')){
         session.mapArt=/(?:^|[\\/])load(?:md)?\.mix$/i.test(host.str(host.arg(0)))
-        if(session.mapArt)session.progress?.stage('map')
+        if(session.mapArt && !sync)session.progress?.stage('map')
       }
       if (stats) stats.wasmMs+=performance.now()-begin
       if(pc===0x20504 && stats)session.drawSlice?.()
@@ -609,6 +618,11 @@ export async function run({id,config,audioContext,module,engine,files,container,
     container.querySelector('.deployment')?.remove()
     delete container.dataset.loading
     console.error(e)
+    if(sync?.loading){
+      // Abort the match immediately so other seats cannot wait on a failed load.
+      container.dispatchEvent(new CustomEvent('gameexit',{detail:{error:e.message}}))
+      return
+    }
     const message=document.createElement('p')
     message.textContent=e.message
     container.prepend(message)

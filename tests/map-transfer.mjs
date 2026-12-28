@@ -13,6 +13,23 @@ assert.deepEqual(customModes('ra2',{tags:['navalwar','teamgame']}),[8])
 assert.deepEqual(customModes('yuri',{tags:['navalwar','teamgame']}),[8,9])
 assert.deepEqual(customModes('mental-omega',{tags:['standard']}),['Standard'])
 const profile={saves:{build:'test'}}
+// The room can fill before the host chooses an appropriate map.
+const catalog=db()
+for(const min of [1,4]){
+  const map=generate({size:112,climate:'SNOW',ore:5,light:1,terrain:2,players:8,seed:315+min})
+  await importMaps(catalog,'yuri',[new File([map.text.replace('MinPlayer=2','MinPlayer='+min)],'test'+min+'.map')])
+}
+const preset=await duelPreset('yuri',{...profile,mapStore:catalog})
+assert(!preset.select(preset.config.map,1).canStart)
+assert(!preset.select(preset.config.map,3).canStart)
+for(const min of [1,4]){
+  const [key]=[...preset.choices].find(([,item])=>item.custom && item.min===min)
+  for(let count=1;count<=8;count++){
+    const selected=preset.select(key,count)
+    assert.equal(selected.canStart,count>=min)
+    assert.equal(new Set(selected.campaign.players.map(p=>p.color)).size,count)
+  }
+}
 async function pair(guest,corrupt=false){
   const presets=await Promise.all([host,guest].map(mapStore=>duelPreset('yuri',{...profile,mapStore})))
   assert.equal(presets[0].config.build,presets[1].config.build)

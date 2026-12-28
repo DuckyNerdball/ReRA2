@@ -1,4 +1,4 @@
-import {maps,modes} from './battle-maps.mjs'
+import {maps,modes,playerPalette,colorNames,seatColors} from './battle-maps.mjs'
 
 // The directory handles membership and signaling only.
 const games={ra2:'Red Alert 2',yuri:'Yuri’s Revenge','mental-omega':'Mental Omega'}
@@ -65,7 +65,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
   const entry=group('entry')
   const lower=group('lower',feed,entry)
   const status=el('div','readline',profile?
-    t('Two players · Host selects the map · Vehicle movement and MCV deployment are synced.','双人对战 · 房主选择地图 · 目前同步车辆移动与基地车展开。'):
+    t('1–8 players · Host selects the map · Vehicle movement and MCV deployment are synced.','1–8 人 · 房主选择地图 · 目前同步车辆移动与基地车展开。'):
     unavailable||t('Rooms and ready checks only. Matches are not available yet.','仅可组房与准备，暂不能对战。'))
   const instrument=group('meter')
   const info=group('plate')
@@ -104,8 +104,8 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
     close.onclick=()=>dialog.close()
     updateName()
   }
-  function listings(rows,join) {
-    const signature=JSON.stringify(rows)
+  function listings(rows,join,discovery) {
+    const signature=JSON.stringify([rows,discovery])
     if(signature===last)return
     last=signature
     updateName()
@@ -119,6 +119,15 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       enter.disabled=full
       enter.dataset.full=String(full)
       list.append(group('listing',el('strong','',r.title),el('span','',r.count+' / '+r.capacity),enter))
+    }
+    if(!rows.length && discovery) {
+      const message=discovery==='checking'?t('Checking the local connection…','正在验证局域网直连…'):
+        discovery==='failed'?t('Local connection failed. Retrying automatically. Check that the VPN or TUN allows LAN traffic and mDNS.',
+          '局域网直连失败，正在自动重试。请检查 VPN 或 TUN 是否允许局域网流量和 mDNS。'):
+        t('Searching for local rooms… If you use a VPN or TUN, allow LAN traffic and mDNS.',
+          '正在搜索局域网房间… 如使用 VPN 或 TUN，请确保局域网流量和 mDNS 可用。')
+      list.append(el('div','empty',message))
+      return
     }
     if(!rows.length)list.append(el('div','empty',t('No rooms yet.','暂无房间。')))
     announce(rows.length?t('Games listed · ','当前房间数 · ')+rows.length:t('No rooms yet. Create a room to host a game.','暂无房间，可创建房间邀请其他玩家加入。'))
@@ -162,7 +171,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
           .then(async([{mapPreview},{mapAction}])=>img.src=mapPreview(await mapAction(profile.mapStore,id,scenario.custom)).toDataURL())
           .catch(()=>{img.alt=scenario.name})
       }else if(game==='mental-omega'){
-        import('./skirmish-ui.mjs').then(({omegaPreview})=>omegaPreview({id:scenario.map,capacity:2},undefined,profile.local))
+        import('./skirmish-ui.mjs').then(({omegaPreview})=>omegaPreview({id:scenario.map,capacity:Number(profile.catalog.maps[scenario.map].players)},undefined,profile.local))
           .then(canvas=>img.src=canvas.toDataURL()).catch(()=>{img.alt=scenario.name})
       }else img.src='./map-previews/'+game+'/'+scenario.map+'.png'
       instrument.replaceChildren(el('h2','',t('Battle','作战')),img)
@@ -179,7 +188,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
     if(scenario)head.append(el('span','',t('Side','国家')),el('span','',t('Color','颜色')))
     head.append(el('span','',t('Status','状态')))
     table.append(head)
-    const slots=Math.max(scenario?.players.length??0,players.length)
+    const slots=Math.max(scenario?preset.min:0,players.length)
     for(let i=0;i<slots;i++) {
       const p=players[i]
       if(!p){
@@ -194,14 +203,20 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
         // Fixed seat order matches duelPreset and lanTransport (host first).
         const mo=game==='mental-omega'
         const side=p.host?t('America','美国'):mo?t('Russia','苏俄'):t('Germany','德国')
+        const swatch=el('i'),color=seatColors[i]
+        swatch.style.background=playerPalette(mo)[color]
         row.append(group('nation',el('i',p.host?'us':mo?'ru':'de'),side),
-          group('swatch',el('i',p.host?(mo?'aqua':'blue'):'red'),p.host?(mo?t('Aqua','水蓝'):t('Blue','蓝色')):t('Red','红色')))
+          group('swatch',swatch,colorNames(mo,t)[color]))
       }
       row.append(el('span',p.ready?'ready':'waiting',p.ready?t('Ready','已准备'):t('Not ready','未准备')))
       table.append(row)
     }
     room.replaceChildren(table)
     if(scenario) {
+      if(!preset.canStart && !scenario.pendingMap) {
+        const range=preset.min===preset.max?preset.min:preset.min+'–'+preset.max
+        table.append(el('div','hint',t('Players required for this map · ','当前地图需要的人数 · ')+range))
+      }
       table.classList.add('fixed')
       const rules=group('rules')
       for(const [label,value] of [
@@ -414,7 +429,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     }
     const version=preset?{build:preset.config.build}:{}
     if (id) send('join',{...version,name:nickname,room:id})
-    else send('create',{...version,name:nickname,title:roomTitle.value.trim()||suggestion()})
+    else send('create',{...version,...(preset?{capacity:8}:{}),name:nickname,title:roomTitle.value.trim()||suggestion()})
   }
   function reconnect(auto) {
     if (room || pending) return
@@ -449,12 +464,12 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     name.disabled=roomTitle.disabled=address.disabled=pending
   }
   function showRoom(r) {
-    const selected=preset?.select(r.map??preset.config.map)
+    const selected=preset?.select(r.map??preset.config.map,r.count)
     const me=r.players.find(p=>p.me)
     const membership={room:r.id,revision:r.revision}
     const controls=[button(me.ready?t('Cancel ready','取消准备'):t('Ready up','准备'),
       ()=>send('ready',{...membership,ready:!me.ready}),'action')]
-    if(me.host && preset && r.build===preset.config.build && r.count===2 && r.players.every(p=>p.ready))
+    if(me.host && preset && r.build===preset.config.build && selected.canStart && r.players.every(p=>p.ready))
       controls.unshift(button(t('Start game','开始游戏'),()=>send('start',membership),'action start'))
     view.showRoom(r.title,[...r.players].sort((a,b)=>Number(b.host)-Number(a.host)),controls,selected,
       me.host?player=>send('transfer',{...membership,player}):null,
@@ -493,7 +508,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     }
     else {
       if(room)view.directory(buttons)
-      view.listings(data.rooms,join)
+      view.listings(data.rooms,join,cloud && data.discovery)
     }
     previous=state
     room=data.room

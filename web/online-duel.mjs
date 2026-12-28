@@ -1,4 +1,4 @@
-import {maps,modes} from './battle-maps.mjs'
+import {maps,modes,seatColors} from './battle-maps.mjs'
 import {onlineRoom} from './online-room.mjs'
 import {matchSession} from './match-session.mjs'
 import {lockstep} from './lockstep.mjs'
@@ -16,7 +16,7 @@ export async function duelPreset(game,profile) {
   if(!['ra2','yuri','mental-omega'].includes(game))throw Error('Unsupported game')
   const campaign={game,kind:'skirmish',map:0,mode:1,speed:4,credits:10000,units:10,
     shortGame:true,crates:false,superWeapons:false,redeploy:true,
-    players:[{country:0,color:2},{country:3,color:1,ai:1}]}
+    players:seatColors.map((color,i)=>i?{country:3,color,ai:1}:{country:0,color})}
   let identity=profile.saves.build
   if(game==='mental-omega'){
     if(!profile.omega)throw Error('Missing Ares extension')
@@ -32,30 +32,31 @@ export async function duelPreset(game,profile) {
   const rules=await hash([campaign,seeds])
   const catalog=game==='mental-omega'
     ? profile.catalog.maps.flatMap((m,id)=>m.modes.filter(mode=>mode!=='Tournament 2v2')
-      .map(mode=>({id,name:m.name,mode,capacity:Number(m.players)})))
+      .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-3',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-4',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])
   if(store){
     for(const row of await listMaps(store,game==='mental-omega'?'mo':game)){
-      if(row.min>2)continue
       for(const mode of customModes(game,row)){
         const {digest,path}=row
-        choices.set(await customKey(digest,mode),{id:digest,name:row.name||path,mode,custom:{path,digest}})
+        choices.set(await customKey(digest,mode),{id:digest,name:row.name||path,mode,min:row.min,capacity:row.max,custom:{path,digest}})
       }
     }
   }
-  function select(map) {
+  function select(map,count=2) {
     const item=choices.get(map)
     if(!/^[a-f0-9]{64}$/.test(map))throw Error('Invalid battle map')
     const selected=item?{...campaign,map:item.id,name:item.name,mode:item.mode}:
       {...campaign,map,pendingMap:true}
+    selected.players=campaign.players.slice(0,count)
+    const min=item?.min??2,max=item?.capacity??8
     if(item?.custom)selected.custom=item.custom
     if(game==='mental-omega' && /^(Co-Op|Challenge) /.test(item?.mode))selected.units=0
-    return {game,seeds,campaign:selected,choices,select,store,customKey,
+    return {game,seeds,campaign:selected,choices,select,store,customKey,min,max,canStart:!!item&&count>=min&&count<=max,
       config:{game,build,map,rules,mods:[],seed:seeds[1],first:1,delay:1}}
   }
   return select(await hash([build,campaign.map,campaign.mode]))
@@ -63,54 +64,65 @@ export async function duelPreset(game,profile) {
 
 export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onProgress,openPeer,transport=onlineRoom}) {
   const {game,seeds,config}=preset
-  let match,sync,transfer,closed=false
+  let match,sync,closed=false
+  const transfers=new Map()
   function close(reason) {
     if(closed)return
     closed=true
-    transfer?.close()
+    for(const transfer of transfers.values())transfer.close()
     match?.close()
     sync?.stop()
     client.close()
     onEnd(reason)
   }
-  const client=transport({...config,onlineOrigin,name,session,openPeer,capacity:2,
-    onEnd:close,onState:(state,seat)=>(transfer??match)?.state(state,seat),
-    receive:(bytes,seat)=>(transfer??match).receive(bytes,seat),
+  const client=transport({...config,onlineOrigin,name,session,openPeer,capacity:8,
+    onEnd:close,onState:(state,seat)=>(transfers.get(seat)??match)?.state(state,seat),
+    receive:(bytes,seat)=>(transfers.get(seat)??match).receive(bytes,seat),
     // No verified checkpoint for an in-progress simulation yet.
     checkpoint:()=>{
       if(sync)throw Error('No live state digest')
       return {frame:0,hash:config.rules}
     },
     onRoom(room) {
-      if(room.players.length>2)return close('room-mismatch')
-      const selected=preset.select(room.map)
+      const count=room.players.length
+      if(count<1||count>8)return close('room-mismatch')
+      const selected=preset.select(room.map,count)
       const {campaign}=selected
       onRoom(room,selected)
       if(room.op!=='start')return
-      if(!room.seat && campaign.pendingMap)return close('map-transfer')
+      if(!selected.canStart && (!room.seat||!campaign.pendingMap))return close('room-mismatch')
       const players=room.players.map(p=>p.name)
+      let updateLoad
       match=matchSession(room,{...selected.config,players},{
         send:client.send,apply:batch=>sync.apply(batch),onError:()=>close('sync-error'),
-        onStart:()=>onStart(campaign,signal=>{
+        onLoad:(seat,percent)=>updateLoad?.(seat,percent),
+        onStart:()=>onStart(campaign,(signal,progress)=>{
+          updateLoad=progress?.multiplayer(room.players.map(p=>p.displayName??p.name),room.seat,match.report)
           signal.throwIfAborted()
           signal.addEventListener('abort',()=>close('left'),{once:true})
-          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,seeds,signal,submit:match.submit,
+          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,count,seeds,signal,submit:match.submit,
             validTarget:(_,op,target)=>op==='deploy'?target===0:
               op==='move'&&Number.isInteger(target)&&target>=0&&target<512000&&target%1000<512})
           return sync
         })
       })
       if(campaign.custom || campaign.pendingMap){
-        // Hold the lockstep room/ready handshake until both snapshots agree.
-        transfer=transferMap({game,seat:room.seat,campaign,store:selected.store,send:client.send,
-          key:async(digest,mode)=>await selected.customKey(digest,mode)===room.map,
-          onError:close,onProgress,onDone(){
-            transfer=null
-            delete campaign.map
-            delete campaign.pendingMap
-            match.state('open',1-room.seat)
-          }})
-      }
+        // Each guest verifies the map on its own ordered host channel.
+        const peers=room.seat||count===1?[0]:players.slice(1).map((_,i)=>i+1)
+        for(const remote of peers) {
+          const snapshot={...campaign}
+          transfers.set(remote,transferMap({game,seat:room.seat,remote,count,campaign:snapshot,
+            store:selected.store,send:client.send,
+            key:async(digest,mode)=>await selected.customKey(digest,mode)===room.map,
+            onError:close,onProgress,onDone(){
+              transfers.delete(remote)
+              Object.assign(campaign,snapshot)
+              delete campaign.map
+              delete campaign.pendingMap
+              match.state('open',remote)
+            }}))
+        }
+      } else if(count===1)queueMicrotask(()=>match.state('open',0))
     }
   })
   return {ready:client.ready,selectMap:client.selectMap,start:client.start,close:()=>close('left')}

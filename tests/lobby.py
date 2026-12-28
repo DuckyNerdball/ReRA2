@@ -112,6 +112,32 @@ def duel(game):
     print(game, 'duel: build, start, private signaling, cleanup OK')
 
 
+def multiplayer(count):
+    store = lan.Directory()
+    build = 'c' * 64
+
+    def call(i, op='list', **fields):
+        return store.dispatch(dict(op=op, game='ra2', token=f'{i:032x}', **fields), '127.0.0.1')
+
+    room = call(0, 'create', name='P0', title='Test', capacity=8, build=build)['room']
+    for i in range(1, count):
+        room = call(i, 'join', name=f'P{i}', room=room['id'], build=build)['room']
+    rev = dict(room=room['id'], revision=room['revision'])
+    ids = [p['id'] for p in room['players']]
+    for i in range(count):
+        assert call(0, 'start', **rev)['error'] == 'stale'
+        call(i, 'ready', ready=True, **rev)
+    session = call(0, 'start', **rev)['room']['session']
+    for i in range(1, count):
+        call(0, 'signal', session=session, player=ids[i], sdp=f'offer{i}', **rev)
+    for i in range(1, count):
+        assert call(i)['room']['sdps'] == {ids[0]: f'offer{i}'}
+        assert call(i, 'signal', session=session, player=ids[-1], sdp='wrong', **rev)['error'] == 'stale'
+        call(i, 'signal', session=session, player=ids[0], sdp=f'answer{i}', **rev)
+    assert call(0)['room']['sdps'] == {ids[i]: f'answer{i}' for i in range(1, count)}
+    print(count, 'seats: readiness and private signaling OK')
+
+
 class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -181,6 +207,8 @@ def browser():
 
 if __name__ == '__main__':
     directory()
+    for count in range(1, 9):
+        multiplayer(count)
     for game in lan.GAMES:
         duel(game)
     if '--directory-only' not in sys.argv:

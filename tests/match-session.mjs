@@ -55,3 +55,48 @@ for(const mismatch of [true,false]){
   b.close()
 }
 console.log('agreement, mismatch, backpressure, pause, close OK')
+
+// The last seat holds the rest at the first tick. Progress, including a
+// complete-looking display, must never substitute for an actual input batch.
+for(const mode of ['lan','online'])for(let count=1;count<=8;count++){
+  const names=Array.from({length:count},(_,i)=>'seat'+i)
+  const start={...room,scope:{...room.scope,mode},players:names.map(name=>({name}))}
+  const messages=[],batches=[],values=names.map(()=>names.map(()=>0))
+  const peers=names.map((_,seat)=>matchSession({...start,seat},{...config,players:names},{
+    send(to,bytes){messages.push({seat,to,bytes});return true},
+    onLoad(i,value){values[seat][i]=value},
+    onStart(){},onError(e){throw e},apply:b=>batches.push(b)
+  }))
+  function deliver(){
+    while(messages.length){
+      const {seat,to,bytes}=messages.shift()
+      peers[to].receive(bytes,seat)
+    }
+  }
+  if(count===1)peers[0].state('open',0)
+  for(let i=1;i<count;i++){
+    peers[i].state('open',0)
+    peers[0].state('open',i)
+  }
+  deliver()
+  for(const [i,peer] of peers.entries()){
+    peer.report(21+i)
+    peer.report(5)
+  }
+  deliver()
+  for(const row of values)assert.deepEqual(row,names.map((_,i)=>21+i))
+  for(const peer of peers.slice(0,-1))assert(peer.submit(1,[]))
+  deliver()
+  assert.equal(batches.length,0)
+  for(const row of values)assert.deepEqual(row,names.map((_,i)=>i===count-1?21+i:100))
+  peers.at(-1).report(100)
+  deliver()
+  assert.equal(batches.length,0)
+  for(const row of values)assert.equal(row.at(-1),99)
+  assert(peers.at(-1).submit(1,[]))
+  deliver()
+  assert.equal(batches.length,count)
+  for(const row of values)assert(row.every(n=>n===100))
+  for(const peer of peers){assert.equal(peer.frame,2);peer.close()}
+}
+console.log('LAN / Internet, 1–8 seats, progress relay and first tick barrier OK')

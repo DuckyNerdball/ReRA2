@@ -1,5 +1,5 @@
 import {generate} from './random-map.mjs'
-import {maps,modes} from './battle-maps.mjs'
+import {maps,modes,playerPalette,colorNames,seatColors} from './battle-maps.mjs'
 import {skirmishRequest} from './skirmish.mjs'
 import {listMaps as localMaps,mapAction,customModes} from './maps.mjs'
 import {mapPreview} from './map-dialog.mjs'
@@ -49,10 +49,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local,librar
     t(['America','Korea','France','Germany','Great Britain','Libya','Iraq','Cuba','Russia','Yuri'],
     ['美国','韩国','法国','德国','英国','利比亚','伊拉克','古巴','苏联','尤里']).slice(0,yr?10:9)
   const flags=mo?['🇺🇸','🇪🇺','🌊','🇷🇺','★','🇨🇳','Ψ','♏','Ψ','◈','◈','◈']:['🇺🇸','🇰🇷','🇫🇷','🇩🇪','🇬🇧','🇱🇾','🇮🇶','🇨🇺','🇷🇺','Ψ']
-  const palette=mo?['#00a8a8','#ef170a','#00ffff','#20ee11','#b45be5','#ffd800','#0096ff','#ff8400']:
-    ['#f6cf48','#ff271a','#287ded','#31d955','#ff9535','#60e0e8','#bd78eb','#f595b8']
-  const names=mo?t(['Teal','Red','Aqua','Lime','Purple','Yellow','Blue','Orange'],['蓝绿','红','水蓝','亮绿','紫','黄','蓝','橙']):
-    t(['Gold','Red','Blue','Green','Orange','Cyan','Purple','Pink'],['金','红','蓝','绿','橙','青','紫','粉'])
+  const palette=playerPalette(mo),names=colorNames(mo,t)
   const random=t('Random','随机')
   const ai=[[2,t('Easy Enemy','简单电脑')],[1,t('Medium Enemy','普通电脑')],[0,t('Brutal Enemy','冷酷电脑')],[-1,t('None','无')]]
   const sidebar=el('aside','','rack')
@@ -118,7 +115,7 @@ export function openSkirmish(game,language,speed,start,omega,reason,local,librar
   const slots=Array.from({length:8},(_,i)=>{
     const row=el('div','','player')
     const side=select(t('Country','国家')+' '+(i+1),[[-1,random],...faction.entries()],i?(mo&&i===1?3:-1):0)
-    const color=select(t('Color','颜色')+' '+(i+1),[...names.entries()],[2,1,0,3,4,5,6,7][i])
+    const color=select(t('Color','颜色')+' '+(i+1),[...names.entries()],seatColors[i])
     const level=i?select(t('AI','电脑')+' '+i,ai,1):el('strong',t('[New Player]','[新玩家]'),'human')
     const flag=el('span','','flag')
     flag.setAttribute('aria-hidden','true')

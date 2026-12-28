@@ -189,7 +189,7 @@ export function parseMap(id,text,preview=false) {
   }
   const max=players('maxplayer',starts.length)
   const min=players('minplayer',2)
-  if (!(Number.isInteger(max) && Number.isInteger(min) && min>=1 && max>=Math.max(2,min) &&
+  if (!(Number.isInteger(max) && Number.isInteger(min) && min>=1 && max>=min &&
       max<=starts.length)) throw Error('人数与出生点不符')
   blocks(sections.get('isomappack5'),(2*w-1)*h*11+4)
   const tags=(basic.get('gamemode')||'standard').toLowerCase().split(',').map(tag=>tag.trim())
@@ -207,7 +207,7 @@ export function parseMap(id,text,preview=false) {
 
 export function checkPlayers(id,map,players) {
   extension(id)
-  if (players.length<Math.max(2,map.min) || players.length>map.max) throw Error('人数超限')
+  if (players.length<map.min || players.length>map.max) throw Error('人数超限')
   const taken=new Set()
   for (const {side,start} of players) {
     if (!['random','allies','soviet',...(id==='yuri'?['yuri']:id==='mo'?['epsilon','foehn']:[])].includes(side)) throw Error('阵营不兼容')
