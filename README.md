@@ -6,13 +6,13 @@ A static recompilation of Red Alert 2/Yuri's Revenge/Mental Omega to WASM.
 
 ### Browser
 
-[Play ReRA2 on GitHub Pages](https://maplerecompile.github.io/ReRA2/) in Chrome or Edge. Choose a game and start a campaign or skirmish. The browser downloads and caches compressed resources on demand. The first launch can take several minutes, especially for Mental Omega. The web build includes menu videos and skips campaign movies. Web and desktop saves belong to separate browser origins. Use **Saved games** to export and import them.
+Run [ReRA2](https://maplerecompile.github.io/ReRA2/) in browser. The browser downloads and caches compressed resources on demand. The first launch can take several minutes. Use **Saved games** to export and import game progress.
 
 ### Desktop
 
 1. Install Python 3.11 or newer and Chrome or Edge.
 2. Download [ReRA2-wasm.zip](https://github.com/MapleRecompile/ReRA2/releases/latest/download/ReRA2-wasm.zip) from [Releases](https://github.com/MapleRecompile/ReRA2/releases/latest) and extract the entire archive.
-3. On Windows, double-click `start.bat`. On macOS or Linux, run `sh start.sh` from the extracted folder. The script opens [the local launcher](http://127.0.0.1:8941/) in your default browser. If no tab opens, follow the link in Chrome or Edge. Keep the terminal open while playing.
+3. Double-click `start.bat` or run `sh start.sh` from the extracted folder. The script opens [the local launcher](http://127.0.0.1:8941/) in your default browser.
 4. Choose a game, click **Select installation folder** and select the folder containing that game's files.
 
 The extracted ZIP contains the following files and folders.
@@ -109,17 +109,6 @@ python3 -B tests/portable.py build/ReRA2-wasm.zip
 ```
 
 The build checks each module against [the expected SHA-256 hashes](generated/targets.json). Use `-j 2` to reduce parallelism. The player ZIP is written to `build/ReRA2-wasm.zip`. [GitHub Actions](.github/workflows/build.yml) tests the same ZIP on Linux and Windows before publishing it with a SHA-256 checksum on [Releases](https://github.com/MapleRecompile/ReRA2/releases).
-
-### GitHub Pages
-
-After building the desktop ZIP, run the following commands from the repository root with GitHub CLI, npm, unzip and shasum installed. Use an empty output directory.
-
-```sh
-bash tools/build_pages.sh
-python3 -m http.server 8080 --bind 127.0.0.1 --directory build/pages
-```
-
-Open [the local site](http://127.0.0.1:8080/). The build verifies the [resource archive](https://github.com/MapleRecompile/ReRA2/releases/tag/pages-content-1), checks each decoded file against the desktop manifest and enforces an 850 MiB limit. GitHub Actions deploys the static site after the desktop tests pass on main. The multiplayer services remain separate.
 
 ## Using RecompCore
 
