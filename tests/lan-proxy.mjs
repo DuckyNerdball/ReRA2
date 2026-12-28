@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 import {runChrome} from './rtc-chrome.mjs'
 const {Miniflare}=createRequire(import.meta.url)('miniflare')
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
-const files=Object.fromEntries(['lan-discovery','lan-duel','data-channel','lan-tabs'].map(name=>
+const files=Object.fromEntries(['lan-discovery','lan-duel','paired-host','data-channel','lan-tabs'].map(name=>
   ['/'+name+'.mjs',read('web/'+name+'.mjs')]))
 const mf=new Miniflare({
   cf:false,port:0,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
@@ -25,8 +25,10 @@ const mf=new Miniflare({
       return new Response(null,{status:404})
     }}`
 })
-async function check(native,tabs){
+async function check(native,tabs,paired){
   const {discover}=await import('./lan-discovery.mjs')
+  const ip='192.168.1.43'
+  let attempts=0
   const masked=crypto.randomUUID()+'.local'
   let nearby=0,answers=0
   window.WebSocket=class extends WebSocket {
@@ -39,7 +41,7 @@ async function check(native,tabs){
     send(data){
       const msg=JSON.parse(data)
       if(msg.op==='nearby')nearby++
-      if(data.includes('Test room')||data.includes('Alice'))throw Error('Cloud metadata')
+      if(data.includes(ip)||data.includes('Test room')||data.includes('Alice'))throw Error('Cloud metadata')
       super.send(data)
     }
   }
@@ -51,14 +53,25 @@ async function check(native,tabs){
       return {type,sdp:sdp.replace(/^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 /gm,'$1'+masked+' ')
         .replace(/^c=IN IP4 .+$/gm,'c=IN IP4 0.0.0.0')}
     }
+    addIceCandidate(value){
+      if(!value.candidate.includes(ip))throw Error('Unexpected manual address')
+      attempts++
+      return super.addIceCandidate({...value,candidate:value.candidate.replace(ip,'127.0.0.1')})
+    }
     setRemoteDescription({sdp,type}){
+      if(paired){
+        // Drop mDNS, remap the trusted IPv4 onto the isolated loopback.
+        sdp=sdp.split('\r\n').filter(l=>!l.includes(masked)&&l!=='a=end-of-candidates').join('\r\n')
+        return super.setRemoteDescription({type,sdp:sdp.replaceAll(ip,'127.0.0.1')})
+      }
       const candidates=sdp.split('\r\n').filter(l=>l.startsWith('a=candidate:'))
       if(!candidates.length||candidates.some(l=>!l.includes(' '+masked+' ')))throw Error('Non-mDNS probe')
       return super.setRemoteDescription({type,sdp:sdp.replaceAll(masked,'127.0.0.1')})
     }
   }
   const build='a'.repeat(64)
-  const a=await discover('yuri',build),b=await discover('yuri',build)
+  const a=await discover('yuri',build)
+  let b=await discover('yuri',build,null,paired?ip:undefined,paired),again=false
   try {
     const {room}=await a.post('create',{name:'Alice',title:'Test room',build})
     if((await b.post('list')).rooms.length)throw Error('Unverified room')
@@ -70,7 +83,16 @@ async function check(native,tabs){
       if((!tabs&&!nearby)||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
       const join=await b.post('join',{room:row.id,name:'Bob',build})
       if(join.room?.count!==2||(await a.post('list')).room.players[1]?.name!=='Bob')throw Error('Join')
-      return {nearby,answers,native,tabs,joined:true}
+      if(paired&&!again){
+        if(!join.paired)throw Error('No pairing')
+        await b.post('leave',{})
+        b.close()
+        again=true
+        b=await discover('yuri',build)
+        continue
+      }
+      if(paired&&(!attempts||!row.paired||b.hostIP!==ip))throw Error('No automatic LAN retry')
+      return {nearby,answers,native,tabs,joined:true,attempts}
     }
     throw Error('No verified room after '+nearby+' requests, '+answers+' answers')
   } finally {a.close();b.close()}
@@ -78,5 +100,5 @@ async function check(native,tabs){
 const native=process.argv.includes('--native')
 const tabs=process.argv.includes('--tabs')
 process.env.TEST_RTC_LOOPBACK=native||tabs?'0':'1'
-try {console.log(await runChrome('('+check+')('+native+','+tabs+')',(await mf.ready).href))}
+try {console.log(await runChrome('('+check+')('+native+','+tabs+','+process.argv.includes('--paired')+')',(await mf.ready).href))}
 finally {await mf.dispose()}

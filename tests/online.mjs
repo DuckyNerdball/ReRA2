@@ -4,14 +4,20 @@ import {readFileSync} from 'node:fs'
 const {Miniflare,Response}=createRequire(import.meta.url)('miniflare')
 const calls=[]
 let gate,invalid=false
+async function issued(n){
+  for(let i=0;i<100&&calls.length<n;i++)await new Promise(r=>setTimeout(r,10))
+  assert.equal(calls.length,n)
+}
 const mf=new Miniflare({
-  bindings:{TURN_KEY_ID:'mock',TURN_KEY_API_TOKEN:'test'},
+  bindings:{TURN_ACCOUNT_ID:'c'.repeat(32),TURN_ANALYTICS_TOKEN:'read',TURN_KEY_ID:'mock',TURN_KEY_API_TOKEN:'test'},
   async outboundService(req) {
+    if(req.url==='https://api.cloudflare.com/client/v4/graphql')
+      return Response.json({data:{viewer:{accounts:[{turn:[],sfu:[]}]}}})
     const id=calls.push([req.url,req.method,req.headers.get('Authorization'),await req.json()])
     await gate
     return Response.json({iceServers:[
       {urls:'stun:example.test'},
-      {urls:['stun:example.test','turn:example.test','turns:example.test'],
+      {urls:['stun:example.test','turn:turn.cloudflare.com:53?transport=udp','turn:example.test','turns:example.test'],
         username:'user'+id,credential:invalid && id%2?'':'password'+id,extra:'ignored'}
     ]})
   },
@@ -37,11 +43,11 @@ const mf=new Miniflare({
     }
   `,
   compatibilityDate:'2025-09-01',host:'127.0.0.1',
-  durableObjects:{DIRECTORY:'Directory',ROOM:'TestRoom'}
+  durableObjects:{DIRECTORY:'Directory',ROOM:'TestRoom',TURN_BUDGET:'TurnBudget'}
 })
 const origin='https://online.test',build='b'.repeat(64),map='a'.repeat(64)
 const path=origin+'/online/v1/ra2/'+build+'/'
-const request=(action,base=path)=>mf.dispatchFetch(base+action,{headers:{Origin:origin,Upgrade:'websocket'}})
+const request=(action,base=path)=>mf.dispatchFetch(base+action,{headers:{Origin:origin,Upgrade:'websocket','CF-Connecting-IP':'192.0.2.1'}})
 const rooms=async(base=path)=>(await (await mf.dispatchFetch(base+'list',{headers:{Origin:origin}})).json()).rooms
 async function list(count) {
   for (let i=0;i<50;i++) {
@@ -165,7 +171,7 @@ try {
   release()
   const [host,guest]=await both('relay')
   await a.next('done')
-  const expected={op:'relay',session,revision,generation:1,ttl:3600}
+  const expected={op:'relay',session,revision,generation:1,ttl:600}
   for (const [msg,seat] of [[host,1],[guest,0]]) {
     const {iceServers,...info}=msg
     assert.deepEqual(info,{...expected,seat})
@@ -176,7 +182,7 @@ try {
   assert.equal(calls.length,2)
   for (const call of calls) assert.deepEqual(call,[
     'https://rtc.live.cloudflare.com/v1/turn/keys/mock/credentials/generate-ice-servers',
-    'POST','Bearer test',{ttl:3600}])
+    'POST','Bearer test',{ttl:600}])
   a.send('relay',relay)
   await a.next('error')
   a.send('offer',{...offer,revision,generation:1})
@@ -200,6 +206,7 @@ try {
   gate=new Promise(resolve=>{release=resolve})
   a.send('advance')
   a.send('relay',{...relay,generation:3,reason:'timeout'})
+  await issued(6)
   a.send('offer',{...offer,revision,generation:4})
   await c.next('offer')
   release()
@@ -219,6 +226,7 @@ try {
   gate=new Promise(resolve=>{release=resolve})
   a.send('advance')
   a.send('relay',{...relay,generation:5})
+  await issued(10)
   a.send('expire')
   await a.next('expired')
   release()

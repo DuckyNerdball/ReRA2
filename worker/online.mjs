@@ -65,7 +65,7 @@ function keys(obj,...fields) {
   check(Object.keys(obj).length===fields.length && fields.every(k=>Object.hasOwn(obj,k)))
 }
 
-const relayTTL=3600
+const relayTTL=600
 const relayCooldown=60000
 async function issueTurn({TURN_KEY_ID:id,TURN_KEY_API_TOKEN:token},signal) {
   check(id && token)
@@ -78,13 +78,138 @@ async function issueTurn({TURN_KEY_ID:id,TURN_KEY_API_TOKEN:token},signal) {
   const {iceServers}=await response.json()
   const servers=[]
   for (const {urls,username,credential} of iceServers) {
-    const turn=[].concat(urls).filter(url=>typeof url==='string' && /^turns?:/.test(url))
+    const turn=[].concat(urls).filter(url=>typeof url==='string' && /^turns?:/.test(url) && !/:53(?:\?|$)/.test(url))
     if (!turn.length) continue
     check(typeof username==='string' && username && typeof credential==='string' && credential)
     servers.push({urls:turn,username,credential})
   }
   check(servers.length)
   return servers
+}
+
+// One account-wide gate shared by all games, builds, rooms and generations.
+// A trailing 31 days covers any monthly billing start (including a partial
+// month). Reported usage is sampled and can lag. This is not a billing cap.
+const usageInterval=300000
+const usageWindow=31*86400000
+const maxEgress=800_000_000_000
+const quota=env=>env.TURN_BUDGET.get(env.TURN_BUDGET.idFromName('account'))
+async function usage(env,now){
+  const {TURN_ANALYTICS_TOKEN:token,TURN_ACCOUNT_ID:id}=env
+  check(token&&/^[a-f0-9]{32}$/.test(id))
+  const filter='limit:1,filter:{datetime_geq:$from,datetime_lt:$until}'
+  const query=`query Usage($id:String!,$from:Time!,$until:Time!){
+    viewer{accounts(filter:{accountTag:$id}){
+      turn:callsTurnUsageAdaptiveGroups(${filter}){sum{egressBytes}}
+      sfu:callsUsageAdaptiveGroups(${filter}){sum{egressBytes}}
+    }}
+  }`
+  const variables={id,from:new Date(now-usageWindow).toISOString(),until:new Date(now).toISOString()}
+  const response=await fetch('https://api.cloudflare.com/client/v4/graphql',{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    signal:AbortSignal.timeout(4500),redirect:'manual',body:JSON.stringify({query,variables})
+  })
+  check(response.ok)
+  const {data,errors}=await response.json()
+  const rows=data?.viewer?.accounts
+  check((errors==null||Array.isArray(errors)&&!errors.length)&&rows?.length===1)
+  function total(groups){
+    check(Array.isArray(groups)&&groups.length<=1)
+    if(!groups.length)return 0
+    const bytes=groups[0]?.sum?.egressBytes
+    check(Number.isSafeInteger(bytes)&&bytes>=0)
+    return bytes
+  }
+  return total(rows[0].turn)+total(rows[0].sfu)
+}
+
+export class TurnBudget {
+  constructor(ctx,env){
+    this.storage=ctx.storage
+    this.env=env
+    this.pending=Promise.resolve()
+  }
+  // Serialize check and reservation even when two different rooms need TURN
+  // at once. Never persist credential passwords or client IP addresses.
+  run(fn){
+    const result=this.pending.then(fn)
+    this.pending=result.catch(()=>{})
+    return result
+  }
+  async refresh(force=false){
+    const now=Date.now()
+    const state=await this.storage.get('budget')??{leases:[]}
+    state.leases=state.leases.filter(l=>l.until>now)
+    if(force||!state.checked||now-state.checked>=usageInterval||state.checked>now){
+      state.checked=now
+      try{state.bytes=await usage(this.env,now)}
+      catch{
+        state.bytes=null
+        console.warn('TURN analytics unavailable, credentials paused')
+      }
+    }
+    return state
+  }
+  async save(state){
+    await this.storage.put('budget',state)
+    if(state.leases.length)await this.storage.setAlarm(Math.max(Date.now()+1000,state.checked+usageInterval))
+  }
+  async revoke(state){
+    const {TURN_KEY_ID:id,TURN_KEY_API_TOKEN:token}=this.env
+    for(const lease of state.leases){
+      if(!lease.users?.length)continue
+      const failed=[]
+      await Promise.all(lease.users.map(async name=>{
+        try{
+          const url='https://rtc.live.cloudflare.com/v1/turn/keys/'+encodeURIComponent(id)+'/credentials/'+encodeURIComponent(name)+'/revoke'
+          const response=await fetch(url,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(3000),
+            headers:{Authorization:'Bearer '+token}})
+          if(!response.ok)failed.push(name)
+        }catch{failed.push(name)}
+      }))
+      lease.users=failed
+    }
+    await this.save(state)
+  }
+  alarm(){
+    return this.run(async()=>{
+      const state=await this.refresh(true)
+      await this.save(state)
+      if(state.bytes>=maxEgress)await this.revoke(state)
+    })
+  }
+  fetch(req){
+    return this.run(async()=>{
+      const {source,lease,users}=await req.json()
+      const state=await this.refresh()
+      if(lease){
+        const found=state.leases.find(l=>l.id===lease)
+        if(!found||found.users)return error(403)
+        found.users=[...new Set(users)]
+        found.until=Date.now()+relayTTL*1000
+      }
+      await this.save(state)
+      if(state.bytes===null)return error(503)
+      if(state.bytes>=maxEgress){
+        if(state.leases.some(l=>l.users?.length))await this.revoke(state)
+        return error(409)
+      }
+      if(lease)return error(204)
+      // Cover the largest room (seven host links), plus renewal overlap.
+      if(!source||state.leases.length>=20||state.leases.filter(l=>l.source===source).length>=14)return error(429)
+      const id=crypto.randomUUID()
+      state.leases.push({id,source,until:Date.now()+(relayTTL+15)*1000})
+      await this.save(state)
+      return Response.json({id})
+    })
+  }
+}
+async function budget(env,body){
+  check(env.TURN_KEY_ID&&env.TURN_KEY_API_TOKEN&&env.TURN_ANALYTICS_TOKEN&&env.TURN_ACCOUNT_ID)
+  const result=await quota(env).fetch('https://internal/turn',{method:'POST',body:JSON.stringify(body)})
+  if(result.status===409)throw Error('relay-budget')
+  check(result.ok)
+  return result
 }
 
 export class Room {
@@ -106,7 +231,7 @@ export class Room {
       return error(404)
 
     const [client,ws]=Object.values(new WebSocketPair())
-    const player={ws,expires:Date.now()+ttl,budget:80,reset:Date.now()+10000}
+    const player={ws,source:req.headers.get('CF-Connecting-IP'),expires:Date.now()+ttl,budget:80,reset:Date.now()+10000}
     ws.accept()
     player.timer=setInterval(()=>{
       if (Date.now()>=player.expires) this.leave(player)
@@ -175,10 +300,10 @@ export class Room {
     const current=()=>this.started && this.revision===revision &&
       this.members[0]===host && this.members[to]===guest && guest.generation===generation &&
       [host,guest].every(p=>p.expires>Date.now() && p.ws.readyState===1)
-    const fail=()=>{
+    const fail=reason=>{
       if (!current()) return
       // Notify both endpoints before either can tear down the room.
-      const message={op:'relay-error',...reply}
+      const message={op:'relay-error',...reply,reason}
       guest.ws.send(JSON.stringify({...message,seat:0}))
       host.ws.send(JSON.stringify(message))
     }
@@ -187,15 +312,22 @@ export class Room {
     guest.nextRelay=Date.now()+relayCooldown
     guest.issuing=true
     try {
-      const signal=AbortSignal.timeout(10000)
+      check(host.source)
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(host.source))
+      const source=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')
+      const {id:lease}=await (await budget(this.env,{source})).json()
+      check(lease&&current())
+      const signal=AbortSignal.timeout(6000)
       const [a,b]=await Promise.allSettled([issueTurn(this.env,signal),issueTurn(this.env,signal)])
       if (!current()) return
       if (a.status!=='fulfilled' || b.status!=='fulfilled') return fail()
+      await budget(this.env,{lease,users:[...a.value,...b.value].map(s=>s.username)})
+      if(!current())return
       guest.relayGeneration=reply.generation
       const message={op:'relay',...reply,ttl:relayTTL}
       guest.ws.send(JSON.stringify({...message,seat:0,iceServers:b.value}))
       host.ws.send(JSON.stringify({...message,iceServers:a.value}))
-    } catch { fail() }
+    } catch(e) { fail(e.message==='relay-budget'?'budget':undefined) }
     finally { guest.issuing=false }
   }
   handle(p,m,creator) {

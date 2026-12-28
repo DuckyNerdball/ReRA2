@@ -3,13 +3,15 @@ import {createLink} from './data-channel.mjs'
 
 // One pair per started room. Only the host requests replacement credentials.
 // The caller owns membership, signaling availability and the frame checkpoint.
-export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,onState=()=>{},
+export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,pairing,onState=()=>{},
   timeout=12000,grace=5000,openPeer=config=>new RTCPeerConnection(config)}) {
   const {mode,session,revision}=scope
   if (mode!=='online' || ![local,seat].every(i=>Number.isInteger(i)&&i>=0&&i<8) ||
       (local===0)===(seat===0) || !session || !Number.isSafeInteger(revision) ||
       !(timeout>0 && grace>0)) throw Error('invalid online pair')
   const host=local===0
+  const proofScope=['internet',session,revision,host?seat:local]
+  const stun={iceTransportPolicy:'all',iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]}
   let current,closed=false,state='connecting',queue=Promise.resolve()
   function notify(next) {
     if(state===next)return
@@ -19,6 +21,7 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
   function stop(p) {
     clearTimeout(p.timer)
     clearTimeout(p.renew)
+    clearTimeout(p.probe)
     p.peer.onicecandidate=p.peer.oniceconnectionstatechange=null
     p.link.close()
   }
@@ -36,13 +39,17 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
   }
   function fallback(p,reason) {
     if(!live(p)||p.pending)return
+    if(p.localOnly&&!p.opened&&host&&p.described)return startStun(p)
     if(p.relay && reason!=='renew')return close('relay-failed')
     if(!eligible())return close('signaling-lost')
     if(!p.described && host)return close('description-failed')
     p.pending=true
+    clearTimeout(p.probe)
     clearTimeout(p.timer)
     p.timer=setTimeout(()=>{if(live(p))close('relay-timeout')},timeout*2)
-    notify('paused')
+    // A renewal reuses the live ordered channel. Do not discard in-flight frames.
+    p.renewing=reason==='renew'
+    if(!p.renewing)notify('paused')
     if(host) {
       try { transmit(p,'relay',{reason}) } catch { close('signaling-lost') }
     }
@@ -50,6 +57,7 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
   function transition(p,next) {
     if(!live(p)||p.pending)return
     if(next==='open'||next==='waiting') {
+      clearTimeout(p.probe)
       p.opened??=performance.now()
       clearTimeout(p.timer)
       if(!p.checkpoint)return notify(next)
@@ -68,7 +76,7 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
       p.timer=setTimeout(()=>fallback(p,'timeout'),grace)
       notify('paused')
     } else if(next==='closed') {
-      if(p.failed || p.peer.iceConnectionState==='failed')fallback(p,'failed')
+      if((p.localOnly&&!p.opened) || p.failed || p.peer.iceConnectionState==='failed')fallback(p,'failed')
       else if(!host && eligible()) {
         // A replacement may close SCTP before its offer reaches this peer.
         clearTimeout(p.timer)
@@ -77,26 +85,63 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
       } else close('closed')
     }
   }
-  async function describe(p) {
-    await p.peer.setLocalDescription()
+  // ICE restart preserves the SCTP association and its reliable stream.
+  function restart(p,config,generation){
+    clearTimeout(p.probe)
+    p.peer.setConfiguration(config)
+    p.localOnly=false
+    p.generation=generation
+    p.described=false
+    p.buffer=[]
+  }
+  function startStun(p){
+    if(!live(p)||!p.localOnly||p.opened||p.pending)return
+    queue=queue.then(async()=>{
+      if(!live(p)||!p.localOnly||p.opened||p.pending)return
+      if(p.failed||p.link.state==='closed'||p.remoteSet===undefined)return begin(p.generation+1)
+      restart(p,stun,p.generation+1)
+      await describe(p,true)
+    }).catch(()=>close('description-failed'))
+  }
+  async function describe(p,restarting=false) {
+    await p.peer.setLocalDescription(restarting?await p.peer.createOffer({iceRestart:true}):undefined)
+    // Include host ports in the signed offer. Late candidates still trickle.
+    if(host&&p.localOnly){
+      const until=performance.now()+600
+      while(live(p)&&p.peer.iceGatheringState!=='complete'&&performance.now()<until)
+        await new Promise(resolve=>setTimeout(resolve,25))
+    }
     if(!live(p)||p.pending)return
     const {type,sdp}=p.peer.localDescription
+    const value=host&&p.localOnly?await pairing.signHost(proofScope,sdp):sdp
+    if(!live(p)||p.pending)return
     p.described=true
-    transmit(p,type,{value:sdp})
+    transmit(p,type,{value})
     for(const value of p.buffer)transmit(p,'ice',{value})
     p.buffer=[]
   }
   async function begin(generation,servers,ttl) {
     const old=current
     const relay=!!servers
-    const config=relay?{iceTransportPolicy:'relay',iceServers:servers}:
-      {iceTransportPolicy:'all',iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]}
+    const localOnly=!!pairing&&!relay&&generation===0
+    const config=relay?{iceTransportPolicy:'relay',iceServers:servers}:localOnly?{iceServers:[]}:stun
+    if(relay&&old?.relay&&old.opened){
+      restart(old,config,generation)
+      old.pending=old.renewing=false
+      clearTimeout(old.timer)
+      if(host){
+        old.renew=setTimeout(()=>fallback(old,'renew'),(ttl-60)*1000)
+        await describe(old,true)
+        old.timer=setTimeout(()=>close('relay-timeout'),timeout)
+      }
+      return
+    }
     const peer=openPeer(config)
-    const p={peer,generation,relay,buffer:[],start:performance.now(),checkpoint:relay}
+    const p={peer,generation,relay,localOnly,buffer:[],start:performance.now(),checkpoint:relay}
     current=p
     if(old)stop(old)
     p.link=createLink(peer,{session,seat,generation},(bytes,from)=>{
-      if(!live(p)||p.pending)return
+      if(!live(p)||(p.pending&&!p.renewing))return
       if(!p.checkpoint)return receive(bytes,from)
       if(bytes.length!==p.expected?.length||bytes.some((v,i)=>p.expected[i]!==v))
         return close('checkpoint-mismatch')
@@ -127,7 +172,7 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
     if(closed || m.session!==session || m.revision!==revision || m.seat!==seat)return false
     if(m.op==='relay' || m.op==='relay-error') {
       if(m.generation!==p.generation+1 || (host&&!p.pending))return false
-      if(m.op==='relay-error'|| !eligible())return close('relay-denied')
+      if(m.op==='relay-error'|| !eligible())return close(m.reason==='budget'?'relay-budget':'relay-denied')
       if(!Number.isInteger(m.ttl)||m.ttl<120||m.ttl>86400||
         !Array.isArray(m.iceServers)||!m.iceServers.length||
         !m.iceServers.every(s=>s.username&&s.credential&&[s.urls].flat().length &&
@@ -136,11 +181,29 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
       await begin(m.generation,m.iceServers,m.ttl)
       return true
     }
-    if(p.pending||!p.link.accepts(m))return false
-    if(m.op==='ice' && p.peer.remoteDescription)await p.peer.addIceCandidate(m.value)
-    else if(m.op===(host?'answer':'offer')&&!p.peer.remoteDescription) {
+    if(!host&&p.localOnly&&m.op==='offer'&&m.generation===p.generation+1){
+      if(p.pending||p.failed||p.link.state==='closed'||p.remoteSet===undefined){
+        await begin(m.generation)
+        return accept(m)
+      }
+      restart(p,stun,m.generation)
+    }
+    if(p.pending)return false
+    if(m.generation!==p.generation)return false
+    if(m.op==='ice'&&p.remoteSet===p.generation)await p.peer.addIceCandidate(m.value)
+    else if(m.op===(host?'answer':'offer')&&p.remoteSet!==p.generation) {
       await p.peer.setRemoteDescription({type:m.op,sdp:m.value})
+      p.remoteSet=p.generation
       if(!host)await describe(p)
+      if(p.relay&&p.opened)clearTimeout(p.timer)
+      if(p.localOnly&&!p.opened){
+        if(host)p.probe=setTimeout(()=>startStun(p),2400)
+        else {
+          const ip=await pairing.pairedIP(proofScope,m.value)
+          if(ip&&live(p)&&!p.opened)p.probe=setTimeout(()=>pairing.tryPaired(p.peer,m.value,ip,
+            ()=>live(p)&&!p.opened&&p.localOnly&&!p.pending),800)
+        }
+      }
     } else return false
     return true
   }

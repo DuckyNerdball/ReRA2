@@ -12,9 +12,17 @@ class_name = "Directory"
 name = "ROOM"
 class_name = "Room"
 
+[[durable_objects.bindings]]
+name = "TURN_BUDGET"
+class_name = "TurnBudget"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Directory", "Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["TurnBudget"]
 
 [vars]
 ONLINE_ORIGINS = "http://127.0.0.1:8940,http://localhost:8940,http://127.0.0.1:8941,http://localhost:8941,http://127.0.0.1:8943,https://maplerecompile.github.io"

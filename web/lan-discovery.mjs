@@ -1,5 +1,7 @@
 import {localSDP,remoteLAN,lanPeer,gatherLAN} from './lan-duel.mjs'
 
+import {hostKey,rememberHost,pairedIP,signHost,tryPaired} from './paired-host.mjs'
+
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const valid=(s,n)=>typeof s==='string' && s.length>0 && s.length<=n
 const id=()=>crypto.randomUUID()
@@ -8,7 +10,7 @@ const missing={error:'missing'}
 // The Worker handles anonymous IDs and SDP. Roster RPCs and the separate
 // game channel negotiation travel over the verified direct connection.
 const worker='https://rera2-lan-discovery.xingbizhou.workers.dev'
-export async function discover(game,build,signal,hostIP) {
+export async function discover(game,build,signal,hostIP,remember=false) {
   const localPreview=location.protocol==='http:' && location.port!=='8940'
   const url=new URL('/lan/v1/'+game+'/'+build,localPreview?location.href:worker)
   url.protocol=url.protocol==='https:'?'wss:':'ws:'
@@ -47,10 +49,16 @@ export async function discover(game,build,signal,hostIP) {
       else dc.send(data)
     }
     const timeout=setTimeout(drop,ticket?9000:18000)
-    let retry
+    let retry,pairedTimer
     let pending,replyTimer,verified=false
     const link={pc,port,drop,remote,ticket,stun,
-      answered(){
+      answered(sdp){
+        if(link.ip && !hostIP && !verified)pairedTimer=setTimeout(()=>{
+          const active=()=>links.has(link)&&!verified&&dc.readyState!=='open'
+          if(!active())return
+          link.usedIP=link.ip
+          void tryPaired(pc,sdp,link.ip,active)
+        },800)
         if(links.has(link)&&!ticket&&!stun&&!hostIP&&allowStun&&!verified)retry=setTimeout(drop,3500)
       },
       request(op,fields) {
@@ -67,6 +75,7 @@ export async function discover(game,build,signal,hostIP) {
       if(!links.delete(link))return
       clearTimeout(timeout)
       clearTimeout(retry)
+      clearTimeout(pairedTimer)
       if(link.summary&&visible.get(link.summary.id)===link)visible.delete(link.summary.id)
       if(probing===link) {
         failed=ids.includes(remote)
@@ -95,13 +104,13 @@ export async function discover(game,build,signal,hostIP) {
     }
     dc.addEventListener('close',drop)
     dc.onmessageerror=drop
-    const hello=()=>write({op:'hello',build,room:ticket??remote})
+    const hello=()=>write({op:'hello',build,pair:!!(hostIP&&remember),room:ticket??remote})
     if(pc){
       dc.onerror=drop
       pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')drop()}
       if(!host)dc.onopen=hello
     }else if(!host)hello()
-    dc.onmessage=({data,ports})=>{
+    dc.onmessage=async({data,ports})=>{
       if(!links.has(link))return
       if(port && !host && verified && joined===link && ports.length===1 && data?.session && data.player){
         gamePorts.set(data.session+'/'+data.player,ports[0])
@@ -114,13 +123,16 @@ export async function discover(game,build,signal,hostIP) {
           if(m.op!=='hello'||m.build!==build||m.room!==(ticket??(host?self:remote)))return drop()
           if(host) {
             if(!hosting||hosting.session)return drop()
-            write({...m,summary:summary()})
+            const key=m.pair===true&&!stun&&!port?await hostKey():undefined
+            if(!links.has(link)||!hosting||hosting.session)return drop()
+            write({...m,summary:summary(),key})
           } else {
             const s=m.summary
             // A cross-egress probe learns the room ID only through this channel.
             if(!valid(s.id,36)||(!ticket&&s.id!==remote)||visible.has(s.id))return drop()
             if(!valid(s.title,72)||!valid(s.host,40))return drop()
-            link.summary={...s,stun}
+            link.key=m.key
+            link.summary={...s,stun,paired:!!link.ip&&!hostIP}
             visible.set(s.id,link)
             if(ticket)nearby=null
             else probing=null
@@ -146,7 +158,11 @@ export async function discover(game,build,signal,hostIP) {
     try {
       const {pc,remote,ticket,stun}=link
       if(offer)await pc.setRemoteDescription({type:'offer',sdp:localSDP(offer,!!ticket,stun)})
-      const sdp=await gatherLAN(pc,()=>links.has(link),!!ticket,stun)
+      let sdp=await gatherLAN(pc,()=>links.has(link),!!ticket,stun)
+      if(!stun){
+        if(offer)sdp=await signHost(['lan',offer],sdp)
+        else link.offer=sdp
+      }
       if(links.has(link))send({op:offer?'answer':'offer',id:remote,sdp,stun:stun||undefined})
     } catch {link.drop()}
   }
@@ -189,7 +205,7 @@ export async function discover(game,build,signal,hostIP) {
       }
     } catch { tabs=null } // Unsupported or disabled: keep normal LAN discovery.
   }
-  ws.onmessage=({data})=>{
+  ws.onmessage=async({data})=>{
     const m=JSON.parse(data)
     if(closed)return
     if(m.op==='hello') {
@@ -212,7 +228,10 @@ export async function discover(game,build,signal,hostIP) {
       const l=nearby?.remote===m.id?nearby:probing
       if(l?.remote!==m.id||!l.pc||l.stun!==(m.stun===true))return
       try {
-        l.pc.setRemoteDescription({type:'answer',sdp:remoteLAN(m.sdp,!!l.ticket,l.stun,hostIP)}).then(l.answered,l.drop)
+        l.ip=hostIP||(!l.stun&&await pairedIP(['lan',l.offer],m.sdp))
+        if(!links.has(l))return
+        await l.pc.setRemoteDescription({type:'answer',sdp:remoteLAN(m.sdp,!!l.ticket,l.stun,hostIP)})
+        l.answered(m.sdp)
       } catch {l.drop()}
     }
   }
@@ -331,6 +350,7 @@ export async function discover(game,build,signal,hostIP) {
       const data=await link.request(op,f)
       if(data.room){
         joined=link
+        if(hostIP&&remember)data.paired=await rememberHost(link.key,hostIP)
         if(link.ticket||hostIP||!allowStun)data.room.stunPeers=[]
       }
       return data
@@ -356,5 +376,5 @@ export async function discover(game,build,signal,hostIP) {
     // The fallback runs independently so it never blocks a same-egress room.
     if(mdns&&!hosting&&!joined&&!visible.size&&!nearby&&(!ids.length||failed))send({op:'nearby'})
   },3000)
-  return {post,close,takePort,hostIP,allowStun}
+  return {post,close,takePort,get hostIP(){return hostIP||joined?.usedIP},allowStun}
 }

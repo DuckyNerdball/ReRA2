@@ -1,4 +1,5 @@
 import {runChrome} from './rtc-chrome.mjs'
+import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 
 // Runs in an isolated blank Chrome tab. Exchange descriptions in memory.
@@ -133,4 +134,9 @@ async function moduleURL(name) {
 const args=await Promise.all(['data-channel','protocol'].map(moduleURL))
 const online=await readFile(new URL('../web/online-link.mjs',import.meta.url),'utf8')
 args.push('data:text/javascript;base64,'+Buffer.from(online.replace('./data-channel.mjs',args[0]).replace('./protocol.mjs',args[1])).toString('base64'))
-console.log(await runChrome('('+replay+')(...'+JSON.stringify(args)+')'))
+const page=process.env.TEST_RTC_LOOPBACK==='1'?createServer((_,res)=>res.end('<title>RTC</title>')):null
+if(page)await new Promise(resolve=>page.listen(0,'127.0.0.1',resolve))
+try{
+  const url=page?'http://127.0.0.1:'+page.address().port+'/':undefined
+  console.log(await runChrome('('+replay+')(...'+JSON.stringify(args)+')',url))
+}finally{page?.close()}

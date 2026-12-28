@@ -9,7 +9,10 @@ const checkpoint=()=>({frame:77,hash:'a'.repeat(64)})
 const iceServers=[{urls:['turn:turn.cloudflare.com:3478?transport=udp'],username:'test',credential:'example'}]
 const relay={op:'relay',session:scope.session,revision:1,seat:1,generation:1,ttl:3600,iceServers}
 class Peer extends EventTarget {
-  constructor(config) { super();this.config=config }
+  constructor(config) { super();this.config=config;this.iceGatheringState='complete' }
+  setConfiguration(config){this.config=config}
+  async createOffer(opts){assert(opts.iceRestart);return {type:'offer',sdp:'test'}}
+  async setRemoteDescription(sdp){this.remoteDescription=sdp}
   createDataChannel() {
     this.channel={readyState:'connecting',bufferedAmount:0,close(){},send:bytes=>{this.last=bytes}}
     return this.channel
@@ -72,6 +75,39 @@ for(const mismatch of [false,true]) {
   link.close()
 }
 other.link.close()
+{
+  const {link,peers,messages}=await host({pairing:{signHost:async(_,sdp)=>sdp}})
+  assert.deepEqual(peers[0].config.iceServers,[])
+  peers[0].fail()
+  await wait(0)
+  assert.equal(messages.at(-1).op,'offer')
+  assert.equal(messages.at(-1).generation,1)
+  assert(peers[1].config.iceServers[0].urls.startsWith('stun:'))
+  peers[1].fail()
+  assert.equal(messages.at(-1).op,'relay')
+  await link.handle({...relay,op:'relay-error',reason:'budget',generation:2})
+  assert.equal(link.state,'relay-budget')
+}
+{
+  const {link,peers,messages}=await host()
+  peers[0].fail()
+  const timer=globalThis.setTimeout
+  let renew
+  try{
+    globalThis.setTimeout=(fn,ms)=>ms===540000?(renew=fn,undefined):timer(fn,ms)
+    await link.handle({...relay,ttl:600})
+    peers[1].open()
+    peers[1].digest()
+    renew()
+    assert.equal(messages.at(-1).reason,'renew')
+    assert(link.send(Uint8Array.of(1)))
+    await link.handle({...relay,generation:2,ttl:600})
+    assert.equal(messages.at(-1).op,'offer')
+    assert.equal(peers.length,2)
+    assert(await link.handle({...relay,generation:2,op:'answer',value:'test'}))
+    assert(link.send(Uint8Array.of(2)))
+  }finally{globalThis.setTimeout=timer;link.close()}
+}
 const lost=await host({eligible:()=>false})
 assert.equal(lost.link.state,'signaling-lost')
 assert.equal(lost.messages.length,0)

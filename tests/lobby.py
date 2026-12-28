@@ -144,7 +144,7 @@ class Web(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path
-        if path in ('/lobby.mjs', '/battle-maps.mjs'):
+        if path in ('/lobby.mjs', '/battle-maps.mjs', '/paired-host.mjs'):
             data = (ROOT/'web'/path[1:]).read_bytes()
         elif path == '/client':
             css = (ROOT/'web/index.html').read_bytes().split(b'</style>')[0]

@@ -1,3 +1,4 @@
+import {pairedCount,forgetHosts} from './paired-host.mjs'
 import {maps,modes,playerPalette,colorNames,seatColors} from './battle-maps.mjs'
 
 // The directory handles membership and signaling only.
@@ -118,7 +119,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       const enter=button(full?t('Full','已满'):t('Join','加入'),()=>join(r.id),'join')
       enter.disabled=full
       enter.dataset.full=String(full)
-      list.append(group('listing',el('strong','',r.title),el('span','',(r.stun?'STUN · ':'')+r.count+' / '+r.capacity),enter))
+      list.append(group('listing',el('strong','',r.title),el('span','',(r.stun?'STUN · ':r.paired?t('Paired · ','已配对 · '):'')+r.count+' / '+r.capacity),enter))
     }
     if(!rows.length && discovery) {
       const message=discovery==='stun'?t('Trying STUN for a direct connection…','正在通过 STUN 尝试直连…'):
@@ -399,6 +400,21 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     if(details.open)address.focus()
   },'configure')
   const buttons=[create,refresh,configure]
+  const remember=el('input')
+  remember.type='checkbox'
+  remember.name='rememberHost'
+  if(web){
+    const forget=button(t('Forget paired hosts','清除已配对房主'),()=>{
+      forgetHosts()
+      forget.hidden=!pairedCount()
+      remember.checked=false
+      reconnect(true)
+    },'forget-hosts')
+    forget.hidden=!pairedCount()
+    const label=el('label')
+    label.append(remember,t(' Remember this web host on this device for LAN and Internet',' 在此设备记住网页房主，供局域网和互联网联机使用'))
+    details.append(group('bottom pairing',label,forget))
+  }
   view.entry.append(titleField)
   view.lower.append(details)
   view.directory(buttons)
@@ -591,7 +607,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     const [{discover},{duelPreset}]=await Promise.all([import('./lan-discovery.mjs'),import('./online-duel.mjs')])
     preset??=await duelPreset(game,profile)
     signal.throwIfAborted()
-    const service=await discover(game,preset.config.build,signal,webIP)
+    const service=await discover(game,preset.config.build,signal,webIP,remember.checked)
     if(signal.aborted){service.close();signal.throwIfAborted()}
     cloud=service
     if(!webIP&&service.allowStun)view.announce(t(
@@ -617,6 +633,10 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
       if (response.status===403) throw Error('origin')
       const data=await response.json()
       if (closed || current!==controller) return
+      if(op==='join'&&typeof data.paired==='boolean'){
+        view.announce(data.paired?t('Web host paired.','已配对网页房主。'):t('Joined without saving this host.','已加入，未能保存此房主。'))
+        details.querySelector('.forget-hosts').hidden=!pairedCount()
+      }
       if (data.error && op==='leave')throw Error('leave')
       if (data.error) {
         error.textContent=errors[data.error]||errors.invalid

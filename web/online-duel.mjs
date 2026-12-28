@@ -35,7 +35,7 @@ export async function duelPreset(game,profile) {
       .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-7',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-8',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])
@@ -78,7 +78,7 @@ export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onPr
   const client=transport({...config,onlineOrigin,name,session,openPeer,capacity:8,
     onEnd:close,onState(state,seat){
       // A failed relay is a transport error, even while waiting for a map.
-      if(['relay-denied','relay-timeout','relay-failed','invalid-relay'].includes(state))return close(state)
+      if(['relay-budget','relay-denied','relay-timeout','relay-failed','invalid-relay'].includes(state))return close(state)
       const target=transfers.get(seat)??match
       target?.state(state,seat)
     },

@@ -12,6 +12,8 @@ function button(cls,label,action) {
 
 function connectionError(reason,linking,t) {
   if(reason==='map-transfer')return t('Map transfer failed. Check the host map.','地图传输失败，请检查房主地图。')
+  if(reason==='relay-budget')
+    return t('Relay paused at the 800 GB limit. Try a direct connection.','中继用量已达 800 GB，服务暂停。请尝试直连。')
   if(reason==='relay-denied'||reason==='invalid-relay')
     return t('Direct connection failed. The relay is unavailable.','玩家之间无法直连，中继服务暂不可用。')
   if(reason==='relay-timeout'||reason==='relay-failed')

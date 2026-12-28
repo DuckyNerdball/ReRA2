@@ -1,3 +1,4 @@
+import * as pairing from './paired-host.mjs'
 import {onlineLink} from './online-link.mjs'
 
 function endpoint(game,build,action,origin=location.origin) {
@@ -66,7 +67,7 @@ export function onlineRoom({onlineOrigin,game,build,name,map,session,receive,che
       started=m.op==='start'
       if(started) {
         for(const seat of m.seat===0?m.players.slice(1).map((_,i)=>i+1):[0]) {
-          links.set(seat,onlineLink({scope:m.scope,local:m.seat,seat,signal:send,receive,checkpoint,openPeer,
+          links.set(seat,onlineLink({pairing,scope:m.scope,local:m.seat,seat,signal:send,receive,checkpoint,openPeer,
             eligible:()=>!ended&&socket.readyState===WebSocket.OPEN&&eligible(seat),
             onState:(state,remote)=>{if(!ended)onState(state,remote)}}))
         }
