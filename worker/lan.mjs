@@ -40,11 +40,12 @@ function mdnsOnly(sdp) {
   })
 }
 
-function description(sdp) {
+function description(sdp,stun) {
   return typeof sdp==='string' && sdp.length<=16384 && sdp.startsWith('v=0\r\n') && !/\r(?!\n)|(?<!\r)\n/.test(sdp) &&
     /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?$/m.test(sdp) &&
     !/^m=(?!application )/m.test(sdp) && /^a=candidate:/m.test(sdp) &&
     sdp.split('\r\n').every(line=>!line.startsWith('a=candidate:') ||
+      (stun&&/^a=candidate:\S+ 1 udp \d+ [a-f\d.:]+ \d+ typ srflx(?: |$)/i.test(line)&&!/ typ (relay|prflx)\b/i.test(line))||
       (/^a=candidate:\S+ \d+ (?:udp|tcp) \d+ (?:[a-z0-9-]+\.local|(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.[\d.]+|(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+|::1) \d+ typ host(?: |$)/i.test(line) && !/ typ (relay|srflx|prflx)/i.test(line)))
 }
 
@@ -82,7 +83,7 @@ export class Discovery {
       try {this.handle(p,JSON.parse(data),now)}
       catch {ws.send('{"op":"error"}')}
     })
-    ws.send(JSON.stringify({op:'hello',id:p.id,mdns:true}))
+    ws.send(JSON.stringify({op:'hello',id:p.id,mdns:true,stun:true}))
     return new Response(null,{status:101,webSocket:client})
   }
   handle(p,m,now) {
@@ -107,13 +108,14 @@ export class Discovery {
       const ids=Array.from(this.peers.values()).filter(q=>q.host&&q!==p&&q.scope===p.scope).map(q=>q.id)
       return p.ws.send(JSON.stringify({op:'list',ids}))
     }
-    if(keys!=='id,op,sdp'||!description(m.sdp))throw Error()
+    const stun=m.stun===true
+    if(keys!==(stun?'id,op,sdp,stun':'id,op,sdp')||!description(m.sdp,stun))throw Error()
     if(m.op==='offer') {
       const ticket=p.ticket?.id===m.id?p.ticket:null
       const host=this.peers.get(ticket?.host??m.id)
       if(!host?.host||p.host)throw Error()
       if(ticket) {
-        if(ticket.until<=now||host.nextProbe>now||!host.mdns||!mdnsOnly(m.sdp))throw Error()
+        if(stun||ticket.until<=now||host.nextProbe>now||!host.mdns||!mdnsOnly(m.sdp))throw Error()
         p.ticket=null
         host.nextProbe=now+2000
       } else if(p.scope!==host.scope)throw Error()
@@ -124,12 +126,12 @@ export class Discovery {
       }
       if(incoming>=(ticket?2:4))throw Error()
       const id=crypto.randomUUID()
-      this.pending.set(id,{host,guest:p,mdns:ticket?.id,until:now+(ticket?9000:lifetime)})
-      return host.ws.send(JSON.stringify({op:'offer',id,sdp:m.sdp,mdns:ticket?.id}))
+      this.pending.set(id,{host,guest:p,stun,mdns:ticket?.id,until:now+(ticket?9000:lifetime)})
+      return host.ws.send(JSON.stringify({op:'offer',id,sdp:m.sdp,mdns:ticket?.id,stun:m.stun}))
     }
     const pair=this.pending.get(m.id)
-    if(m.op!=='answer'||pair?.host!==p||(pair.mdns&&!mdnsOnly(m.sdp)))throw Error()
+    if(m.op!=='answer'||pair?.host!==p||pair.stun!==stun||(pair.mdns&&!mdnsOnly(m.sdp)))throw Error()
     this.pending.delete(m.id)
-    pair.guest.ws.send(JSON.stringify({op:'answer',id:pair.mdns??p.id,sdp:m.sdp}))
+    pair.guest.ws.send(JSON.stringify({op:'answer',id:pair.mdns??p.id,sdp:m.sdp,stun:m.stun}))
   }
 }

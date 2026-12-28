@@ -35,7 +35,7 @@ export async function duelPreset(game,profile) {
       .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-6',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-7',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])
@@ -57,7 +57,7 @@ export async function duelPreset(game,profile) {
     if(item?.custom)selected.custom=item.custom
     if(game==='mental-omega' && /^(Co-Op|Challenge) /.test(item?.mode))selected.units=0
     return {game,seeds,campaign:selected,choices,select,store,customKey,min,max,canStart:!!item&&count>=min&&count<=max,
-      config:{game,build,map,rules,mods:[],seed:seeds[1],first:1,delay:1}}
+      config:{game,build,map,rules,mods:[],seed:seeds[1],first:1,delay:4}}
   }
   return select(await hash([build,campaign.map,campaign.mode]))
 }
@@ -98,14 +98,17 @@ export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onPr
       if(!selected.canStart && (!room.seat||!campaign.pendingMap))return close('room-mismatch')
       const players=room.players.map(p=>p.name)
       let updateLoad
-      match=matchSession(room,{...selected.config,players},{
+      // A local link needs less buffering. Both seats agree on the same
+      // horizon before the first tick, including mixed LAN transports.
+      const delay=count===1?0:room.scope.mode==='lan'?2:selected.config.delay
+      match=matchSession(room,{...selected.config,players,delay},{
         send:client.send,apply:batch=>sync.apply(batch),onError:()=>close('sync-error'),
         onLoad:(seat,percent)=>updateLoad?.(seat,percent),
         onStart:()=>onStart(campaign,(signal,progress)=>{
           updateLoad=progress?.multiplayer(room.players.map(p=>p.displayName??p.name),room.seat,match.report)
           signal.throwIfAborted()
           signal.addEventListener('abort',()=>close('left'),{once:true})
-          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,count,seeds,signal,submit:match.submit,
+          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,count,seeds,signal,delay,submit:match.submit,
             validTarget:(_,op,target)=>op==='deploy'?target===0:
               op==='move'&&Number.isInteger(target)&&target>=0&&target<512000&&target%1000<512})
           return sync

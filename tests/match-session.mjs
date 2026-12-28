@@ -100,3 +100,43 @@ for(const mode of ['lan','online'])for(let count=1;count<=8;count++){
   for(const peer of peers){assert.equal(peer.frame,2);peer.close()}
 }
 console.log('LAN / Internet, 1–8 seats, progress relay and first tick barrier OK')
+
+// Hold the downstream path while all seats submit the full lookahead window.
+// On resume the host must drain every complete batch in order, exactly once.
+for(const [mode,delay] of [['lan',2],['online',4]]) {
+  const messages=[],history=[[],[]]
+  const peers=players.map((_,seat)=>matchSession({...room,seat,scope:{...room.scope,mode}},{...config,delay},{
+    send(to,bytes){messages.push({to,bytes,seat});return true},
+    apply:b=>history[seat].push(b),onStart(){},onError:e=>{throw e}
+  }))
+  function drain(){
+    while(messages.length){
+      const {to,bytes,seat}=messages.shift()
+      peers[to].receive(bytes,seat)
+    }
+  }
+  const [a,b]=peers
+  b.state('open',0)
+  a.state('open',1)
+  drain()
+  assert(b.submit(1,[])&&a.submit(1,[]))
+  drain()
+  for(let f=2;f<=2+delay;f++){
+    for(const peer of peers){
+      assert(!peer.submit(f+1,[]))
+      assert(peer.submit(f,[{op:'move',unit:1,target:f}]))
+      assert(!peer.submit(f,[]))
+    }
+  }
+  for(const peer of peers)assert(!peer.submit(3+delay,[]))
+  a.state('waiting',1)
+  drain()
+  assert.equal(history[0].length,1)
+  a.state('open',1)
+  drain()
+  assert.deepEqual(history[0],history[1])
+  assert.equal(history[1].length,2+delay)
+  for(const b of history[1].slice(1))for(const i of b.inputs)assert.equal(i.commands[0].target,b.frame)
+  peers.forEach(peer=>peer.close())
+}
+console.log('Bounded, ordered LAN / Internet input windows and resume OK')

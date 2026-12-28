@@ -13,7 +13,7 @@ export function matchSession(room,config,{send,apply,onStart,onError,onLoad}) {
   const remotes=host?names.slice(1).map((_,i)=>i+1):[0]
   const connected=new Set(),ready=new Set()
   const outbox=new Map(remotes.map(i=>[i,[]]))
-  let submitted,started=false,stopped=false
+  let nextInput=agreed.first,started=false,stopped=false
   function close() {
     stopped=true
     session.close()
@@ -41,8 +41,12 @@ export function matchSession(room,config,{send,apply,onStart,onError,onLoad}) {
   }
   function advance() {
     if(connected.size!==remotes.length)return
-    const batch=session.batch()
-    if(batch)apply(broadcast(batch))
+    // Several frames may already be complete when the final peer resumes.
+    while(!stopped && connected.size===remotes.length){
+      const batch=session.batch()
+      if(!batch)break
+      apply(broadcast(batch))
+    }
   }
   // Guests can report only their own value. The host distributes snapshots.
   // Progress never advances the simulation. Only a complete input batch can.
@@ -126,12 +130,12 @@ export function matchSession(room,config,{send,apply,onStart,onError,onLoad}) {
     } catch(e){fail(e)}
   }
   function submit(frame,commands) {
-    if(stopped||session.phase!=='playing'||frame!==session.frame||
-       submitted===frame||connected.size!==remotes.length)return false
+    if(stopped||session.phase!=='playing'||frame!==nextInput||
+       frame>session.frame+agreed.delay||connected.size!==remotes.length)return false
     try {
       if(onLoad && frame===agreed.first)update(seat,100)
       const bytes=session.send('input',{frame,seq:frame-agreed.first,commands})
-      submitted=frame
+      nextInput++
       if(host) {
         session.receive(bytes,0)
         advance()

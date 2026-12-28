@@ -38,6 +38,7 @@ if(pointer){
 const {url,dispose}=await rtcStage(peer,root)
 try {
   const fixture={...splitFixture(game,pointer),pointer,peerBuild:pointer?build:undefined}
+  if(process.argv.includes('--lookahead'))fixture.delay=tabs?2:4
   if(group)Object.assign(fixture,{group,tabs,end:240})
   if(construction)Object.assign(fixture,{construction,tabs,orders,end:fixture.deploy+(orders?2140:1010)})
   const args=JSON.stringify([game,seeds,fixture,directBattle(game)])

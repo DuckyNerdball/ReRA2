@@ -189,8 +189,8 @@ export function missionQueue(game,{mem,get,put},house) {
   function apply(frame,orders){
     write(frame,orders.map(order=>({...order,house})))
   }
-  function applyBatch(frame,inputs,control,validTarget){
-    write(frame,control.orders(inputs,validTarget,frame))
+  function applyBatch(frame,inputs,control,validTarget,delayed=false){
+    write(frame,control.orders(inputs,validTarget,frame,delayed))
   }
   // Never overwrite the event that the local pump is currently copying.
   function refill(frame,orders){

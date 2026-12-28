@@ -59,9 +59,11 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
   put(mine+owner,count*4096)
   put(secondUnit+108,0)
   assert.throws(apply,/ownership mismatch at frame 1: seat 1, deploy 41, no live unit/)
+  assert.equal(control.orders(inputs,()=>true,4,true).length,count-1)
   put(secondUnit+108,100)
   put(secondUnit+owner,4096)
   assert.throws(apply,/ownership/)
+  assert.equal(control.orders(inputs,()=>true,4,true).length,count-1)
   put(secondUnit+owner,8192)
   assert.throws(()=>queue.applyBatch(1,inputs,control,actor=>!actor.seat),/ownership/)
   assert.deepEqual(mem.slice(q,q+12+111*count),clean)
@@ -155,5 +157,38 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
     bulk.poll(host,cpu)
   }
   assert.deepEqual(seen,Array.from({length:89},(_,j)=>100000+j))
+
+  for(const delay of [2,4]){
+    put(tick,0);put(player,4096)
+    for(let i=0;i<count;i++)put(4096+i*4096+human,i?0:257)
+    const sent=[]
+    const buffered=lockstep({game,count,delay,seat:0,seeds:[1,2],validTarget:()=>true,
+      signal:new AbortController().signal,
+      inspect({frame,pending}){
+        if(frame===2)pending.push({op:'move',unit:40,target:1234})
+      },
+      submit(frame,commands){
+        sent.push(frame)
+        const batch={frame,inputs:inputs.map(({seat})=>({seat,commands:seat?[]:commands}))}
+        if(frame===1)queueMicrotask(()=>buffered.apply(batch))
+        else buffered.apply(batch)
+        return true
+      }})
+    for(let i=0;i<2;i++)buffered.poll(host,cpu,'kernel32.dll!GetTickCount')
+    buffered.poll(host,cpu)
+    for(let f=1;f<=delay+3;f++){
+      put(tick,f)
+      await buffered.poll(host,cpu)
+      assert.equal(sent.at(-1),f===1?1:f+delay)
+      assert.equal(get(q),Number(f===2+delay))
+      if(get(q)){
+        assert.equal(get(q+12+111*get(q+4)+3),f)
+        put(q,0);put(q+4,get(q+8))
+      }
+    }
+    assert.deepEqual(sent,Array.from({length:delay*2+3},(_,i)=>i+1))
+    assert.throws(()=>buffered.apply({frame:sent.at(-1)+1,inputs:[]}),/Unexpected/)
+    buffered.stop()
+  }
 }
 console.log('2, 3 and 8 seats, mixed forces, stale units, target rejection, atomic writes and bulk orders OK')

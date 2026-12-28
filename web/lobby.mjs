@@ -118,12 +118,13 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       const enter=button(full?t('Full','已满'):t('Join','加入'),()=>join(r.id),'join')
       enter.disabled=full
       enter.dataset.full=String(full)
-      list.append(group('listing',el('strong','',r.title),el('span','',r.count+' / '+r.capacity),enter))
+      list.append(group('listing',el('strong','',r.title),el('span','',(r.stun?'STUN · ':'')+r.count+' / '+r.capacity),enter))
     }
     if(!rows.length && discovery) {
-      const message=discovery==='checking'?t('Checking the local connection…','正在验证局域网直连…'):
-        discovery==='failed'?t('A room was detected but the local connection failed. Retrying automatically.',
-          '已检测到房间，但局域网直连失败，正在自动重试。'):
+      const message=discovery==='stun'?t('Trying STUN for a direct connection…','正在通过 STUN 尝试直连…'):
+        discovery==='checking'?t('Checking the local connection…','正在验证局域网直连…'):
+        discovery==='failed'?t('Local check failed. Retrying… You can also use Direct Connect with the host’s LAN IP.',
+          '局域网验证失败，正在重试。也可用“直接连接”输入房主内网 IP。'):
         t('Searching for local rooms… If you use a VPN or TUN, allow LAN traffic and mDNS.',
           '正在搜索局域网房间… 如使用 VPN 或 TUN，请确保局域网流量和 mDNS 可用。')
       list.append(el('div','empty',message))
@@ -372,17 +373,27 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
   name.oninput=()=>{roomTitle.placeholder=suggestion()}
   name.oninput()
   const create=button(t('Create room','创建房间'),()=>join(),'action')
-  const refresh=button(t('Refresh','刷新'),()=>cloud?reconnect(true):send('list'),'refresh')
+  const refresh=button(t('Refresh','刷新'),()=>cloud?reconnect(true,webIP):send('list'),'refresh')
   const details=el('details')
   const direct=t('Direct Connect','直接连接')
   const summary=el('summary','',direct)
   const server=field(t('Host IP address','主机 IP 地址'),'server','',100)
   const address=server.querySelector('input')
   address.placeholder='192.168.1.20'
-  const connect=button(t('Connect','连接'),()=>reconnect(false))
+  const web=assist&&profile
+  const connect=button(web?t('Local lobby','本地大厅'):t('Connect','连接'),()=>reconnect(false))
+  const browserHost=button(t('Web host','网页房主'),()=>{
+    try {
+      const ip=new URL(localOrigin(address.value.trim())).hostname
+      if(!/^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(ip))throw Error()
+      reconnect(true,ip)
+    }catch{error.textContent=t('Enter a private IPv4 address.','请输入房主的内网 IPv4 地址。')}
+  },'web-host')
   const automatic=button(t('Auto discover','自动发现'),()=>reconnect(true),'auto')
   const guide=el('div','hint',t('Enter the lobby IP shown on the host’s screen. Use a trusted LAN.','输入房主画面上显示的大厅 IP。请使用可信局域网。'))
-  details.append(summary,group('stack',group('row bottom',server,connect,automatic),guide))
+  if(web)guide.textContent=t('For two web players, enter the host’s LAN IPv4 and select Web host. For a download launcher, use Local lobby.',
+    '双方都用网页时，输入房主电脑的内网 IPv4，选择“网页房主”。连接下载版大厅请选择“本地大厅”。')
+  details.append(summary,group('stack',group('row bottom',server,...(web?[browserHost]:[]),connect,automatic),guide))
   const configure=button(direct,()=>{
     details.open=!details.open
     if(details.open)address.focus()
@@ -394,7 +405,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
   for(const input of [name,roomTitle])input.onkeydown=e=>{
     if(e.key==='Enter'&&!e.isComposing)create.click()
   }
-  address.onkeydown=e=>{if(e.key==='Enter')connect.click()}
+  address.onkeydown=e=>{if(e.key==='Enter')(web?browserHost:connect).click()}
 
   const errors={
     build:t('Game builds must match.','双方的游戏版本必须一致。'),
@@ -407,7 +418,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     member:t('Already in a room.','已加入房间。')
   }
   let origin=loopback,manual=false,room,online=false,pending=false,closed=false,joining=false,timer,controller,previous
-  let preset,connection,playing=false,cloud,hostIP,search=true
+  let preset,connection,playing=false,cloud,hostIP,webIP,search=true
   view.back=()=>{
     if(connection)connection.close()
     else send('leave')
@@ -431,7 +442,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     if (id) send('join',{...version,name:nickname,room:id})
     else send('create',{...version,...(preset?{capacity:8}:{}),name:nickname,title:roomTitle.value.trim()||suggestion()})
   }
-  function reconnect(auto) {
+  function reconnect(auto,ip) {
     if (room || pending) return
     try {
       origin=auto?loopback:localOrigin(address.value.trim())
@@ -441,11 +452,12 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     }
     cloud?.close()
     cloud=null
+    webIP=ip
     manual=!auto
     search=auto
     token=newToken()
     hostIP=null
-    if(auto)address.value=''
+    if(auto&&!ip)address.value=''
     online=false
     previous=undefined
     light.className='light'
@@ -458,7 +470,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     lock(!!room || pending)
     close.disabled=!!room && pending
     for (const b of panel.querySelectorAll('button')) {
-      if (b!==close) b.disabled=pending || (!online && ![connect,automatic,configure,refresh].includes(b)) || b.dataset.full==='true'
+      if (b!==close) b.disabled=pending || (!online && ![connect,browserHost,automatic,configure,refresh].includes(b)) || b.dataset.full==='true'
     }
     for(const picker of panel.querySelectorAll('.room-choices select'))picker.disabled=pending
     name.disabled=roomTitle.disabled=address.disabled=pending
@@ -490,7 +502,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     try {
       const [{duel},{lanTransport}]=await Promise.all([import('./online-duel.mjs'),import('./lan-duel.mjs')])
       if(closed || room!==r || pending)return
-      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post,cloud?.takePort),onRoom:()=>{},onEnd:end,onProgress:view.onProgress,
+      connection=duel(preset.select(r.map??preset.config.map),{transport:lanTransport(r,post,cloud?.takePort,cloud?.hostIP),onRoom:()=>{},onEnd:end,onProgress:view.onProgress,
         onStart(campaign,bind) {
           disconnect=startMatch(campaign,bind)
           playing=true
@@ -534,7 +546,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
   }
   // Only probe known endpoints. Never broadcast player names or scan addresses.
   async function findDirectory(signal) {
-    for(const base of [loopback,multicast]) {
+    for(const base of webIP?[]:[loopback,multicast]) {
       signal.throwIfAborted()
       const limit=new AbortController()
       const abort=()=>limit.abort()
@@ -579,9 +591,12 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     const [{discover},{duelPreset}]=await Promise.all([import('./lan-discovery.mjs'),import('./online-duel.mjs')])
     preset??=await duelPreset(game,profile)
     signal.throwIfAborted()
-    const service=await discover(game,preset.config.build,signal)
+    const service=await discover(game,preset.config.build,signal,webIP)
     if(signal.aborted){service.close();signal.throwIfAborted()}
     cloud=service
+    if(!webIP&&service.allowStun)view.announce(t(
+      'If LAN checks fail, peers sharing your public exit may see your public IP via STUN. Only join trusted rooms.',
+      '局域网验证失败时，STUN 可能向同一公网出口的玩家提供你的公网地址。请只加入可信房间。'))
     return post('list',{})
   }
   async function send(op,fields) {
@@ -628,7 +643,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
       render(data)
       online=true
       light.className='light ok'
-      light.textContent=cloud?t('LAN · Assisted discovery','局域网 · 云端辅助发现'):manual?t('Direct','直连'):t('Connected','已连接')
+      light.textContent=cloud&&webIP?t('Web host · ','网页房主 · ')+webIP:cloud?t('LAN · Assisted discovery','局域网 · 云端辅助发现'):manual?t('Direct','直连'):t('Connected','已连接')
     } catch (e) {
       if (current!==controller || closed) return
       if(op==='leave'||(room && op==='list' && !online)) {

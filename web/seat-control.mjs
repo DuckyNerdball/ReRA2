@@ -80,7 +80,7 @@ export function seatControl(game,{get,put,mem},local,scripted=false,count=2) {
       return actor?.seat===local
     })
   }
-  function orders(inputs,validTarget,frame){
+  function orders(inputs,validTarget,frame,delayed=false){
     require(inputs.length===count)
     const orders=[]
     let live
@@ -92,9 +92,13 @@ export function seatControl(game,{get,put,mem},local,scripted=false,count=2) {
         if(unit!==undefined){
           live??=actors()
           const actor=live.get(unit)
+          // A delayed order can outlive its unit, owner or attached bomb.
+          // Resolve against the same execution tick on every machine.
+          if(delayed&&(!actor||(op!=='detonate'&&actor.seat!==i)))continue
           if(op==='detonate'){
             // The bomb belongs to the issuing house, its carrier may not.
             const bomb=actor?.p&&get(actor.p+0x38)
+            if(delayed&&!bomb)continue
             require(bomb&&bomb+0x30<=mem.length&&get(bomb)===(yr?0x7e3d10:0x79ca08)&&
               get(bomb+0x2c)===actor.p&&get(bomb+0x28)===seats[i])
           }else{

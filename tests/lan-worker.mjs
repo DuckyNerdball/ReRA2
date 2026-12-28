@@ -81,6 +81,18 @@ try {
     if(expire)await host.next('error')
     else assert.deepEqual(await guest.next('answer'),{op:'answer',id:host.id,sdp})
   }
+  const mapped=sdp.replace('peer.local','203.0.113.2').replace('typ host','typ srflx raddr 0.0.0.0 rport 0')
+  for(const [stun,value] of [[undefined,mapped],[true,mapped.replace('srflx','relay')]]){
+    guest.send('offer',{id:host.id,stun,sdp:value})
+    await guest.next('error')
+  }
+  guest.send('offer',{id:host.id,stun:true,sdp:mapped})
+  const fallback=await host.next('offer')
+  assert.equal(fallback.stun,true)
+  host.send('answer',{id:fallback.id,sdp:mapped})
+  await host.next('error')
+  host.send('answer',{id:fallback.id,stun:true,sdp:mapped})
+  assert.deepEqual(await guest.next('answer'),{op:'answer',id:host.id,sdp:mapped,stun:true})
   // Different proxy exits never see each other's list or target a known host
   // directly. Only an expiring ticket can carry an mDNS-only offer and answer.
   const split=await connect('2001:db8:7::1'),stranger=await connect('192.0.2.3')
@@ -94,6 +106,10 @@ try {
   split.send('nearby')
   const ticket=(await split.next('nearby')).id
   assert.notEqual(ticket,host.id)
+  for(const id of [ticket,host.id]){
+    split.send('offer',{id,stun:true,sdp:mapped})
+    await split.next('error')
+  }
   stranger.send('offer',{id:ticket,sdp:masked})
   await stranger.next('error')
   for(const invalid of [sdp,sdp.replace('peer.local','192.168.0.1'),

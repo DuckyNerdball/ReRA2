@@ -8,8 +8,12 @@ import {createHash} from 'node:crypto'
 import {once} from 'node:events'
 import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
-async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs) {
+async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,latency,probe,ip) {
   const clients=[]
+  // Increasing delay preserves ordering. Only delay match traffic, leaving
+  // signaling, map download, readiness and browser scheduling unchanged.
+  const rtts=[0,10,40,100,160], span=64
+  if(latency&&(tabs||count!==2||custom))throw Error('Latency test needs two RTC peers and a stock map')
   const testId=crypto.randomUUID().slice(0,6)
   let offline=false
   const sleep=ms=>new Promise(r=>setTimeout(r,ms))
@@ -43,7 +47,25 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
     const doc=view.contentDocument
     const client={doc,frame:0}
     clients.push(client)
-    doc.addEventListener('primary-update',e=>{client.frame=e.detail.tick})
+    client.samples=[]
+    doc.addEventListener('primary-update',e=>{
+      client.frame=e.detail.tick
+      if(latency&&client.frame>0&&client.frame!==client.samples.at(-1)?.frame)
+        client.samples.push({frame:client.frame,time:performance.now()})
+    })
+    if(latency){
+      view.contentWindow.SharedWorker=undefined // model two different computers
+      const proto=view.contentWindow.RTCDataChannel.prototype,send=proto.send
+      client.packets=0
+      proto.send=function(bytes){
+        if(this.label==='match'&&client.frame>0){
+          client.packets++
+          const delay=rtts[Math.min(rtts.length-1,Math.floor(client.frame/span))]/2
+          if(delay)return setTimeout(()=>{if(this.readyState==='open')send.call(this,bytes)},delay)
+        }
+        return send.call(this,bytes)
+      }
+    }
     const cover=await until(()=>pick(i,'nav>button[data-game="'+game+'"]'),'covers')
     cover.click()
     if(installed.includes(i)) {
@@ -84,6 +106,32 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
     if(!multi||multi.disabled||menu.querySelector('.lan,.online'))throw Error('mode controls')
     if(directory) {
       const win=view.contentWindow,request=win.fetch.bind(win)
+      if(probe||ip){
+        win.SharedWorker=undefined
+        client.stun=0
+        win.RTCPeerConnection=class extends win.RTCPeerConnection {
+          constructor(options){
+            super(probe==='mock'?{iceServers:[]}:options)
+            this.mapped=options.iceServers.length>0
+            if(this.mapped){
+              if(options.iceServers.some(s=>s.urls!=='stun:stun.cloudflare.com:3478'))throw Error('Unexpected ICE server')
+              client.stun++
+            }
+          }
+          get localDescription(){
+            const desc=super.localDescription
+            if(!desc||probe!=='mock')return desc
+            // Simulate blocked local checks, then a loopback STUN mapping.
+            const sdp=desc.sdp.split('\r\n').map(line=>{
+              if(!line.startsWith('a=candidate:'))return line
+              if(!/^a=candidate:\S+ 1 udp \d+ 127\.0\.0\.1 /i.test(line))return ''
+              return this.mapped?line.replace('typ host','typ srflx raddr 0.0.0.0 rport 0'):
+                line.replace(/127\.0\.0\.1 \d+ /,'127.0.0.1 9 ')
+            }).filter(Boolean).join('\r\n')+'\r\n'
+            return {type:desc.type,sdp}
+          }
+        }
+      }
       if(tabs){
         // Simulate a separate browser on the last seat of a mixed room.
         if(tabs==='mixed' && i===count-1)win.SharedWorker=undefined
@@ -107,6 +155,12 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       }
       multi.click()
       await until(()=>room(i,'button.action:enabled'),'LAN directory')
+      if(ip&&i){
+        room(i,'.configure').click()
+        room(i,'input[name=server]').value=ip
+        room(i,'.web-host').click()
+        await until(()=>room(i,'button.action:enabled')&&pick(i,'.lobby .light').textContent.includes('Web host'),'web IP')
+      }
       room(i,'input[name=player]').value='联机_'+testId+'_'+i
       continue
     }
@@ -124,7 +178,7 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
     room(i,'input').value='Team_'+testId+'_'+i
   }
   if(directory) {
-    if(clients.some(c=>c.discovery!==(directory==='assisted'?1:0)))throw Error('Incorrect discovery selection')
+    if(clients.some((c,i)=>c.discovery!==(directory==='assisted'?(ip&&i?2:1):0)))throw Error('Incorrect discovery selection')
     room(0,'button.action').click()
     const button=(i,label)=>Array.from(clients[i].doc.querySelectorAll('.lobby button:enabled')).find(b=>b.textContent===label)
     for(let i=1;i<count;i++){
@@ -205,6 +259,8 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       const expected=clients.map((_,i)=>tabs==='mixed'&&(i===0||i===count-1)?2:0)
       if(clients.some((c,i)=>c.rtc!==expected[i]))throw Error('Unexpected RTC counts '+clients.map(c=>c.rtc))
     }
+    if(probe==='mock'&&clients.some(c=>c.stun!==2))throw Error('Expected discovery and game STUN')
+    if(ip&&clients.some(c=>c.stun))throw Error('Unexpected STUN for manual IP')
     offline=true
   }
   await until(()=>clients.every(c=>c.doc.querySelectorAll('.load-player [role=progressbar]').length===count),'loading roster',40)
@@ -239,15 +295,23 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       doc.querySelector('main p')?.textContent||doc.querySelector('body>[role=status]')?.textContent,
       doc.querySelector('.internet .error,.lobby .error')?.textContent])
     if(problem.some(([, ,e,r])=>e||r))throw Error(JSON.stringify(problem))
-    return clients.every(c=>c.frame>=40)
+    return clients.every(c=>c.frame>=(latency?rtts.length*span:40))
   },'simulation',game==='mental-omega'?240:145)
   const frames=clients.map(c=>c.frame)
   if(clients.some(c=>c.doc.querySelector('.deployment')))throw Error('loading panel still visible')
-  if(Math.max(...frames)-Math.min(...frames)>2)throw Error('ticks '+frames)
+  if(Math.max(...frames)-Math.min(...frames)>(latency?6:2))throw Error('ticks '+frames)
   pick(count-1,'main > div').dispatchEvent(new Event('gameexit'))
   await until(()=>clients.every(c=>!c.doc.body.classList.contains('playing')),'exit')
   // Read persisted guest copies after the match, independently of the in-memory snapshot.
-  const transfer={}
+  const transfer=probe||ip?{stun:clients.map(c=>c.stun)}:{}
+  if(latency)transfer.speed=rtts.map((rtt,index)=>({
+    addedRttMs:rtt,stepsPerSecond:clients.map(({samples,packets})=>{
+      const first=samples.find(s=>s.frame>=index*span+14)
+      const last=samples.findLast(s=>s.frame<(index+1)*span-2)
+      if(packets<200||!first||!last||last.frame-first.frame<36)throw Error('Insufficient RTC samples')
+      return +(1000*(last.frame-first.frame)/(last.time-first.time)).toFixed(1)
+    })
+  }))
   if(source){
     for(const [i,c] of clients.entries()){
       const stored=await c.maps()
@@ -363,10 +427,11 @@ try {
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
-      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs])+')'
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,process.argv.includes('--latency'),
+        process.argv.includes('--stun-fallback')?'mock':process.argv.includes('--separate')?'native':null,process.env.TEST_HOST_IPV4])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
       const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,Math.max(55000*count,game==='mental-omega'?410000:280000),undefined,isolate)
-      console.log({host,guest,...result})
+      console.log(result.speed?JSON.stringify(result):{host,guest,...result})
     }
   }
 } finally {server?.kill();await launcher?.dispose();await stageServer.dispose()}

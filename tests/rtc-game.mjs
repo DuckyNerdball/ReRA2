@@ -54,7 +54,7 @@ export async function verify(game,seeds,fixture,campaign) {
   const index=await (await fetch('/versions.json')).json()
   const build=fixture.peerBuild??index[game].workingSet,map=await hash([index[game].saves.content,campaign.map])
   const config={game,build,map,rules:await hash([campaign,seeds]),mods:[],players:['host','guest'],
-    seed:seeds[1],first:1,delay:1}
+    seed:seeds[1],first:1,delay:fixture.delay??0}
   const rooms=[],clients=[],sessions=[],history=[[],[]],signals=[],boxes=[],syncs=[]
   const inputs=[]
   let failure,phase='init'
@@ -90,7 +90,7 @@ export async function verify(game,seeds,fixture,campaign) {
     document.body.append(box)
     const read=observer(game)
     let actors
-    const sync=syncs[i]=lockstep({game,seat:i,seeds,signal,submit:sessions[i].submit,
+    const sync=syncs[i]=lockstep({game,seat:i,seeds,delay:config.delay,signal,submit:sessions[i].submit,
       validTarget:(actor,op,target)=>fixture.group||fixture.orders||actors[actor.seat]===actor.id&&
         (op==='deploy'&&target===0||actor.seat===0&&op==='move'&&target===fixture.target),
       inspect({frame,control,host,pending}){
@@ -191,7 +191,7 @@ export async function verify(game,seeds,fixture,campaign) {
     }
     await until('agree',()=>sessions.length===2&&sessions[0]?.phase==='playing'&&sessions[1]?.phase==='playing')
     await Promise.all([start(0),start(1)])
-    await until('simulation',()=>sessions.every(s=>s.frame>fixture.end))
+    await until('simulation',()=>history.every(h=>h.length>=fixture.end)&&sessions.every(s=>s.frame>fixture.end))
     const stats=fixture.tabs?[]:(await Promise.all(clients.map(c=>c.stats()))).flat()
     const rows=history.map(h=>h.slice(0,fixture.end))
     for(const row of rows.flat())row.hash=await row.hash

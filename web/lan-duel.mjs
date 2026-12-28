@@ -1,7 +1,23 @@
 import {createLink} from './data-channel.mjs'
 
-// Restrict both descriptions to private host addresses and browser mDNS.
-export function localSDP(sdp,mdnsOnly=false) {
+// Public mappings are restricted to a second, same-egress WebRTC attempt.
+export function lanPeer(stun=false) {
+  return new RTCPeerConnection({iceServers:stun?[{urls:'stun:stun.cloudflare.com:3478'}]:[]})
+}
+
+export async function gatherLAN(pc,alive,mdnsOnly=false,stun=false) {
+  await pc.setLocalDescription()
+  // Don't wait for every interface to time out once a mapping is available.
+  const end=performance.now()+5000
+  while(pc.iceGatheringState!=='complete'&&performance.now()<end){
+    if(!alive())throw Error('LAN connection closed')
+    if(stun&&/ typ srflx\b/.test(pc.localDescription.sdp))break
+    await new Promise(resolve=>setTimeout(resolve,50))
+  }
+  return localSDP(pc.localDescription.sdp,mdnsOnly,stun)
+}
+
+export function localSDP(sdp,mdnsOnly=false,stun=false) {
   let count=0
   const lines=sdp.split(/\r?\n/).filter(line=>{
     if(mdnsOnly && /^(?:c=|o=|a=remote-candidates:|a=rtcp:)/i.test(line))
@@ -12,6 +28,11 @@ export function localSDP(sdp,mdnsOnly=false) {
     if(mdnsOnly && (parts[2]?.toLowerCase()!=='udp' ||
        !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.local$/i.test(address) ||
        / (?:raddr|rport) /i.test(line)))return false
+    if(stun&&!mdnsOnly&&/^a=candidate:\S+ 1 udp \d+ [a-f\d.:]+ \d+ typ srflx(?: |$)/i.test(line)){
+      if(/ typ (relay|prflx)\b/i.test(line))return false
+      count++
+      return true
+    }
     if(parts[6]!=='typ' || parts[7]!=='host')return false
     if(!/^(?:[a-z0-9-]+\.local|(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.[\d.]+|(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+|::1)$/i.test(address))return false
     count++
@@ -19,6 +40,17 @@ export function localSDP(sdp,mdnsOnly=false) {
   })
   if(!count)throw Error('No LAN candidate')
   return lines.join('\r\n')
+}
+
+// A guest may supply a trusted host IP if the OS cannot resolve .local.
+// Apply it only to the received description. Never send the hint to discovery.
+export function remoteLAN(sdp,mdnsOnly,stun,ip){
+  const filtered=localSDP(sdp,mdnsOnly,stun)
+  if(!ip)return filtered
+  if(!/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip)||
+    ip.split('.').length!==4||ip.split('.').some(v=>!/^\d{1,3}$/.test(v)||Number(v)>255))
+    throw Error('Private IPv4 required')
+  return filtered.replace(/^(a=candidate:\S+ 1 udp \d+ )[a-z0-9-]+\.local /gmi,(_,prefix)=>prefix+ip+' ')
 }
 
 // MessagePorts are ordered but have no bufferedAmount. Bound the number of
@@ -66,7 +98,7 @@ function tabLink(port,seat,receive,state){
 
 // One private offer/answer per network link. Directory requests are
 // serialized because the assisted discovery channel supports one pending RPC.
-export function lanTransport(room,post,takePort) {
+export function lanTransport(room,post,takePort,hostIP) {
   return ({game,build,map,onRoom,onState,onEnd,receive})=>{
     const {session,revision}=room
     const players=room.players.slice().sort((a,b)=>Number(b.host)-Number(a.host))
@@ -88,9 +120,10 @@ export function lanTransport(room,post,takePort) {
       const port=takePort?.(session,players[i].id)
       if(port)peers.set(i,{link:tabLink(port,i,receive,state),state})
       else {
-        const pc=new RTCPeerConnection({iceServers:[]})
+        const stun=!!takePort&&room.stunPeers?.includes(players[i].id)===true
+        const pc=lanPeer(stun)
         const link=createLink(pc,{session,seat:i,generation:0},receive,{onState:state})
-        peers.set(i,{pc,link})
+        peers.set(i,{pc,link,stun,ip:room.creator===players[i].id?hostIP:null})
       }
     }
     if(!peers.size)clearTimeout(deadline)
@@ -100,14 +133,7 @@ export function lanTransport(room,post,takePort) {
       if(!response.ok || data.room?.session!==session)throw Error('LAN session expired')
       return data.room
     }
-    async function describe(pc) {
-      await pc.setLocalDescription()
-      while(pc.iceGatheringState!=='complete') {
-        signal.throwIfAborted()
-        await new Promise(resolve=>setTimeout(resolve,50))
-      }
-      return localSDP(pc.localDescription.sdp)
-    }
+    const describe=({pc,stun})=>gatherLAN(pc,()=>!signal.aborted,false,stun)
     async function connect() {
       signal.throwIfAborted()
       onRoom({op:'start',scope:{mode:'lan',session,revision},seat,game,build,map,
@@ -123,15 +149,16 @@ export function lanTransport(room,post,takePort) {
         current=await exchange('signal',{room:room.id,revision,session,player:players[i].id,sdp})
       }
       if(!seat){
-        const offers=await Promise.all([...pending].map(async([i,{pc}])=>[i,await describe(pc)]))
+        const offers=await Promise.all([...pending].map(async([i,peer])=>[i,await describe(peer)]))
         for(const [i,sdp] of offers)await publish(i,sdp)
       }
       while(pending.size){
-        for(const [i,{pc}] of pending){
+        for(const [i,peer] of pending){
+          const {pc,stun,ip}=peer
           const sdp=current.sdps?.[players[i].id]
           if(!sdp)continue
-          await pc.setRemoteDescription({type:seat?'offer':'answer',sdp:localSDP(sdp)})
-          if(seat)await publish(i,await describe(pc))
+          await pc.setRemoteDescription({type:seat?'offer':'answer',sdp:remoteLAN(sdp,false,stun,ip)})
+          if(seat)await publish(i,await describe(peer))
           pending.delete(i)
         }
         if(!pending.size)break

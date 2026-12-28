@@ -42,7 +42,7 @@
 
 局域网和网际连接均使用[现代对局协议](baseline.md#match-protocol)，不实现 IPX 兼容、封装或回退。互联范围为兼容的 ReRA2 客户端。
 
-三个入口都遵循此规则，MO 联机须通过 G2。局域网和在线大厅各有独立的房间列表。只有玩家主动选择「网际连接」才进入云端大厅。**两种模式都使用可靠有序的通道。** LAN 只允许本地直连。网际连接优先 P2P，目标是在配置 Cloudflare TURN 后对直连失败的链路自动中继。WebSocket 仅用于大厅、房间管理与信令。详见[公网连接策略](baseline.md#internet-rtc)。
+三个入口都遵循此规则，MO 联机须通过 G2。局域网和在线大厅各有独立的房间列表。只有玩家主动选择「网际连接」才进入云端大厅。**两种模式都使用可靠有序的通道。** LAN 优先本地直连，网页辅助发现可在同一公网出口内尝试 STUN，禁用 TURN。网际连接优先 P2P，目标是在配置 Cloudflare TURN 后对直连失败的链路自动中继。WebSocket 仅用于大厅、房间管理与信令。详见[公网连接策略](baseline.md#internet-rtc)。
 
 **当前交付边界（F3、F4、F5）**。先用本机大厅验证两端列表、建房、加入、准备、开局与退出，覆盖双方轮流做房主。下载版只允许构建时指定 HTTPS 大厅或本机预览地址。LAN 的 [L1、L2、F6 验证记录](../../reports/F7/README.md#lan-validation) 已覆盖下载版 mDNS、网页版 workers.dev 实例和 Direct Connect。仍需两台物理设备、访客网络和防火墙验收。LAN 发现服务与 Internet 大厅已分别部署到 `rera2-lan-discovery.xingbizhou.workers.dev` 和 `rera2-online.xingbizhou.workers.dev`。两边的房主均可换图，客机同步预览，双方准备状态随之清空。同机浏览器已验证公网大厅换图开局及网页和下载版混合 LAN 开局。本地代码按地图限制支持 1–8 人同步加载与开局，双人局已验证车辆移动、展开、建造、出兵、攻击、维修和出售指令的同步。TURN 凭据、跨网络测试和 F4、F8 完整对局验收仍待完成。
 
