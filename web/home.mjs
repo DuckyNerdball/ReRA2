@@ -1,3 +1,4 @@
+import {loading} from './loading.mjs'
 import {keyboardEditor} from './keyboard-ui.mjs'
 import {menuSource} from './bink.mjs'
 import {openMods} from './mod-ui.mjs'
@@ -161,16 +162,15 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     document.body.classList.add('playing')
     session.container.addEventListener('gameexit',leave,{signal})
     get('main').replaceChildren(session.container)
+    let progress
     if (campaign?.kind==='new' || campaign?.kind==='skirmish') {
-      session.container.dataset.game=id
-      session.container.dataset.loading=campaign.kind==='new'
-        ? text('正在载入战役','Loading campaign')+' · '+campaign.mission.replace(/\.map$/i,'').toUpperCase()
-        : text('正在载入遭遇战','Loading skirmish')+' · '+names[id]
+      const title=missions?.querySelector('[name=mission]')?.selectedOptions[0]?.textContent
+      progress=loading(session.container,id,names[id],campaign,title,settings.language,signal)
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       const sync=bind?.(signal)
       const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
-      session.config = await launch({id,campaign,index,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
+      session.config = await launch({id,campaign,index,progress,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})
       await screen
       if (!signal.aborted) apply(session)

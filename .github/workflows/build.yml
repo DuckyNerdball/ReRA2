@@ -141,6 +141,7 @@ jobs:
           echo "$EXPECTED  build/ReRA2-wasm.zip" | sha256sum --check
           node tests/pages.mjs
           bash tools/build_pages.sh
+          node tests/pages-content.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: build/pages

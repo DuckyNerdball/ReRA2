@@ -84,7 +84,8 @@ export class Installations {
   missing(id) {
     return this.index[id]?.required?.filter(f=>!this.handle(id,f)).map(f=>f.path) ?? []
   }
-  async mount(id, signal, items=this.index[id].required) {
+  async mount(id, signal, items=this.index[id].required,progress) {
+    progress?.plan(items.map(item=>[item.path,1]),true)
     const entries = [], objects = new Map()
     for (const item of items) {
       signal.throwIfAborted()
@@ -98,6 +99,7 @@ export class Installations {
       if (digest !== item.digest) throw Error('版本不匹配 '+item.path)
       if (!objects.has(digest)) objects.set(digest,file)
       entries.push([item.path,objects.get(digest)])
+      progress?.complete(item.path)
     }
     return entries
   }
@@ -109,7 +111,7 @@ async function request(url,signal) {
   return response
 }
 
-export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods}) {
+export async function launch({id,index,store,installations,signal,run,options,container,campaign,mods,progress}) {
   const omega=id==='mental-omega' && index[id]?.omega
   const localMO=omega && installations
   if(omega)id='yuri'
@@ -125,8 +127,9 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const readRange=(url,start,size)=>fetch(url,{
     signal,headers:{Range:'bytes='+start+'-'+(start+size-1)}
   })
-  const resources = localMO ? installations.mount('mental-omega',signal) : installations ? installations.mount(id,signal) :
+  const resources = installations ? installations.mount(localMO?'mental-omega':id,signal,undefined,progress) :
     rangeMounts(config.menu,store,readRange,prefetch || !!omega)
+  progress?.stage('engine')
   if(omega && !prefetch && !installations && campaign?.kind==='new' && !navigator.connection?.saveData &&
       !(navigator.deviceMemory<8)){
     import('./omega-runtime.mjs').then(({omegaWorkingSet})=>
@@ -153,13 +156,15 @@ export async function launch({id,index,store,installations,signal,run,options,co
   const wasm=omega?'./omega/debug.wasm':config.wasm
   signal.throwIfAborted()
   const [module,entries,overlay,settings] = await Promise.all([
-    (installations?.engine ?? request)(wasm,signal).then(async response=>{
+    (installations?.engine ?? request)(wasm,signal,progress).then(async response=>{
+      progress?.stage('compile')
       const mime=response.headers.get('Content-Type')?.split(';')[0].trim()
       return mime==='application/wasm' && WebAssembly.compileStreaming ?
         WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer())
     }),
     resources,sessionFiles(store,game),preferences(store)
   ])
+  progress?.stage('rules')
   if(story && config.briefingMedia) {
     const {archive}=config.briefingMedia
     if (!installations) entries.push(...rangeMounts(archive,store,readRange))
@@ -186,6 +191,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
     }
   }
   signal.throwIfAborted()
-  await run({id,config,audioContext,module,engine:installations?.engine,files,signal,container,options,campaign,...current})
+  progress?.stage('launcher')
+  await run({id,config,audioContext,module,progress,engine:installations?.engine,files,signal,container,options,campaign,...current})
   return config
 }

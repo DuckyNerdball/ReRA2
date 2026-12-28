@@ -9,11 +9,11 @@ import {launcherWait} from './threads.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
 
-async function packageData(id,config,module,signal,engine) {
+async function packageData(id,config,module,signal,engine,progress) {
   const base=new URL(config.wasm,document.baseURI)
   async function read(path,type='arrayBuffer') {
     const url=new URL(path,base)
-    const response=engine && path.endsWith('.wasm') ? await engine(url,signal) : await fetch(url,{signal})
+    const response=engine && path.endsWith('.wasm') ? await engine(url,signal,progress) : await fetch(url,{signal})
     if (!response.ok) throw Error('无法读取 '+path)
     return response[type]()
   }
@@ -94,7 +94,10 @@ function display(container,session,signal,settings) {
     const converted=stats?performance.now():0
     if (dirty) {
       context.putImageData(frame,0,0,...dirty)
-      if (container.dataset.loading) delete container.dataset.loading
+      if (container.dataset.loading) {
+        session.progress?.stage('ready')
+        delete container.dataset.loading
+      }
     }
     if (stats) {
       if(accelerated)stats.simdPresents++
@@ -322,6 +325,7 @@ async function execute({parent,child},session,files,signal) {
     throw done
   }
   async function processGuest({meta,code}) {
+    if(!meta.launcher)session.progress?.stage('game')
     const invoke=(i,...args)=>x.__indirect_function_table.get(i)(...args)
     const env={invoke_viij:invoke,invoke_ii:invoke,invoke_vi:invoke,invoke_vii:invoke,
       _emscripten_throw_longjmp(){throw Error('longjmp unsupported')}}
@@ -333,6 +337,7 @@ async function execute({parent,child},session,files,signal) {
       const {attachOmega}=await import('./omega-runtime.mjs')
       await attachOmega(x,host,meta,session.omega,session.now)
     }
+    if(!meta.launcher)session.progress?.stage('world')
     session.desktops.set(meta.launcher?1:2,host.ui)
     const address=meta.game==='ra2'?0xa40d2c:0xa8ed84
     if(!meta.launcher)session.inBattle=()=>{
@@ -465,6 +470,7 @@ async function execute({parent,child},session,files,signal) {
       if (session.waitForMap && !session.mapArt && !meta.launcher &&
           (name==='kernel32.dll!CreateFileA' || name==='kernel32.dll!FindFirstFileA')){
         session.mapArt=/(?:^|[\\/])load(?:md)?\.mix$/i.test(host.str(host.arg(0)))
+        if(session.mapArt)session.progress?.stage('map')
       }
       if (stats) stats.wasmMs+=performance.now()-begin
       if(pc===0x20504 && stats)session.drawSlice?.()
@@ -512,10 +518,10 @@ async function execute({parent,child},session,files,signal) {
   try {await processGuest(parent)} catch(e) {if (e!==done) throw e}
 }
 
-export async function run({id,config,audioContext,module,engine,files,container,signal,settings,campaign,sync}) {
-  const programs=await packageData(id,config,module,signal,engine)
+export async function run({id,config,audioContext,module,engine,files,container,signal,settings,campaign,sync,progress}) {
+  const programs=await packageData(id,config,module,signal,engine,progress)
   signal.throwIfAborted()
-  const session={sync,volume:config.volume,video:false,movies:new Set(),
+  const session={sync,progress,volume:config.volume,video:false,movies:new Set(),
     named:new Map(),desktops:new Map(),keys:new Set(),storage:()=>navigator.storage.estimate(),
     now:(t=performance.now())=>Math.floor(t),
     event(name) {container.dataset.event=name}}
@@ -544,8 +550,12 @@ export async function run({id,config,audioContext,module,engine,files,container,
     // Startup and loading a save also visit these menus. Wait for a confirmed
     // quit or the skirmish results dialog, then leave only on the menu transition.
     let quit=false,scored=false
-    session.onCommand=(box,id)=>{
-      if(!sync && box.resourceId===182)quit=id===1737
+    session.onCommand=(box,id,notification)=>{
+      if(sync || box.resourceId!==182 || notification!==0)return
+      quit=id===1737
+      // MO skirmish opens an indirect dialog instead of the retail menu.
+      // Leave on the confirmed Quit click, never on focus or Resume.
+      if(quit && session.match?.omega)container.dispatchEvent(new Event('gameexit'))
     }
     session.onDialog=box=>{
       if(box.resourceId===264)scored=true
@@ -577,6 +587,7 @@ export async function run({id,config,audioContext,module,engine,files,container,
     if (!signal.aborted) container.dispatchEvent(new Event('gameexit'))
   }).catch(e=>{
     if (signal.aborted) return
+    container.querySelector('.deployment')?.remove()
     delete container.dataset.loading
     console.error(e)
     const message=document.createElement('p')

@@ -103,7 +103,7 @@ export class Files {
           if (pos>=initial.size) return new Uint8Array(0)
           if (pos<start || Math.min(pos+n,initial.size)>start+cache.length) {
             start=pos
-            cache=new Uint8Array(await initial.slice(pos,pos+65536).arrayBuffer())
+            cache=new Uint8Array(await initial.slice(pos,pos+(initial.readAhead??65536)).arrayBuffer())
           }
           const bytes=cache.slice(pos-start,pos-start+n)
           pos+=bytes.length

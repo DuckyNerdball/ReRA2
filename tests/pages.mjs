@@ -40,3 +40,35 @@ try {
   await assert.rejects(bytes(view(files.a,4,()=>new ArrayBuffer(1))),/Incomplete/)
 } finally {globalThis.fetch=saved}
 console.log('Pages block reads, caching, integrity and cancellation OK')
+
+// Physical pages 3,1,2,0,4 cover an unaligned last page and a cross-block read.
+const pageSize=8192
+const logical=Uint8Array.from({length:4*pageSize+581},(_,i)=>(i*13+(i>>13))&255)
+const disk=new Uint8Array(5*pageSize)
+for(const [at,i] of [3,1,2,0,4].entries())
+  disk.set(logical.subarray(i*pageSize,(i+1)*pageSize),at*pageSize)
+const archive=view({startup:[3,1,1,2],offset:0,size:logical.length,parts:[0,1,2]},pageSize*2,
+  i=>disk.slice(i*pageSize*2,(i+1)*pageSize*2).buffer)
+assert.deepEqual(new Uint8Array(await archive.arrayBuffer()),logical)
+assert.deepEqual(new Uint8Array(await archive.slice(17).slice(8000,30000).arrayBuffer()),logical.slice(8017,30017))
+
+const {meter}=await import('../web/loading.mjs')
+const frames=[]
+const progress=meter(state=>frames.push(state))
+progress.plan([['engine',100],['content',200],['content',200]])
+progress.stage('engine')
+progress.transfer(47)
+progress.complete('content',true)
+progress.complete('content',true)
+progress.complete('optional')
+assert.equal(frames.at(-1).verified,200)
+assert.equal(frames.at(-1).cached,200)
+assert.equal(frames.at(-1).received,47)
+progress.complete('engine')
+progress.stage('map')
+assert.equal(frames.at(-1).value,99)
+progress.stage('ready')
+progress.activity(1,0)
+assert.equal(frames.at(-1).value,100)
+assert.equal(frames.at(-1).reading,0)
+console.log('Archive offsets and loading progress OK')

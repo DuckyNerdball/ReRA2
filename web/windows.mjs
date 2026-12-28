@@ -51,7 +51,7 @@ export function desktop({x,base,view,mem,put,get,arg,str,alloc,imports,pool,sess
   function dispatch(w,msg,wp,lp,done,proc=w?.proc) {
     if (!w) return done(0)
     if (session.trace && (msg===0xf5 || msg===0x111 || msg===0x201 || msg===0x202)) console.log('control',w.id,msg,wp,proc)
-    if (msg===0x111) session.onCommand?.(w,wp&0xffff)
+    if (msg===0x111) session.onCommand?.(w,wp&0xffff,wp>>>16)
     if (proc===dialogProc) proc=w[4]
     if (proc && proc!==builtinProc) return send(proc,[w.hwnd,msg,wp,lp],done)
     if (msg===13) return done(writeText(w.title,lp,wp))

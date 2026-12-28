@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const game=process.argv[2]
 const quit=process.argv[3]==='quit' && (process.argv[4] || 'campaign')
-assert([undefined,'ra2','yuri'].includes(game) || (game==='mental-omega' && quit==='campaign'))
+assert([undefined,'ra2','yuri'].includes(game) || (game==='mental-omega' && quit))
 async function start(game,quit){
   const q=s=>document.querySelector(s)
   let tick=0
@@ -70,7 +70,7 @@ async function start(game,quit){
   return {x:Math.floor(r.left+r.width/2),y:Math.floor(r.top+r.height/2)}
 }
 
-await runChrome('('+start+')('+JSON.stringify(game)+','+JSON.stringify(quit)+')','http://127.0.0.1:'+(process.env.PORT||8940)+'/#measure',quit?240000:120000,async(point,call)=>{
+await runChrome('('+start+')('+JSON.stringify(game)+','+JSON.stringify(quit)+')',(process.env.SITE || 'http://127.0.0.1:'+(process.env.PORT||8940)+'/')+'#measure',quit?240000:120000,async(point,call)=>{
   const read=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true})).result.value
   const wait=async test=>{
     for(let i=0;i<(quit?240:60);i++){

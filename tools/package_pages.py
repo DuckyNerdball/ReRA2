@@ -17,7 +17,36 @@ from pages_assets import CHUNK, MIB
 DECODER = 'b590b7ea774bd82e812d74c572d6c9fcd4abef4da752c974e8d335439f63e69c'
 
 
-def publish_content(folder, target, versions):
+PAGE = 8192
+
+
+def reorder(entry, runs, unpack, write, pool, digest):
+    """Group startup reads and keep all other archive pages in file order."""
+    raw = b''.join(unpack(k) for k in entry['parts'])
+    if entry['offset'] or len(raw) != entry['size'] or sha256(raw).hexdigest() != digest:
+        raise ValueError('Unexpected startup archive')
+    pages = (len(raw)+PAGE-1)//PAGE
+    order = []
+    for start, count in zip(runs[::2], runs[1::2], strict=True):
+        order.extend(range(start, start+count))
+    hot = set(order)
+    if len(hot) != len(order) or not hot or min(hot) < 0 or max(hot) >= pages:
+        raise ValueError('Invalid startup ranges')
+    order.extend(i for i in range(pages) if i not in hot)
+    entry['startup'] = runs
+    # Move only whole pages. Zero pad the last partial page if it moves.
+    def encode_block(first):
+        chunk = b''.join(raw[i*PAGE:(i+1)*PAGE].ljust(PAGE,b'\0')
+                         for i in order[first:first+CHUNK//PAGE])
+        payload = lzma.compress(chunk, check=lzma.CHECK_CRC32, preset=6)
+        if lzma.decompress(payload) != chunk:
+            raise ValueError('Archive repack failed')
+        return write(payload, chunk)
+
+    entry['parts'] = list(pool.map(encode_block, range(0, pages, CHUNK//PAGE)))
+
+
+def publish_content(folder, target, versions, pool):
     index = json.loads((folder/'index.json').read_bytes())
     files = index['files']
     required = {entry['digest'] for p in versions.values() for entry in p['required']}
@@ -26,38 +55,48 @@ def publish_content(folder, target, versions):
     blocks = index['blocks'] = {}
     target.mkdir()
 
+    def write(data, raw):
+        key = sha256(data).hexdigest()
+        blocks[key] = dict(size=len(raw), digest=sha256(raw).hexdigest())
+        (target/(key+'.bin')).write_bytes(data)
+        return key
+
     @lru_cache(maxsize=8)
-    def unpack(key):
+    def unpack(key, copy=False):
         if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
             raise ValueError('Invalid chunk name')
-        name = key+'.bin'
-        data = (folder/name).read_bytes()
+        data = (folder/(key+'.bin')).read_bytes()
         if sha256(data).hexdigest() != key:
             raise ValueError('Compressed content digest mismatch')
         raw = lzma.decompress(data)
         if len(raw) > CHUNK:
             raise ValueError('Oversize resource')
-        blocks[key] = dict(size=len(raw), digest=sha256(raw).hexdigest())
-        (target/name).write_bytes(data)
+        if copy:
+            write(data, raw)
         return raw
 
+    layout = json.loads((ROOT/'tools/pages/startup.json').read_bytes())
+    startup = {item['digest']: layout[item['path']] for p in versions.values()
+               for item in p['required'] if item['path'] in layout}
     for digest, entry in files.items():
+        if digest in startup:
+            reorder(entry, startup[digest], unpack, write, pool, digest)
+            continue
         check = sha256()
         remaining, first = entry['size'], entry['offset']
         for key in entry['parts']:
-            block = unpack(key)
+            block = unpack(key, True)
             data = memoryview(block)[first:first+remaining]
             check.update(data)
             remaining -= len(data)
             first = 0
         if remaining or check.hexdigest() != digest:
             raise ValueError('Game file digest mismatch: '+digest)
-    # Recorded intersection of first-mission and skirmish startup reads.
     hints = json.loads((ROOT/'tools/pages/warm.json').read_bytes())
     index['warm'] = {}
     for game, rows in hints.items():
         by_name = {f['path']: files[f['digest']]['parts'] for f in versions[game]['required']}
-        index['warm'][game] = [by_name[name][part] for name, part in rows]
+        index['warm'][game] = [by_name[name][i] for name, parts in rows.items() for i in parts]
     return index
 
 
@@ -96,7 +135,7 @@ def package(desktop, content, decoder, output, jobs):
         with ThreadPoolExecutor(jobs) as pool:
             engines = [pool.submit(engine, item) for item in routes.items()]
             versions = json.loads((site/'versions.json').read_bytes())
-            manifest = publish_content(content, site/'content', versions)
+            manifest = publish_content(content, site/'content', versions, pool)
             manifest['engines'] = dict(job.result() for job in engines)
         (site/'packed.json').write_bytes(encode(manifest))
         if sha256(decoder.read_bytes()).hexdigest() != DECODER:

@@ -25,12 +25,23 @@ async function smoke(id,mode){
   q('section:not([hidden]) .'+mode).click()
   const button=q(mode==='campaign'?'.missions[open] .launch':'.match[open] .start-battle')
   if(!button||button.disabled)throw Error('Cannot start '+id)
+  const samples=[]
+  const observer=new MutationObserver(()=>{
+    const bar=q('main [role=progressbar]')
+    if(bar?.hasAttribute('aria-valuenow'))samples.push(Number(bar.getAttribute('aria-valuenow')))
+  })
+  observer.observe(q('main'),{subtree:true,attributes:true,attributeFilter:['aria-valuenow']})
   button.click()
   await until(()=>tick>=15)
-  const paths=performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname)
+  observer.disconnect()
+  if(q('main [data-loading]')||!samples.some(v=>v>0 && v<100)||samples.some((v,i)=>v<samples[i-1]))
+    throw Error('Unexpected progress: '+samples)
+  const entries=performance.getEntriesByType('resource')
+  const bytes=entries.reduce((total,r)=>total+r.encodedBodySize,0)
+  const paths=entries.map(r=>new URL(r.name).pathname)
   if(paths.some(path=>!path.startsWith(location.pathname)||path.includes('campaign-media')))
     throw Error('Out of scope '+paths.find(path=>!path.startsWith(location.pathname)))
-  return {id,mode,tick,ms:Math.round(performance.now()-start),engines:paths.filter(p=>p.endsWith('.wasm.bin')),
+  return {id,mode,tick,bytes,updates:samples.length,ms:Math.round(performance.now()-start),engines:paths.filter(p=>p.endsWith('.wasm.bin')),
     chunks:paths.filter(p=>p.includes('/content/')).length,canvas:q('main canvas')?.width}
 }
 
