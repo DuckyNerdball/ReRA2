@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {TurnBudget} from '../worker/online.mjs'
+import {Room,TurnBudget} from '../worker/online.mjs'
 
 const real=globalThis.fetch,clock=Date.now
 let now=clock(),queries=0,revoked=[],result,stored,alarm
@@ -48,6 +48,24 @@ try{
   await gate.alarm()
   assert.equal(revoked.length,2)
   assert.equal((await request({source:'d'})).status,409)
+  // Exercise the actual signaling path too. Neither endpoint should get
+  // credentials, including when the host asks to renew a live relay.
+  const room=new Room({id:'test'},{...gate.env,TURN_BUDGET:{
+    idFromName:name=>name,
+    get:()=>({fetch:(url,init)=>gate.fetch(new Request(url,init))})
+  }})
+  const messages=[[],[]]
+  room.started=true
+  room.members=messages.map(out=>({source:'192.0.2.1',generation:1,expires:now+180000,
+    ws:{readyState:1,send:data=>out.push(JSON.parse(data))}}))
+  for(const reason of ['renew','timeout']){
+    await room.relay(...room.members,{revision:0,to:1,generation:1,reason})
+    for(const [i,out] of messages.entries()){
+      assert.deepEqual(out.shift(),{op:'relay-error',session:'test',seat:1-i,revision:0,generation:2,reason:'budget'})
+      assert.equal(out.length,0)
+    }
+    now+=61000
+  }
   now+=31*86400000
   result={data:{viewer:{accounts:[{turn:[],sfu:[]}]}}}
   assert((await request({source:'d'})).ok)

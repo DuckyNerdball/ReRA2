@@ -357,6 +357,9 @@ export class Room {
       keys(m,'op')
       if (m.op==='leave') return this.leave(p)
       p.expires=Date.now()+ttl
+      // Keep the downstream WebSocket active through idle proxy timeouts.
+      // No seat: older clients ignore this without touching the game links.
+      p.ws.send('{"op":"pong"}')
       if (!seat && !this.started) this.publish()
       return
     }

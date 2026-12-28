@@ -154,6 +154,12 @@ try {
   await ready()
   a.send('start',{revision})
   await both('start')
+  for(const player of [a,c]){
+    player.send('ping')
+    assert.deepEqual(await player.next('pong'),{op:'pong'})
+  }
+  a.assertEmpty()
+  c.assertEmpty()
   assert.equal((await list(1))[0].host,'B')
   assert.equal((await request(session)).status,404)
   c.send('relay',{...relay,to:0})
