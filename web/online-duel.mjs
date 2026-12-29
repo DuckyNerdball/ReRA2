@@ -36,7 +36,7 @@ export async function duelPreset(game,profile) {
       .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-10',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-11',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])

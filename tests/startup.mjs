@@ -625,6 +625,13 @@ async function execute(dir) {
       const base=ra2?0xa3d298:0xa8b238
       const match=session.match
       assert.equal(host.get(base+24),match.mode)
+      if(!omega){
+        // Check the spawned house, after the engine has consumed the session fields.
+        const human=host.get(ra2?0xa35db4:0xa83d4c)
+        assert.equal(host.str(host.get(human+0x34)+0x24),'Americans')
+        const colors=ra2?0x7f3224:0x83ed14
+        assert.equal(host.get(human+(ra2?0x15f40:0x16054)),host.mem[colors+match.players[0].color])
+      }
       if(process.env.TEAM) {
         assert.equal(host.get(0xa8b39c),0)
         assert.equal(host.get(base+164),1)

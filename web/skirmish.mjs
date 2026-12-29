@@ -67,8 +67,9 @@ export function configureMatch(x,mem,get,put,match) {
       put(s+196+i*4,p?.team??-1)
     }
   }
-  put(ra2?0xa3d3bc:0xa8b3ac,players[0].color)
-  put(ra2?0xa3d3b4:0xa8b394,players[0].country)
+  // Native registration copies these into player +0x4b (country) and +0x53 (color).
+  put(ra2?0xa3d3bc:0xa8b3ac,players[0].country)
+  put(ra2?0xa3d3b4:0xa8b394,players[0].color)
   x.enterGuest(ra2?0x5c34d0:0x5e2f80,1)
   put(x.stack(),0x20514)
 }

@@ -880,7 +880,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     while (session.foreground) await session.foreground
     if(localPlayer && get(0xa8da84)===1) {
       const player=get(get(0xa8da78))
-      if(!player || get(player+0x53)!==localPlayer.country) throw Error('Unexpected player registration')
+      if(!player || get(player+0x4b)!==localPlayer.country || get(player+0x53)!==localPlayer.color)
+        throw Error('Unexpected player registration')
       put(0xa8b39c,localPlayer.position)
       put(0xa8b3a4,localPlayer.team)
       put(player+0x5b,localPlayer.position)
