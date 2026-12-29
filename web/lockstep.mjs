@@ -2,6 +2,44 @@ import {orderLimit} from './protocol.mjs'
 import {missionQueue} from './mission-queue.mjs'
 import {bindAtSpawn} from './seat-control.mjs'
 
+// Once the input window is full, estimate a sustainable interval over a
+// complete round of submissions. This is a lower bound on the time between
+// releases, never a replacement for the engine's own speed control.
+export function stepPacer(capacity){
+  // At the ceiling the sender has submitted the current tick plus capacity
+  // future ticks. Sample all of them so a single delivery burst cannot
+  // masquerade as a fast link.
+  const span=capacity+1
+  let period=0,start,steps=0,blocked=0,peak=0,reserve=Infinity,previous
+  function remaining(now){
+    return period?Math.max(0,previous+period-now):0
+  }
+  function release(now,wait,depth){
+    previous=now
+    if(start===undefined){start=now;return}
+    blocked+=wait
+    peak=Math.max(peak,wait)
+    reserve=Math.min(reserve,depth)
+    if(++steps<span)return
+    const elapsed=now-start
+    if(peak>=40&&blocked>elapsed*.06){
+      // Leave room for jitter. An isolated long pause must not impose an
+      // unbounded delay on later orders.
+      period=Math.min(50,elapsed/span*1.12)
+    }else if(period){
+      // Probe faster when batches arrive comfortably ahead of consumption.
+      if(elapsed/span>period*1.25)period=0
+      else if(reserve>=capacity/2)period*=.55
+      else if(reserve>=capacity/4)period*=.93
+      if(period<4)period=0
+    }
+    start=now
+    steps=blocked=peak=0
+    reserve=Infinity
+  }
+  return {remaining,release,get interval(){return period}}
+}
+
 // Only complete, ordered batches release a simulation step.
 export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=delay,seeds,submit,validTarget,inspect,signal,timeout=60000,loadTimeout=300000}) {
   if(!['ra2','yuri'].includes(game)||!Number.isInteger(count)||count<1||count>8||!Number.isInteger(seat)||seat<0||seat>=count||seeds.length!==2||
@@ -15,6 +53,7 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
   let received=0,submitted=0
   // Buffer future local inputs only. Every seat must still consume the
   // same complete host batches in order, irrespective of its buffer depth.
+  let pace
   let ahead=delay,waitMs=0,stalls=0,stable=0,totalWait=0
   let longest=0,lastLate=-Infinity,lowWater=Infinity,peakWait=0
   function adapt(ms){
@@ -39,11 +78,12 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
       const limit=late&&recurring?maxDelay:Math.min(maxDelay,Math.max(ahead,12))
       ahead=Math.min(limit,ahead+growth)
       stable=0
-    }else if(waitMs<6&&lowWater>=2){
+    }else if(!pace?.interval&&waitMs<6&&lowWater>=2){
       // Shrinking skips one future submission. Only do it on an idle tick
       // so an order waiting in the native queue cannot be dropped.
       if(++stable>=10&&ahead>delay&&!pending.length){
         ahead--
+        pace=undefined
         stable=0
       }
     }else stable=0
@@ -65,7 +105,7 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
       waiting=undefined
     }else ready.push(batch)
   }
-  async function barrier(host,next) {
+  async function barrier(host,next,sleep) {
     if(next!==frame+1||seed!==2)throw Error('Unexpected simulation step or seed')
     frame=next
     if(count>1){
@@ -89,6 +129,13 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
     if(closed)throw closed
     let timer
     try {
+      // Send first so the timer overlaps transit. Never catch up missed
+      // deadlines by releasing a burst. Only genuine starvation counts as Wait.
+      if(pace?.interval&&sleep){
+        const remaining=pace.remaining(performance.now())
+        if(remaining>=1)await sleep(remaining)
+        if(closed)throw closed
+      }
       const since=ready.length||frame===1?undefined:performance.now()
       const batch=ready.shift()??await new Promise((resolve,reject)=>{
         waiting={resolve,reject,since}
@@ -97,7 +144,12 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
       })
       if(closed)throw closed
       if(batch.frame!==frame)throw Error('Out of order match batch')
-      adapt(since===undefined?0:performance.now()-since)
+      const now=performance.now(),wait=since===undefined?0:now-since
+      if(sleep&&maxDelay>delay&&ahead===maxDelay){
+        pace??=stepPacer(maxDelay)
+        pace.release(now,wait,ready.length)
+      }
+      adapt(wait)
       released=true
       if(batch.inputs.some(i=>i.commands.length))
         ring.applyBatch(frame,batch.inputs,control,validTarget,delay>0)
@@ -106,7 +158,7 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
       waiting=undefined
     }
   }
-  function poll(host,x,name) {
+  function poll(host,x,name,sleep) {
     if(closed)throw closed
     if(name==='kernel32.dll!GetTickCount'&&host.get(x.stack())===(ra2?0x5158e4:0x52fdf4)) {
       if(seed>=seeds.length)throw Error('Unexpected random initialization')
@@ -120,7 +172,7 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
     if(count>1)control??=bindAtSpawn(game,host,seat,scripted,count)
     const next=host.get(tick)
     if(!frame&&next!==1)return
-    if(next!==frame)return barrier(host,next)
+    if(next!==frame)return barrier(host,next,sleep)
     const orders=ring?.take(frame)
     if(orders)pending.push(...orders)
   }
@@ -129,5 +181,5 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
     peakWait=0
     return peak
   }
-  return {poll,apply,stop,takePeakWait,get frame(){return frame},get ahead(){return ahead},get waitMs(){return totalWait+(waiting?.since===undefined?0:performance.now()-waiting.since)},get loading(){return !released}}
+  return {poll,apply,stop,takePeakWait,get interval(){return pace?.interval??0},get frame(){return frame},get ahead(){return ahead},get waitMs(){return totalWait+(waiting?.since===undefined?0:performance.now()-waiting.since)},get loading(){return !released}}
 }

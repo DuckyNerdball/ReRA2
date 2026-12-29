@@ -492,7 +492,7 @@ async function execute({parent,child},session,files,signal) {
         const camera=meta.game==='yuri' && session.inBattle() && host.get(0x887324)
         const rules=meta.game==='ra2'?0xa3d298:0xa8b238
         session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
-          ahead:session.sync?.ahead,networkWait:session.sync?.waitMs,
+          ahead:session.sync?.ahead,networkWait:session.sync?.waitMs,paceMs:session.sync?.interval,
           ...(session.match&&session.sync?{matchOptions:{speed:6-host.get(rules+48),
             credits:host.get(rules+36),units:host.get(rules+56),
             shortGame:!!host.mem[rules+42],redeploy:!!host.mem[rules+(meta.game==='ra2'?168:232)],
@@ -545,7 +545,7 @@ async function execute({parent,child},session,files,signal) {
       if (stats) stats.wasmMs+=performance.now()-begin
       if(pc===0x20504 && stats)session.drawSlice?.()
       if(sync) {
-        const step=sync.poll(host,x,name)
+        const step=sync.poll(host,x,name,session.delay)
         if(step===true)continue
         if(step)await step
       }

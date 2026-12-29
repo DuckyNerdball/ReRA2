@@ -233,9 +233,11 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
         signal:new AbortController().signal,submit(n){assert.equal(n,++sent);return true}})
       for(let i=0;i<2;i++)burst.poll(host,cpu,'kernel32.dll!GetTickCount')
       burst.poll(host,cpu)
-      for(let f=1;f<=84;f++){
+      let paced=0
+      const sleep=async ms=>{now+=ms;paced+=ms}
+      for(let f=1;f<=96;f++){
         put(tick,f)
-        const next=burst.poll(host,cpu)
+        const next=burst.poll(host,cpu,undefined,sleep)
         if(f%12===0)now+=480
         burst.apply({frame:f,inputs:[]})
         await next
@@ -245,7 +247,23 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
       assert.equal(burst.ahead,32)
       assert.equal(burst.takePeakWait(),480)
       assert.equal(burst.takePeakWait(),0)
+      assert(paced>0&&burst.interval>0)
+      const wait=burst.waitMs
+      put(tick,97)
+      const step=burst.poll(host,cpu,undefined,sleep)
+      burst.apply({frame:97,inputs:[]})
+      await step
+      assert.equal(burst.waitMs,wait)
+      assert.equal(burst.takePeakWait(),0)
+      // A batch may arrive during a scheduled delay. Ending the match must
+      // still prevent that batch from reaching the engine.
+      put(tick,98)
+      let resume
+      const stoppedStep=burst.poll(host,cpu,undefined,()=>new Promise(r=>{resume=r}))
+      burst.apply({frame:98,inputs:[]})
       burst.stop()
+      resume()
+      await assert.rejects(stoppedStep,/Match ended/)
     }finally{globalThis.performance=clock}
   }
 }

@@ -58,7 +58,8 @@ function showNetwork(container,sync,signal,text){
           return name+(p.rttMs===undefined?'':' '+p.rttMs+' ms')
         })
         label.textContent=[...route,rate+text(' 步/秒',' ticks/s'),text('提前 ','Ahead ')+sync.ahead,
-          text('等待 ','Wait ')+blocked+'%',text('最长等待 ','Peak ')+peak+' ms'].join(' · ')
+          text('等待 ','Wait ')+blocked+'%',text('最长等待 ','Peak ')+peak+' ms',
+          ...(sync.interval?[text('调速目标 ','Pace ')+Math.round(1000/sync.interval)+text(' 步/秒',' ticks/s')]:[])].join(' · ')
       }
       last={now,frame,wait}
     }

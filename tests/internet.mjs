@@ -8,12 +8,15 @@ import {createHash} from 'node:crypto'
 import {once} from 'node:events'
 import {readFile,mkdtemp,link,rm,mkdir} from 'node:fs/promises'
 
-async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,latency,probe,ip) {
+async function run(game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,latency,probe,ip,gameSpeed) {
   const clients=[]
   // Increasing delay preserves ordering. Only delay match traffic, leaving
   // signaling, map download, readiness and browser scheduling unchanged.
-  const jitter=latency==='jitter',bursts=latency==='bursts'
-  const rtts=bursts?[520,660,60]:jitter?[80,160,240]:[0,10,40,100,160,240,320], span=bursts?240:jitter?128:64
+  const jitter=latency==='jitter',bursts=latency==='bursts',pace=latency==='pace'
+  // Fixed RTT, then variable RTT, then return to the original link.
+  const rtts=pace?[0,600,[611,562,605,573,717,663,591,845,525],0]:
+    bursts?[520,660,60]:jitter?[80,160,240]:[0,10,40,100,160,240,320]
+  const span=pace?450:bursts?240:jitter?128:64
   if(latency&&(tabs||count!==2||custom))throw Error('Latency test needs two RTC peers and a stock map')
   const testId=crypto.randomUUID().slice(0,6)
   let offline=false
@@ -53,7 +56,7 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       client.frame=e.detail.tick
       if(client.frame>0)client.matchOptions=e.detail.matchOptions
       if(latency&&client.frame>0&&client.frame!==client.samples.at(-1)?.frame)
-        client.samples.push({frame:client.frame,time:performance.now(),ahead:e.detail.ahead,wait:e.detail.networkWait})
+        client.samples.push({frame:client.frame,time:performance.now(),ahead:e.detail.ahead,wait:e.detail.networkWait,pace:e.detail.paceMs})
     })
     if(latency){
       view.contentWindow.SharedWorker=undefined // model two different computers
@@ -72,7 +75,8 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       proto.send=function(bytes){
         if(this.label==='match'&&client.frame>0){
           client.packets++
-          let delay=rtts[Math.min(rtts.length-1,Math.floor(client.frame/span))]/2
+          const rtt=rtts[Math.min(rtts.length-1,Math.floor(client.frame/span))]
+          let delay=(Array.isArray(rtt)?rtt[Math.floor(client.frame/36)%rtt.length]:rtt)/2
           if(bursts){
             // The last phase groups host deliveries into half-second bursts.
             // Never let a newer packet overtake an earlier delayed one.
@@ -237,7 +241,8 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
   if(count===2)await until(()=>room(0,'.start:enabled'),'ready')
   // Change each room rule after both players are ready. The guest
   // sees only the server-confirmed value, including zeros, across map changes.
-  const edits=!latency&&count===2&&!custom&&game!=='mental-omega'?{speed:3,credits:7500,units:0,shortGame:false,redeploy:false,crates:true,superWeapons:true}:null
+  const edits=gameSpeed!==null?(gameSpeed===4?null:{speed:gameSpeed}):
+    !latency&&count===2&&!custom&&game!=='mental-omega'?{speed:3,credits:7500,units:0,shortGame:false,redeploy:false,crates:true,superWeapons:true}:null
   if(edits){
     for(const [key,n] of Object.entries(edits)){
       if(typeof n==='boolean'){
@@ -353,29 +358,35 @@ async function run(game,directory,installed,custom,archive,count,slow,abortLoad,
       doc.querySelector('.internet .error,.lobby .error')?.textContent])
     if(problem.some(([, ,e,r])=>e||r))throw Error(JSON.stringify(problem))
     return clients.every(c=>c.frame>=(latency?rtts.length*span:40))
-  },'simulation',game==='mental-omega'?240:145)
+  },'simulation',pace?270:game==='mental-omega'?240:145)
   if(edits&&clients.some(c=>Object.keys(edits).some(k=>c.matchOptions?.[k]!==edits[k])))
     throw Error('Engine room options mismatch '+JSON.stringify(clients.map(c=>c.matchOptions)))
   const frames=clients.map(c=>c.frame)
   if(clients.some(c=>c.doc.querySelector('.deployment')))throw Error('loading panel still visible')
-  if(Math.max(...frames)-Math.min(...frames)>(bursts?32:latency?6:2))throw Error('ticks '+frames)
+  if(Math.max(...frames)-Math.min(...frames)>(pace||bursts?32:latency?6:2))throw Error('ticks '+frames)
   pick(count-1,'main > div').dispatchEvent(new Event('gameexit'))
   await until(()=>clients.every(c=>!c.doc.body.classList.contains('playing')),'exit')
   // Read persisted guest copies after the match, independently of the in-memory snapshot.
   const transfer=probe||ip?{stun:clients.map(c=>c.stun)}:{}
+  if(pace){
+    transfer.gameSpeed=gameSpeed
+    if(clients.some(c=>c.matchOptions?.speed!==gameSpeed))throw Error('Pacing changed room speed')
+  }
+  const warmup=pace?150:14
   if(latency)transfer.speed=rtts.map((rtt,index)=>({
     addedRttMs:rtt,groupMs:bursts&&index===2?520:0,
+    ...(pace?{paceMs:clients.map(c=>+c.samples.findLast(s=>s.frame<(index+1)*span-2).pace.toFixed(1))}:{}),
     longestGapMs:clients.map(({samples})=>{
-      const window=samples.filter(s=>s.frame>=index*span+(bursts?80:14)&&s.frame<(index+1)*span-2)
+      const window=samples.filter(s=>s.frame>=index*span+(bursts?80:warmup)&&s.frame<(index+1)*span-2)
       return Math.round(Math.max(...window.slice(1).map((s,i)=>s.time-window[i].time)))
     }),
     ahead:clients.map(c=>c.samples.findLast(s=>s.frame<(index+1)*span-2)?.ahead),
     waitMs:clients.map(({samples})=>{
-      const window=samples.filter(s=>s.frame>=index*span+14&&s.frame<(index+1)*span-2)
+      const window=samples.filter(s=>s.frame>=index*span+warmup&&s.frame<(index+1)*span-2)
       return Math.round(window.at(-1).wait-window[0].wait)
     }),
     stepsPerSecond:clients.map(({samples,packets})=>{
-      const first=samples.find(s=>s.frame>=index*span+14)
+      const first=samples.find(s=>s.frame>=index*span+warmup)
       const last=samples.findLast(s=>s.frame<(index+1)*span-2)
       if(packets<200||!first||!last||last.frame-first.frame<36)throw Error('Insufficient RTC samples')
       return +(1000*(last.frame-first.frame)/(last.time-first.time)).toFixed(1)
@@ -416,6 +427,9 @@ if(process.argv.includes('--pack')){
   archive=pack([314,315].map(seed=>({name:'Arena'+seed,
     text:generate({size:112,climate:'TEMPERATE',ore:5,light:1,terrain:2,players:2,seed}).text}))).toString('base64')
 }
+const pace=process.argv.includes('--pace')
+const gameSpeed=process.env.TEST_SPEED!==undefined?Number(process.env.TEST_SPEED):pace?6:null
+if(gameSpeed!==null&&(!Number.isInteger(gameSpeed)||gameSpeed<0||gameSpeed>6))throw Error('TEST_SPEED must be 0–6')
 const count=Number(process.env.TEST_PLAYERS||2)
 const tabs=process.argv.includes('--mixed-tabs')?'mixed':process.argv.includes('--tabs')?'local':null
 if(tabs && (!process.argv.includes('--assisted')||count<(tabs==='mixed'?3:2)))
@@ -496,10 +510,10 @@ try {
   for(const game of process.env.TEST_GAME?[process.env.TEST_GAME]:['ra2','yuri']) {
     const pairs=cross?[[0,1]]:matrix?[[],[0],[1],[0,1]]:[download && directory?[game==='ra2'?0:1]:[]]
     for(const installed of pairs){
-      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,process.argv.includes('--bursts')?'bursts':process.argv.includes('--jitter')?'jitter':process.argv.includes('--latency'),
-        process.argv.includes('--stun-fallback')?'mock':process.argv.includes('--separate')?'native':null,process.env.TEST_HOST_IPV4])+')'
+      const expression='('+run+')(...'+JSON.stringify([game,directory,installed,custom,archive,count,slow,abortLoad,source,tabs,pace?'pace':process.argv.includes('--bursts')?'bursts':process.argv.includes('--jitter')?'jitter':process.argv.includes('--latency'),
+        process.argv.includes('--stun-fallback')?'mock':process.argv.includes('--separate')?'native':null,process.env.TEST_HOST_IPV4,gameSpeed])+')'
       const [host,guest]=[0,1].map(i=>installed.includes(i)?'download':'web')
-      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,Math.max(55000*count,game==='mental-omega'?410000:280000),undefined,isolate)
+      const result=installed.length?await mixed(game,expression,installed.length):await runChrome(expression,url,Math.max(55000*count,pace?390000:game==='mental-omega'?410000:280000),undefined,isolate)
       console.log(result.speed?JSON.stringify(result):{host,guest,...result})
     }
   }
