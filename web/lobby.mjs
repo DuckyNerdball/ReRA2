@@ -179,7 +179,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       instrument.replaceChildren(el('h2','',t('Battle','作战')),img)
       info.replaceChildren(el('strong','',img.alt),el('span','',games[game]))
   }
-  function showRoom(title,players,buttons,preset,transfer,selectMap) {
+  function showRoom(title,players,buttons,preset,transfer,selectMap,setOptions) {
     const scenario=preset?.campaign
     enter(title,scenario)
     const names=players.map(p=>p.name+(p.ready?' ✓':'')).join(' · ')
@@ -221,14 +221,38 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       }
       table.classList.add('fixed')
       const rules=group('rules')
-      for(const [label,value] of [
-        [t('Short Game','快速游戏'),scenario.shortGame],[t('Game Speed','游戏速度'),String(scenario.speed)],
-        [t('MCV Repacks','基地车可收起'),scenario.redeploy],[t('Credits','初始资金'),scenario.credits.toLocaleString('en-US')],
-        [t('Crates Appear','随机宝箱'),scenario.crates],[t('Unit Count','初始单位'),String(scenario.units)],
+      for(const [label,value,key] of [
+        [t('Short Game','快速游戏'),scenario.shortGame],[t('Game Speed','游戏速度'),scenario.speed,'speed'],
+        [t('MCV Repacks','基地车可收起'),scenario.redeploy],[t('Credits','初始资金'),scenario.credits,'credits'],
+        [t('Crates Appear','随机宝箱'),scenario.crates],[t('Unit Count','初始单位'),scenario.units,'units'],
         [t('Superweapons','超级武器'),scenario.superWeapons]
       ]) {
-        const item=typeof value==='string'?el('b','number',value):el('b',value?'lamp on':'lamp',value?t('On','开'):t('Off','关'))
-        rules.append(group('rule',label,item))
+        if(!key){
+          rules.append(group('rule',label,el('b',value?'lamp on':'lamp',value?t('On','开'):t('Off','关'))))
+          continue
+        }
+        const output=el('output','number',value.toLocaleString('en-US'))
+        output.dataset.option=key
+        const row=group('rule',el('span','',label))
+        if(setOptions && !(key==='units'&&preset.fixedUnits)){
+          const slider=el('input')
+          slider.type='range'
+          slider.name=key
+          slider.setAttribute('aria-label',label)
+          const [min,max,step]=preset.ranges[key]
+          Object.assign(slider,{min,max,step,value})
+          slider.oninput=()=>output.value=slider.valueAsNumber.toLocaleString('en-US')
+          slider.onchange=()=>{
+            if(slider.valueAsNumber===value)return
+            // Commit only on release, and wait for the authoritative revision.
+            for(const control of room.querySelectorAll('input,select,button'))control.disabled=true
+            for(const control of buttons)control.disabled=true
+            setOptions({...preset.config.options,[key]:slider.valueAsNumber})
+          }
+          row.append(slider)
+        }
+        row.append(output)
+        rules.append(row)
       }
       const labelFor=mode=>typeof mode==='string'?mode:t(...modes.find(row=>row[0]===mode).slice(1,3))
       const type=group('map-choice',el('span','',t('Game type','游戏类型')))
@@ -488,11 +512,11 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
     for (const b of panel.querySelectorAll('button')) {
       if (b!==close) b.disabled=pending || (!online && ![connect,browserHost,automatic,configure,refresh].includes(b)) || b.dataset.full==='true'
     }
-    for(const picker of panel.querySelectorAll('.room-choices select'))picker.disabled=pending
+    for(const picker of panel.querySelectorAll('.room-choices select,.rules input'))picker.disabled=pending
     name.disabled=roomTitle.disabled=address.disabled=pending
   }
   function showRoom(r) {
-    const selected=preset?.select(r.map??preset.config.map,r.count)
+    const selected=preset?.select(r.map??preset.config.map,r.count,r.options)
     const me=r.players.find(p=>p.me)
     const membership={room:r.id,revision:r.revision}
     const controls=[button(me.ready?t('Cancel ready','取消准备'):t('Ready up','准备'),
@@ -501,7 +525,8 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
       controls.unshift(button(t('Start game','开始游戏'),()=>send('start',membership),'action start'))
     view.showRoom(r.title,[...r.players].sort((a,b)=>Number(b.host)-Number(a.host)),controls,selected,
       me.host?player=>send('transfer',{...membership,player}):null,
-      me.host&&!r.session?map=>send('map',{...membership,map}):null)
+      me.host&&!r.session?map=>send('map',{...membership,map}):null,
+      me.host&&!r.session?options=>send('options',{...membership,options}):null)
   }
   async function connectMatch(r) {
     view.actions.replaceChildren()
@@ -639,6 +664,7 @@ function mountLAN({dialog,panel,light,lock,game,profile,startMatch,assist,t,view
       }
       if (data.error && op==='leave')throw Error('leave')
       if (data.error) {
+        if(op==='options')previous=undefined
         error.textContent=errors[data.error]||errors.invalid
         delay=op==='list'?4000:100
         return

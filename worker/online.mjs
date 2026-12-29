@@ -273,7 +273,7 @@ export class Room {
     }
     const players=members.map(({name,ready})=>({name,ready}))
     members.forEach(({ws},seat)=>ws.send(JSON.stringify({
-      op:started?'start':'room',game,build,map,players,seat,
+      op:started?'start':'room',game,build,map,options:this.options,players,seat,
       scope:{mode:'online',session,revision:this.revision}
     })))
     if (changed || started) this.publish()
@@ -397,6 +397,16 @@ export class Room {
       return target.ws.send(JSON.stringify({...m,session:this.session,seat}))
     }
     check(!this.started)
+    if (m.op==='options') {
+      keys(m,...fields,'options')
+      check(!seat)
+      keys(m.options,'speed','credits','units')
+      const {speed,credits,units}=m.options,mo=this.game==='mental-omega'
+      check([speed,credits,units].every(Number.isInteger)&&speed>=0&&speed<=6&&
+        credits>=5000&&credits<=(mo?50000:10000)&&credits%500===0&&units>=0&&units<=(mo?50:10))
+      this.options={speed,credits,units}
+      return this.broadcast(true)
+    }
     if (m.op==='map') {
       keys(m,...fields,'map')
       check(!seat && hash(m.map))

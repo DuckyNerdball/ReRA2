@@ -1,5 +1,5 @@
 import {encode,protocolVersion} from './protocol.mjs'
-import {createLink} from './data-channel.mjs'
+import {createLink,selectedPath} from './data-channel.mjs'
 
 // One pair per started room. Only the host requests replacement credentials.
 // The caller owns membership, signaling availability and the frame checkpoint.
@@ -217,15 +217,10 @@ export function onlineLink({scope,local,seat,signal,eligible,receive,checkpoint,
     async stats() {
       const p=current
       if(closed)return
-      const stats=await p.peer.getStats()
-      if(!live(p))return
-      const transport=[...stats.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId)
-      const pair=stats.get(transport?.selectedCandidatePairId)
-      if(!pair)return
-      const localType=stats.get(pair.localCandidateId)?.candidateType
-      const remoteType=stats.get(pair.remoteCandidateId)?.candidateType
-      return {seat,generation:p.generation,localType,remoteType,
-        setupMs:p.opened===undefined?undefined:p.opened-p.start,sent:pair.bytesSent,received:pair.bytesReceived,elapsed:performance.now()-p.start}
+      const path=await selectedPath(p.peer)
+      if(!live(p)||!path)return
+      return {seat,generation:p.generation,...path,
+        setupMs:p.opened===undefined?undefined:p.opened-p.start,elapsed:performance.now()-p.start}
     },
     close:()=>close(),get state(){return state},get generation(){return current?.generation}
   }

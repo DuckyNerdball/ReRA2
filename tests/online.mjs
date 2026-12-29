@@ -138,6 +138,23 @@ try {
     }
   }
   await ready()
+  const options={speed:0,credits:7500,units:0}
+  c.send('options',{revision,options})
+  await c.next('error')
+  for(const bad of [{speed:7},{units:-1},{credits:5001},{credits:50000},{units:1.5},{speed:false},{extra:1}]){
+    a.send('options',{revision,options:{...options,...bad}})
+    await a.next('error')
+  }
+  a.send('options',{revision,options})
+  for(const m of await both()){
+    assert.deepEqual(m.options,options)
+    assert.equal(m.scope.revision,revision+1)
+    assert(m.players.every(p=>!p.ready))
+  }
+  a.send('options',{revision,options})
+  await a.next('error')
+  revision++
+  await ready()
   a.send('map',{revision,map:build})
   const [updated]=await both()
   assert(updated.players.every(p=>!p.ready))
@@ -153,7 +170,7 @@ try {
   await a.next('error')
   await ready()
   a.send('start',{revision})
-  await both('start')
+  for(const m of await both('start'))assert.deepEqual(m.options,options)
   for(const player of [a,c]){
     player.send('ping')
     assert.deepEqual(await player.next('pong'),{op:'pong'})

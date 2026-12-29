@@ -490,7 +490,11 @@ async function execute({parent,child},session,files,signal) {
         if (!dirty)return
         // Edge scrolling changes the camera without a pressed mouse button.
         const camera=meta.game==='yuri' && session.inBattle() && host.get(0x887324)
+        const rules=meta.game==='ra2'?0xa3d298:0xa8b238
         session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
+          ahead:session.sync?.ahead,networkWait:session.sync?.waitMs,
+          ...(session.match&&session.sync?{matchOptions:{speed:6-host.get(rules+48),
+            credits:host.get(rules+36),units:host.get(rules+56)}}:{}),
           ...(camera?{camera:[host.get(camera+176)|0,host.get(camera+180)|0]}:{}),
           ...(session.match && meta.game==='yuri'?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})

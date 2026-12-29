@@ -4,11 +4,12 @@ const hash='1'.repeat(64),players=['blue','red']
 const config={game:'ra2',build:hash,map:hash,rules:hash,players,mods:[],seed:3,first:1,delay:2}
 const room={op:'start',scope:{mode:'online',session:'test',revision:1},
   game:'ra2',build:hash,map:hash,players:players.map(name=>({name}))}
-for(const mismatch of [true,false]){
+for(const mismatch of ['rules','options',false]){
   const messages=[],errors=[],batches=[]
   let writable=true
   const sessions=players.map((_,seat)=>matchSession({...room,seat},
-    seat&&mismatch?{...config,rules:'2'.repeat(64)}:config,{
+    mismatch==='options'?{...config,options:{speed:4,credits:7500,units:seat?1:0}}:
+      seat&&mismatch?{...config,rules:'2'.repeat(64)}:config,{
       send:(to,bytes)=>{
         if(!writable)return false
         messages.push({to,bytes,seat})

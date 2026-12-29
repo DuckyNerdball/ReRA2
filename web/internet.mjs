@@ -120,7 +120,8 @@ export function mountInternet({dialog,light:status,lock,game,profile,t,startMatc
             }
           } else deadline=setTimeout(()=>client?.close(),selected.campaign.custom||selected.campaign.pendingMap?100000:30000)
           view.showRoom(m.players[0].name+t('’s Game','的房间'),
-            m.players.map((p,i)=>({...p,me:i===m.seat,host:i===0})),controls,selected,null,!linking && m.seat===0?map=>client.selectMap(map):null)
+            m.players.map((p,i)=>({...p,me:i===m.seat,host:i===0})),controls,selected,null,!linking && m.seat===0?map=>client.selectMap(map):null,
+            !linking && m.seat===0?options=>client.setOptions(options):null)
         },
         onStart(campaign,bind){
           if(closed||!dialog.open)return client.close()

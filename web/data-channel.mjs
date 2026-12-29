@@ -58,3 +58,15 @@ export function createLink(peer,{session,seat,generation},receive,{
   }
   return {send,close,accepts,get state(){return state}}
 }
+
+// Only expose path type, round-trip time and counters. Addresses stay private.
+export async function selectedPath(peer){
+  const stats=await peer.getStats()
+  const transport=[...stats.values()].find(s=>s.type==='transport'&&s.selectedCandidatePairId)
+  const pair=stats.get(transport?.selectedCandidatePairId)
+  if(!pair)return
+  return {localType:stats.get(pair.localCandidateId)?.candidateType,
+    remoteType:stats.get(pair.remoteCandidateId)?.candidateType,
+    rttMs:Number.isFinite(pair.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000):undefined,
+    sent:pair.bytesSent,received:pair.bytesReceived}
+}

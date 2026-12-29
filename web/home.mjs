@@ -16,6 +16,39 @@ import {titles, defaults, validate, runtimeOptions, resolutions, Installations, 
 // Keep the original menu available to the engine smoke test.
 export let launchOriginal
 
+// Opt in with #net. Poll only during a match and never send diagnostic data.
+function showNetwork(container,sync,signal,text){
+  const label=document.createElement('div')
+  label.className='net-stats'
+  container.append(label)
+  let last
+  async function sample(){
+    if(signal.aborted)return
+    if(!sync.loading){
+      const now=performance.now(),frame=sync.frame,wait=sync.waitMs
+      if(last){
+        const seconds=(now-last.now)/1000
+        const rate=((frame-last.frame)/seconds).toFixed(1)
+        const blocked=Math.min(100,Math.round((wait-last.wait)/(10*seconds)))
+        let paths=[]
+        try{paths=await sync.paths()}catch{}
+        const route=paths.map(p=>{
+          if(!p?.localType||!p?.remoteType)return '—'
+          if(p.localType==='tab')return text('同浏览器','Local tab')
+          const name=[p.localType,p.remoteType].includes('relay')?'TURN':text('直连','Direct')
+          return name+(p.rttMs===undefined?'':' '+p.rttMs+' ms')
+        })
+        label.textContent=[...route,rate+text(' 步/秒',' ticks/s'),text('提前 ','Ahead ')+sync.ahead,
+          text('等待 ','Wait ')+blocked+'%'].join(' · ')
+      }
+      last={now,frame,wait}
+    }
+    if(!signal.aborted)timer=setTimeout(sample,1000)
+  }
+  let timer=setTimeout(sample,1000)
+  signal.addEventListener('abort',()=>{clearTimeout(timer);label.remove()},{once:true})
+}
+
 export async function home({index,store,run,chooseDirectory,installations}) {
   const local = installations ?? (chooseDirectory && new Installations(index))
   const get = selector=>document.querySelector(selector)
@@ -177,6 +210,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       const sync=bind?.(signal,progress)
+      if(sync&&location.hash==='#net')showNetwork(session.container,sync,signal,text)
       const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
       session.config = await launch({id,campaign,index,progress,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})

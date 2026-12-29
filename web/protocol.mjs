@@ -26,11 +26,14 @@ const record=fields=>value=>{
   return result
 }
 const scope=record({mode:choice('lan','online'),session:token,revision:uint})
-const config=record({
+const fields={
   game:choice('ra2','yuri','mental-omega'),build:hash,rules:hash,map:hash,
   mods:array(record({id:token,digest:hash}),32),
   players:array(token,8,1),seed:uint,first:uint,delay:integer(60)
-})
+}
+const baseConfig=record(fields)
+const withOptions=record({...fields,options:record({speed:integer(6),credits:integer(50000),units:integer(50)})})
+const config=value=>value&&Object.hasOwn(value,'options')?withOptions(value):baseConfig(value)
 // Never transmit native records or allow commands to choose a house.
 // Object IDs and map cells are distinct even when their numbers coincide.
 const id=n=>{check(uint(n)>0);return n}

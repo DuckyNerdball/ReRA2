@@ -79,7 +79,7 @@ export function onlineRoom({onlineOrigin,game,build,name,map,session,receive,che
     if(!room||started)throw Error('not in lobby')
     send({op,revision:room.scope.revision,...extra})
   }
-  return {ready:ready=>action('ready',{ready}),selectMap:map=>action('map',{map}),
+  return {ready:ready=>action('ready',{ready}),selectMap:map=>action('map',{map}),setOptions:options=>action('options',{options}),
     start:()=>action('start'),close:()=>close(),send:(seat,bytes)=>links.get(seat)?.send(bytes)??false,
     stats:()=>Promise.all([...links.values()].map(l=>l.stats()))}
 }

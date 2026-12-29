@@ -1,3 +1,4 @@
+import {roomRanges,validOptions} from './room-options.mjs'
 import {maps,modes,seatColors} from './battle-maps.mjs'
 import {onlineRoom} from './online-room.mjs'
 import {matchSession} from './match-session.mjs'
@@ -35,7 +36,7 @@ export async function duelPreset(game,profile) {
       .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-8',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-9',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])
@@ -47,17 +48,21 @@ export async function duelPreset(game,profile) {
       }
     }
   }
-  function select(map,count=2) {
+  const defaults={speed:campaign.speed,credits:campaign.credits,units:campaign.units}
+  function select(map,count=2,options=defaults) {
+    if(!validOptions(game,options))throw Error('Invalid room options')
     const item=choices.get(map)
     if(!/^[a-f0-9]{64}$/.test(map))throw Error('Invalid battle map')
     const selected=item?{...campaign,map:item.id,name:item.name,mode:item.mode}:
       {...campaign,map,pendingMap:true}
+    Object.assign(selected,options)
     selected.players=campaign.players.slice(0,count)
     const min=item?.min??2,max=item?.capacity??8
     if(item?.custom)selected.custom=item.custom
-    if(game==='mental-omega' && /^(Co-Op|Challenge) /.test(item?.mode))selected.units=0
-    return {game,seeds,campaign:selected,choices,select,store,customKey,min,max,canStart:!!item&&count>=min&&count<=max,
-      config:{game,build,map,rules,mods:[],seed:seeds[1],first:1,delay:4}}
+    const fixedUnits=game==='mental-omega' && /^(Co-Op|Challenge) /.test(item?.mode)
+    if(fixedUnits)selected.units=0
+    return {game,seeds,campaign:selected,ranges:roomRanges(game),fixedUnits,choices,select,store,customKey,min,max,canStart:!!item&&count>=min&&count<=max,
+      config:{game,build,map,rules,options,mods:[],seed:seeds[1],first:1,delay:4}}
   }
   return select(await hash([build,campaign.map,campaign.mode]))
 }
@@ -91,26 +96,28 @@ export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onPr
     onRoom(room) {
       const count=room.players.length
       if(count<1||count>8)return close('room-mismatch')
-      const selected=preset.select(room.map,count)
+      const selected=preset.select(room.map,count,room.options)
       const {campaign}=selected
       onRoom(room,selected)
       if(room.op!=='start')return
       if(!selected.canStart && (!room.seat||!campaign.pendingMap))return close('room-mismatch')
       const players=room.players.map(p=>p.name)
       let updateLoad
-      // A local link needs less buffering. Both seats agree on the same
-      // horizon before the first tick, including mixed LAN transports.
+      // Agree on a hard ceiling. Start with the low-latency window and
+      // only schedule further ahead if complete batches repeatedly arrive late.
       const delay=count===1?0:room.scope.mode==='lan'?2:selected.config.delay
-      match=matchSession(room,{...selected.config,players,delay},{
+      const maxDelay=delay?12:0
+      match=matchSession(room,{...selected.config,players,delay:maxDelay},{
         send:client.send,apply:batch=>sync.apply(batch),onError:()=>close('sync-error'),
         onLoad:(seat,percent)=>updateLoad?.(seat,percent),
         onStart:()=>onStart(campaign,(signal,progress)=>{
           updateLoad=progress?.multiplayer(room.players.map(p=>p.displayName??p.name),room.seat,match.report)
           signal.throwIfAborted()
           signal.addEventListener('abort',()=>close('left'),{once:true})
-          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,count,seeds,signal,delay,submit:match.submit,
+          sync=lockstep({game:game==='mental-omega'?'yuri':game,scripted:game==='mental-omega' && /^(Co-Op|Challenge) /.test(campaign.mode),seat:room.seat,count,seeds,signal,delay,maxDelay,submit:match.submit,
             validTarget:(_,op,target)=>op==='deploy'?target===0:
               op==='move'&&Number.isInteger(target)&&target>=0&&target<512000&&target%1000<512})
+          sync.paths=client.stats
           return sync
         })
       })
@@ -133,7 +140,7 @@ export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onPr
       } else if(count===1)queueMicrotask(()=>match.state('open',0))
     }
   })
-  return {ready:client.ready,selectMap:client.selectMap,start:client.start,close:()=>close('left')}
+  return {ready:client.ready,selectMap:client.selectMap,setOptions:client.setOptions,start:client.start,close:()=>close('left')}
 }
 
 // Simultaneous seats must not overwrite each other's INI or invalidate

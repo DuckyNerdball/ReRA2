@@ -1,4 +1,4 @@
-import {createLink} from './data-channel.mjs'
+import {createLink,selectedPath} from './data-channel.mjs'
 
 // Public mappings are restricted to a second, same-egress WebRTC attempt.
 export function lanPeer(stun=false) {
@@ -136,7 +136,7 @@ export function lanTransport(room,post,takePort,hostIP) {
     const describe=({pc,stun})=>gatherLAN(pc,()=>!signal.aborted,false,stun)
     async function connect() {
       signal.throwIfAborted()
-      onRoom({op:'start',scope:{mode:'lan',session,revision},seat,game,build,map,
+      onRoom({op:'start',scope:{mode:'lan',session,revision},seat,game,build,map,options:room.options,
         players:players.map(p=>({name:p.id,displayName:p.name}))})
       const pending=new Map()
       for(const [i,peer] of peers){
@@ -169,6 +169,7 @@ export function lanTransport(room,post,takePort,hostIP) {
     }
     queueMicrotask(()=>connect().catch(()=>{if(!signal.aborted)onEnd('connection')}))
     return {
+      stats:()=>Promise.all([...peers.values()].map(({pc})=>pc?selectedPath(pc):{localType:'tab',remoteType:'tab'})),
       send:(to,bytes)=>peers.get(to)?.link.send(bytes)??false,
       close(){clearTimeout(deadline);controller.abort();for(const {link} of peers.values())link.close()}
     }

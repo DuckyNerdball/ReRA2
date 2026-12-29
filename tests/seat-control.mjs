@@ -190,5 +190,40 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
     assert.throws(()=>buffered.apply({frame:sent.at(-1)+1,inputs:[]}),/Unexpected/)
     buffered.stop()
   }
+  if(count===2){
+    // Force late batches with a fake clock, then deliver the whole buffer.
+    // Inject an order exactly when shrinking would skip an input slot.
+    put(tick,0);put(player,4096)
+    for(let i=0;i<count;i++)put(4096+i*4096+human,i?0:257)
+    const clock=globalThis.performance,queue=[],orders=[]
+    let now=0,last=0
+    globalThis.performance={now:()=>now}
+    try{
+      const sync=lockstep({game,count,delay:2,maxDelay:5,seat:0,seeds:[1,2],validTarget:()=>true,
+        signal:new AbortController().signal,
+        inspect({frame,pending}){if(frame===145)pending.push({op:'move',unit:40,target:1234})},
+        submit(frame,commands){
+          assert.equal(frame,++last)
+          if(commands.length)orders.push(frame)
+          queue.push({frame,inputs:inputs.map(({seat})=>({seat,commands:seat?[]:commands}))})
+          return true
+        }})
+      for(let i=0;i<2;i++)sync.poll(host,cpu,'kernel32.dll!GetTickCount')
+      sync.poll(host,cpu)
+      for(let f=1;f<=510;f++){
+        put(tick,f)
+        const next=sync.poll(host,cpu)
+        if(f<=24){now+=10;sync.apply(queue.shift())}
+        else while(queue.length)sync.apply(queue.shift())
+        await next
+        if(f===24||f===145)assert.equal(sync.ahead,5)
+        if(f===144)assert.equal(sync.ahead,4)
+        if(get(q)){assert.equal(f,150);put(q,0);put(q+4,get(q+8))}
+      }
+      assert.equal(sync.ahead,2)
+      assert.deepEqual(orders,[150])
+      sync.stop()
+    }finally{globalThis.performance=clock}
+  }
 }
 console.log('2, 3 and 8 seats, mixed forces, stale units, target rejection, atomic writes and bulk orders OK')

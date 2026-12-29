@@ -31,6 +31,7 @@ FIELDS = {
     'transfer': {'room', 'revision', 'player'},
     'start': {'room', 'revision'},
     'map': {'room','revision','map'},
+    'options': {'room', 'revision', 'options'},
     'signal': {'room', 'revision', 'session', 'sdp'},
     'leave': set(),
 }
@@ -67,6 +68,14 @@ def validate(msg):
             if not isinstance(value, str) or not value.isprintable() or not 1 <= len(value.strip()) <= limit:
                 raise ValueError
             msg[field] = value.strip()
+    if op == 'options':
+        opts = msg['options']
+        mo = msg['game'] == 'mental-omega'
+        if (not isinstance(opts, dict) or set(opts) != {'speed', 'credits', 'units'}
+                or not all(type(n) is int for n in opts.values())
+                or not 0 <= opts['speed'] <= 6 or not 0 <= opts['units'] <= (50 if mo else 10)
+                or not 5000 <= opts['credits'] <= (50000 if mo else 10000) or opts['credits'] % 500):
+            raise ValueError
     if 'ready' in msg and type(msg['ready']) is not bool:
         raise ValueError
     if 'revision' in msg and type(msg['revision']) is not int:
@@ -77,6 +86,7 @@ class Room:
     def __init__(self, game, title, build=None, capacity=None):
         self.build = build
         self.map = None
+        self.options = None
         self.capacity = capacity or (2 if build else CAPACITY)
         self.session = None
         self.deadline = None
@@ -116,6 +126,8 @@ class Room:
         result = dict(self.summary(), revision=self.revision, players=[
             dict(id=p['id'], name=p['name'], ready=p['ready'], host=k == self.host, me=k == token)
             for k, p in self.members.items()])
+        if self.options:
+            result['options'] = self.options.copy()
         if self.session:
             result['session'] = self.session
             result['sdps'] = {self.members[src]['id']: sdp for (src, dest), sdp in self.signals.items()
@@ -189,7 +201,7 @@ class Directory:
                     return {'error': 'name'}
             room.members[token] = dict(id=secrets.token_hex(8), name=msg['name'])
             room.changed()
-        elif op in ('transfer', 'ready', 'start', 'signal', 'map'):
+        elif op in ('transfer', 'ready', 'start', 'signal', 'map', 'options'):
             if not room or room.id != msg['room']:
                 return {'error': 'missing'}
             if msg['revision'] != room.revision:
@@ -205,10 +217,13 @@ class Directory:
                 room.signals[token, peer] = msg['sdp']
             elif room.session:
                 return {'error': 'stale'}
-            elif op == 'map':
+            elif op in ('map', 'options'):
                 if not room.build or token != room.host:
                     return {'error': 'stale'}
-                room.map = msg['map']
+                if op == 'map':
+                    room.map = msg['map']
+                else:
+                    room.options = msg['options'].copy()
                 room.changed()
             elif op == 'start':
                 if (not room.build or token != room.host or (room.capacity == 2 and len(room.members) != 2)

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 import {runChrome} from './rtc-chrome.mjs'
 const {Miniflare}=createRequire(import.meta.url)('miniflare')
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
-const files=Object.fromEntries(['lan-discovery','lan-duel','paired-host','data-channel','lan-tabs'].map(name=>
+const files=Object.fromEntries(['lan-discovery','lan-duel','room-options','paired-host','data-channel','lan-tabs'].map(name=>
   ['/'+name+'.mjs',read('web/'+name+'.mjs')]))
 const mf=new Miniflare({
   cf:false,port:0,host:'127.0.0.1',modules:true,compatibilityDate:'2025-09-01',
@@ -83,6 +83,11 @@ async function check(native,tabs,paired){
       if((!tabs&&!nearby)||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
       const join=await b.post('join',{room:row.id,name:'Bob',build})
       if(join.room?.count!==2||(await a.post('list')).room.players[1]?.name!=='Bob')throw Error('Join')
+      const settings={room:row.id,revision:join.room.revision,options:{credits:7000,units:0,speed:5}}
+      if(!(await b.post('options',settings)).error)throw Error('Guest changed rules')
+      if(!(await a.post('options',{...settings,options:{...settings.options,units:11}})).error)throw Error('Invalid units')
+      await a.post('options',settings)
+      if((await b.post('list')).room.options?.speed!==5)throw Error('Missing rules')
       if(paired&&!again){
         if(!join.paired)throw Error('No pairing')
         await b.post('leave',{})

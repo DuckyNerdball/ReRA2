@@ -1,3 +1,4 @@
+import {validOptions} from './room-options.mjs'
 import {localSDP,remoteLAN,lanPeer,gatherLAN} from './lan-duel.mjs'
 
 import {hostKey,rememberHost,pairedIP,signHost,tryPaired} from './paired-host.mjs'
@@ -303,7 +304,10 @@ export async function discover(game,build,signal,hostIP,remember=false) {
         if(me.host)h.signals.set(target.id,{sdp})
         else offer.answer=sdp
       } else if(op==='ready'&&typeof f.ready==='boolean')me.ready=f.ready
-      else if(op==='map'&&me.host&&typeof f.map==='string'&&/^[0-9a-f]{64}$/.test(f.map)){
+      else if(op==='options'&&me.host&&validOptions(game,f.options)){
+        h.options={...f.options}
+        changed()
+      } else if(op==='map'&&me.host&&typeof f.map==='string'&&/^[0-9a-f]{64}$/.test(f.map)){
         h.map=f.map
         changed()
       } else if(op==='transfer'&&me.host&&h.players.some(p=>p.id===f.player&&!p.host)) {
@@ -323,7 +327,7 @@ export async function discover(game,build,signal,hostIP,remember=false) {
       if(offer)sdps[h.players.find(p=>p.host).id]=offer.sdp
     }
     const stunPeers=h.players.filter((p,j)=>me.host!==p.host&&stunPair(i,j)).map(p=>p.id)
-    return {room:{...summary(),revision:h.revision,session:h.session,sdps,stunPeers,creator:h.players[0].id,
+    return {room:{...summary(),options:h.options,revision:h.revision,session:h.session,sdps,stunPeers,creator:h.players[0].id,
       players:h.players.map((p,j)=>({...p,me:i===j}))}}
   }
   async function post(op,f) {

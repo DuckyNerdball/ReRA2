@@ -3,9 +3,9 @@ import {missionQueue} from './mission-queue.mjs'
 import {bindAtSpawn} from './seat-control.mjs'
 
 // Only complete, ordered batches release a simulation step.
-export function lockstep({game,scripted=false,seat,count=2,delay=0,seeds,submit,validTarget,inspect,signal,timeout=60000,loadTimeout=300000}) {
+export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=delay,seeds,submit,validTarget,inspect,signal,timeout=60000,loadTimeout=300000}) {
   if(!['ra2','yuri'].includes(game)||!Number.isInteger(count)||count<1||count>8||!Number.isInteger(seat)||seat<0||seat>=count||seeds.length!==2||
-     !Number.isInteger(delay)||delay<0||delay>60||(count===1&&delay!==0)||!seeds.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)||typeof validTarget!=='function')
+     !Number.isInteger(delay)||delay<0||!Number.isInteger(maxDelay)||maxDelay<delay||maxDelay>60||(!delay&&maxDelay!==0)||(count===1&&delay!==0)||!seeds.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)||typeof validTarget!=='function')
     throw Error('Invalid synchronized game')
   const ra2=game==='ra2',tick=ra2?0xa40d2c:0xa8ed84
   let released=false,frame=0,seed=0,control,ring,pending=[],waiting,closed
@@ -13,6 +13,27 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,seeds,submit,
   // ticks. Never touch engine memory from the transport callback.
   const ready=[]
   let received=0,submitted=0
+  // Buffer future local inputs only. Every seat must still consume the
+  // same complete host batches in order, irrespective of its buffer depth.
+  let ahead=delay,waitMs=0,stalls=0,stable=0,totalWait=0
+  function adapt(ms){
+    totalWait+=ms
+    if(maxDelay===delay||frame<=2)return
+    if(ms>=3){waitMs+=ms;stalls++}
+    if(frame%12)return
+    if(stalls>=2&&waitMs>=18){
+      ahead=Math.min(maxDelay,ahead+(waitMs>=60?2:1))
+      stable=0
+    }else if(waitMs<6&&ready.length>=2){
+      // Shrinking skips one future submission. Only do it on an idle tick
+      // so an order waiting in the native queue cannot be dropped.
+      if(++stable>=10&&ahead>delay&&!pending.length){
+        ahead--
+        stable=0
+      }
+    }else stable=0
+    waitMs=stalls=0
+  }
   function stop(error=Error('Match ended')) {
     closed??=error
     waiting?.reject(closed)
@@ -39,10 +60,12 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,seeds,submit,
     if(closed)throw closed
     // Reserve an equal share of the 128 native slots per player. A large
     // selection drains in order without overrunning a simultaneous batch.
+    // A new order may have arrived since deciding to shrink last tick.
+    if(pending.length&&submitted===frame+ahead&&ahead<maxDelay)ahead++
     const commands=pending.length?control.currentOrders(pending.splice(0,orderLimit(count))):[]
     // Keep frame 1 as a real loading barrier. Prime the window only once
     // everyone has loaded. Mark each submission before a synchronous reply.
-    const target=frame===1?1:frame+delay
+    const target=frame===1?1:frame+ahead
     while(submitted<target){
       submitted++
       if(!submit(submitted,submitted===target?commands:[]))throw Error('Match input rejected')
@@ -50,13 +73,15 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,seeds,submit,
     if(closed)throw closed
     let timer
     try {
+      const since=ready.length||frame===1?undefined:performance.now()
       const batch=ready.shift()??await new Promise((resolve,reject)=>{
-        waiting={resolve,reject}
+        waiting={resolve,reject,since}
         timer=setTimeout(()=>stop(Error(frame===1?'Player loading timed out':'Missing match input')),
           frame===1?loadTimeout:timeout)
       })
       if(closed)throw closed
       if(batch.frame!==frame)throw Error('Out of order match batch')
+      adapt(since===undefined?0:performance.now()-since)
       released=true
       if(batch.inputs.some(i=>i.commands.length))
         ring.applyBatch(frame,batch.inputs,control,validTarget,delay>0)
@@ -83,5 +108,5 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,seeds,submit,
     const orders=ring?.take(frame)
     if(orders)pending.push(...orders)
   }
-  return {poll,apply,stop,get loading(){return !released}}
+  return {poll,apply,stop,get frame(){return frame},get ahead(){return ahead},get waitMs(){return totalWait+(waiting?.since===undefined?0:performance.now()-waiting.since)},get loading(){return !released}}
 }
