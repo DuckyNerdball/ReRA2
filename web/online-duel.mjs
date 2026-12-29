@@ -36,7 +36,7 @@ export async function duelPreset(game,profile) {
       .map(mode=>({id,name:m.name,mode,capacity:Number(m.players),min:Number(m.min??(mode.startsWith('Co-Op ')?2:1))})))
     : maps[game].flatMap(m=>modes.filter(([mode,,,tag])=>m.tags.includes(tag) && (mode!==9 || game==='yuri'))
       .map(([mode,label])=>({...m,mode,label})))
-  const build=await hash(['duel-9',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
+  const build=await hash(['duel-10',identity,rules,catalog.map(m=>[m.id,m.name,m.mode])])
   const choices=new Map(await Promise.all(catalog.map(async m=>[await hash([build,m.id,m.mode]),m])))
   const store=profile.mapStore
   const customKey=(digest,mode)=>hash([build,'custom',digest,mode])
@@ -48,7 +48,8 @@ export async function duelPreset(game,profile) {
       }
     }
   }
-  const defaults={speed:campaign.speed,credits:campaign.credits,units:campaign.units}
+  const {speed,credits,units,shortGame,redeploy,crates,superWeapons}=campaign
+  const defaults={speed,credits,units,shortGame,redeploy,crates,superWeapons}
   function select(map,count=2,options=defaults) {
     if(!validOptions(game,options))throw Error('Invalid room options')
     const item=choices.get(map)
@@ -106,7 +107,7 @@ export function duel(preset,{onlineOrigin,session,name,onRoom,onStart,onEnd,onPr
       // Agree on a hard ceiling. Start with the low-latency window and
       // only schedule further ahead if complete batches repeatedly arrive late.
       const delay=count===1?0:room.scope.mode==='lan'?2:selected.config.delay
-      const maxDelay=delay?12:0
+      const maxDelay=delay?32:0
       match=matchSession(room,{...selected.config,players,delay:maxDelay},{
         send:client.send,apply:batch=>sync.apply(batch),onError:()=>close('sync-error'),
         onLoad:(seat,percent)=>updateLoad?.(seat,percent),

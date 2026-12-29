@@ -8,7 +8,7 @@ for(const mismatch of ['rules','options',false]){
   const messages=[],errors=[],batches=[]
   let writable=true
   const sessions=players.map((_,seat)=>matchSession({...room,seat},
-    mismatch==='options'?{...config,options:{speed:4,credits:7500,units:seat?1:0}}:
+    mismatch==='options'?{...config,options:{speed:4,credits:7500,units:0,shortGame:true,redeploy:true,crates:!!seat,superWeapons:false}}:
       seat&&mismatch?{...config,rules:'2'.repeat(64)}:config,{
       send:(to,bytes)=>{
         if(!writable)return false

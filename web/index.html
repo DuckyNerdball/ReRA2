@@ -335,6 +335,8 @@ dialog.lobby[open]{
 .lobby .vacant{color:#e8dbbf}
 .lobby .rules{display:grid;grid-template-columns:1fr 1fr;gap:.7em 9%;margin-top:clamp(12px,4dvh,64px)}
 .lobby .number,.lobby .lamp{padding:.25em .5em;border:2px ridge #b5b7bc;background:#110000b8;text-align:center;min-width:5em}
+.lobby button.lamp{cursor:pointer;background:var(--red);border-color:#e0d9d4}
+.lobby button.lamp:enabled:hover{border-color:#ffdf76;filter:brightness(1.25)}
 .lobby .number{background:var(--red);font-variant-numeric:tabular-nums}
 .lobby .rule input[type=range]{appearance:none;min-width:2.6em;flex:1;width:0;height:1.85em;margin:0;padding:0;border:2px ridge #a5b9c2;background:#03041691;cursor:ew-resize}
 .lobby .rule input[type=range]:focus-visible{outline:2px solid #ffed50;outline-offset:2px}

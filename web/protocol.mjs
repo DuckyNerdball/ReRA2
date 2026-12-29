@@ -32,12 +32,16 @@ const fields={
   players:array(token,8,1),seed:uint,first:uint,delay:integer(60)
 }
 const baseConfig=record(fields)
-const withOptions=record({...fields,options:record({speed:integer(6),credits:integer(50000),units:integer(50)})})
+const flag=choice(true,false)
+const withOptions=record({...fields,options:record({
+  speed:integer(6),credits:integer(50000),units:integer(50),
+  shortGame:flag,redeploy:flag,crates:flag,superWeapons:flag
+})})
 const config=value=>value&&Object.hasOwn(value,'options')?withOptions(value):baseConfig(value)
 // Never transmit native records or allow commands to choose a house.
 // Object IDs and map cells are distinct even when their numbers coincide.
 const id=n=>{check(uint(n)>0);return n}
-const coordinate=integer(511),index=integer(65535),flag=choice(true,false)
+const coordinate=integer(511),index=integer(65535)
 const cell=n=>{check(uint(n)<512000 && n%1000<512);return n}
 const objectRef=record({id}),cellRef=record({cell})
 const ref=r=>r===null?null:r?.id!==undefined?objectRef(r):cellRef(r)

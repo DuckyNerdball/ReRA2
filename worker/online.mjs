@@ -400,11 +400,15 @@ export class Room {
     if (m.op==='options') {
       keys(m,...fields,'options')
       check(!seat)
-      keys(m.options,'speed','credits','units')
+      // Older builds use their own directory and send just the three numbers.
+      const switches=['shortGame','redeploy','crates','superWeapons']
+      const extra=switches.some(k=>Object.hasOwn(m.options,k))?switches:[]
+      keys(m.options,'speed','credits','units',...extra)
+      check(extra.every(k=>typeof m.options[k]==='boolean'))
       const {speed,credits,units}=m.options,mo=this.game==='mental-omega'
       check([speed,credits,units].every(Number.isInteger)&&speed>=0&&speed<=6&&
         credits>=5000&&credits<=(mo?50000:10000)&&credits%500===0&&units>=0&&units<=(mo?50:10))
-      this.options={speed,credits,units}
+      this.options={...m.options}
       return this.broadcast(true)
     }
     if (m.op==='map') {

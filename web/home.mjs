@@ -16,22 +16,41 @@ import {titles, defaults, validate, runtimeOptions, resolutions, Installations, 
 // Keep the original menu available to the engine smoke test.
 export let launchOriginal
 
-// Opt in with #net. Poll only during a match and never send diagnostic data.
+// Opt in with #net or Ctrl+Shift+F9. Never send diagnostic data.
 function showNetwork(container,sync,signal,text){
   const label=document.createElement('div')
   label.className='net-stats'
-  container.append(label)
-  let last
+  let last,timer
+  function toggle(){
+    if(label.isConnected){
+      clearTimeout(timer)
+      label.remove()
+      last=undefined
+      return
+    }
+    container.append(label)
+    timer=setTimeout(sample,1000)
+  }
+  if(location.hash==='#net')toggle()
+  for(const type of ['keydown','keyup'])document.addEventListener(type,event=>{
+    if(event.code!=='F9'||!event.ctrlKey||!event.shiftKey)return
+    event.preventDefault()
+    event.stopPropagation()
+    if(type==='keydown'&&!event.repeat)toggle()
+  },{capture:true,signal})
   async function sample(){
     if(signal.aborted)return
     if(!sync.loading){
+      const peak=Math.round(sync.takePeakWait())
       const now=performance.now(),frame=sync.frame,wait=sync.waitMs
       if(last){
+        const previous=last
         const seconds=(now-last.now)/1000
         const rate=((frame-last.frame)/seconds).toFixed(1)
         const blocked=Math.min(100,Math.round((wait-last.wait)/(10*seconds)))
         let paths=[]
         try{paths=await sync.paths()}catch{}
+        if(!label.isConnected||last!==previous)return
         const route=paths.map(p=>{
           if(!p?.localType||!p?.remoteType)return '—'
           if(p.localType==='tab')return text('同浏览器','Local tab')
@@ -39,13 +58,12 @@ function showNetwork(container,sync,signal,text){
           return name+(p.rttMs===undefined?'':' '+p.rttMs+' ms')
         })
         label.textContent=[...route,rate+text(' 步/秒',' ticks/s'),text('提前 ','Ahead ')+sync.ahead,
-          text('等待 ','Wait ')+blocked+'%'].join(' · ')
+          text('等待 ','Wait ')+blocked+'%',text('最长等待 ','Peak ')+peak+' ms'].join(' · ')
       }
       last={now,frame,wait}
     }
     if(!signal.aborted)timer=setTimeout(sample,1000)
   }
-  let timer=setTimeout(sample,1000)
   signal.addEventListener('abort',()=>{clearTimeout(timer);label.remove()},{once:true})
 }
 
@@ -210,7 +228,7 @@ export async function home({index,store,run,chooseDirectory,installations}) {
     } else status.textContent = text('正在加载 ','Loading ')+titles[id]
     try {
       const sync=bind?.(signal,progress)
-      if(sync&&location.hash==='#net')showNetwork(session.container,sync,signal,text)
+      if(sync)showNetwork(session.container,sync,signal,text)
       const play=sync?Object.assign(opts=>run({...opts,sync}),{prepareAudio:run.prepareAudio}):run
       session.config = await launch({id,campaign,index,progress,store:sync?duelStore(store,campaign):store,mods:sync?undefined:mods[id],installations:local,signal,run:play,
         options:()=>{if (!signal.aborted) options()},container:session.container})

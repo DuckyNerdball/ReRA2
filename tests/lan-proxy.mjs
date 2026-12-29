@@ -83,9 +83,10 @@ async function check(native,tabs,paired){
       if((!tabs&&!nearby)||row.id!==room.id||row.title!=='Test room')throw Error('Discovery')
       const join=await b.post('join',{room:row.id,name:'Bob',build})
       if(join.room?.count!==2||(await a.post('list')).room.players[1]?.name!=='Bob')throw Error('Join')
-      const settings={room:row.id,revision:join.room.revision,options:{credits:7000,units:0,speed:5}}
+      const settings={room:row.id,revision:join.room.revision,options:{credits:7000,units:0,speed:5,shortGame:false,redeploy:false,crates:true,superWeapons:true}}
       if(!(await b.post('options',settings)).error)throw Error('Guest changed rules')
       if(!(await a.post('options',{...settings,options:{...settings.options,units:11}})).error)throw Error('Invalid units')
+      if(!(await a.post('options',{...settings,options:{...settings.options,crates:1}})).error)throw Error('Invalid switch')
       await a.post('options',settings)
       if((await b.post('list')).room.options?.speed!==5)throw Error('Missing rules')
       if(paired&&!again){

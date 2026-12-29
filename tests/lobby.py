@@ -69,7 +69,8 @@ def duel(game):
     room = call(2, 'join', name='B', room=key, build=build)['room']
     assert call(3, 'join', name='C', room=key, build=build)['error'] == 'full'
     rev = dict(room=key, revision=room['revision'])
-    options = dict(speed=0, credits=7500, units=0)
+    options = dict(speed=0, credits=7500, units=0, shortGame=False, redeploy=False, crates=True, superWeapons=True)
+    invalid('options', options=dict(options, crates=1), **rev)
     invalid('options', options=dict(options, speed=True), **rev)
     invalid('options', options=dict(options, credits=5100), **rev)
     assert call(2, 'options', options=options, **rev)['error'] == 'stale'

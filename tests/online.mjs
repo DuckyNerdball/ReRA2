@@ -138,10 +138,10 @@ try {
     }
   }
   await ready()
-  const options={speed:0,credits:7500,units:0}
+  const options={speed:0,credits:7500,units:0,shortGame:false,redeploy:false,crates:true,superWeapons:true}
   c.send('options',{revision,options})
   await c.next('error')
-  for(const bad of [{speed:7},{units:-1},{credits:5001},{credits:50000},{units:1.5},{speed:false},{extra:1}]){
+  for(const bad of [{speed:7},{units:-1},{credits:5001},{credits:50000},{units:1.5},{speed:false},{shortGame:1},{superWeapons:'yes'},{crates:null},{redeploy:undefined},{extra:1}]){
     a.send('options',{revision,options:{...options,...bad}})
     await a.next('error')
   }

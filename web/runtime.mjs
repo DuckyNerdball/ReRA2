@@ -494,7 +494,9 @@ async function execute({parent,child},session,files,signal) {
         session.report({...session.timings,tick:host.get(address),presents,sleeps,requestedMs,
           ahead:session.sync?.ahead,networkWait:session.sync?.waitMs,
           ...(session.match&&session.sync?{matchOptions:{speed:6-host.get(rules+48),
-            credits:host.get(rules+36),units:host.get(rules+56)}}:{}),
+            credits:host.get(rules+36),units:host.get(rules+56),
+            shortGame:!!host.mem[rules+42],redeploy:!!host.mem[rules+(meta.game==='ra2'?168:232)],
+            crates:!!host.mem[rules+41],superWeapons:!!host.mem[rules+43]}}:{}),
           ...(camera?{camera:[host.get(camera+176)|0,host.get(camera+180)|0]}:{}),
           ...(session.match && meta.game==='yuri'?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})

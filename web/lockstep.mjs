@@ -16,15 +16,30 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
   // Buffer future local inputs only. Every seat must still consume the
   // same complete host batches in order, irrespective of its buffer depth.
   let ahead=delay,waitMs=0,stalls=0,stable=0,totalWait=0
+  let longest=0,lastLate=-Infinity,lowWater=Infinity,peakWait=0
   function adapt(ms){
     totalWait+=ms
+    peakWait=Math.max(peakWait,ms)
     if(maxDelay===delay||frame<=2)return
-    if(ms>=3){waitMs+=ms;stalls++}
+    lowWater=Math.min(lowWater,ready.length)
+    if(ms>=3){
+      waitMs+=ms
+      stalls++
+      longest=Math.max(longest,ms)
+    }
     if(frame%12)return
-    if(stalls>=2&&waitMs>=18){
-      ahead=Math.min(maxDelay,ahead+(waitMs>=60?2:1))
+    // At high RTT a whole window can arrive together. One long pause
+    // per window then costs more than many small ones. Require recurrence
+    // before reacting to a single spike or extending past the usual 12.
+    const recurring=frame-lastLate<=48
+    const late=longest>=18||waitMs>=60
+    if(late)lastLate=frame
+    if((stalls>=2&&waitMs>=18)||(late&&recurring)){
+      const growth=late&&recurring?Math.min(8,Math.ceil(longest/32)+1):waitMs>=60?2:1
+      const limit=late&&recurring?maxDelay:Math.min(maxDelay,Math.max(ahead,12))
+      ahead=Math.min(limit,ahead+growth)
       stable=0
-    }else if(waitMs<6&&ready.length>=2){
+    }else if(waitMs<6&&lowWater>=2){
       // Shrinking skips one future submission. Only do it on an idle tick
       // so an order waiting in the native queue cannot be dropped.
       if(++stable>=10&&ahead>delay&&!pending.length){
@@ -32,7 +47,8 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
         stable=0
       }
     }else stable=0
-    waitMs=stalls=0
+    waitMs=stalls=longest=0
+    lowWater=Infinity
   }
   function stop(error=Error('Match ended')) {
     closed??=error
@@ -108,5 +124,10 @@ export function lockstep({game,scripted=false,seat,count=2,delay=0,maxDelay=dela
     const orders=ring?.take(frame)
     if(orders)pending.push(...orders)
   }
-  return {poll,apply,stop,get frame(){return frame},get ahead(){return ahead},get waitMs(){return totalWait+(waiting?.since===undefined?0:performance.now()-waiting.since)},get loading(){return !released}}
+  function takePeakWait(){
+    const peak=peakWait
+    peakWait=0
+    return peak
+  }
+  return {poll,apply,stop,takePeakWait,get frame(){return frame},get ahead(){return ahead},get waitMs(){return totalWait+(waiting?.since===undefined?0:performance.now()-waiting.since)},get loading(){return !released}}
 }

@@ -71,8 +71,11 @@ def validate(msg):
     if op == 'options':
         opts = msg['options']
         mo = msg['game'] == 'mental-omega'
-        if (not isinstance(opts, dict) or set(opts) != {'speed', 'credits', 'units'}
-                or not all(type(n) is int for n in opts.values())
+        numbers = {'speed', 'credits', 'units'}
+        switches = {'shortGame', 'redeploy', 'crates', 'superWeapons'}
+        if (not isinstance(opts, dict) or set(opts) != numbers | switches
+                or not all(type(opts[k]) is int for k in numbers)
+                or not all(type(opts[k]) is bool for k in switches)
                 or not 0 <= opts['speed'] <= 6 or not 0 <= opts['units'] <= (50 if mo else 10)
                 or not 5000 <= opts['credits'] <= (50000 if mo else 10000) or opts['credits'] % 500):
             raise ValueError

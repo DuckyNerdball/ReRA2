@@ -40,6 +40,7 @@ try {
   const fixture={...splitFixture(game,pointer),pointer,peerBuild:pointer?build:undefined}
   if(process.argv.includes('--lookahead'))fixture.delay=tabs?2:4
   if(group)Object.assign(fixture,{group,tabs,end:240})
+  if(group&&process.argv.includes('--bursts'))Object.assign(fixture,{groupMs:520,delay:4,maxDelay:32,end:300})
   if(construction)Object.assign(fixture,{construction,tabs,orders,end:fixture.deploy+(orders?2140:1010)})
   const args=JSON.stringify([game,seeds,fixture,directBattle(game)])
   const runner=process.argv.includes('--background')?backgroundPair:runChrome
@@ -49,6 +50,7 @@ try {
   assert.equal(result.build,build)
   if(group){
     const {ids,deployed,standing}=result.group
+    if(fixture.groupMs)assert(result.group.moved)
     assert.equal(ids.length,5)
     assert.equal(new Set(ids).size,5)
     assert.deepEqual(deployed,Array(5).fill(28))

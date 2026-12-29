@@ -22,13 +22,13 @@ function pointer(box,type,x,y,right=false) {
 
 // Select one GI and then all of its type (T). Exercise the actual keyboard
 // handler rather than injecting one already-expanded order per unit.
-function groupRoute(game,box,frame){
+function groupRoute(game,box,frame,bursts){
   const [x,y]=game==='ra2'?[180,285]:[388,245]
   for(const [at,px,py] of [[38,x,y],[180,680,460]]){
     const type={0:'move',6:'down',9:'up'}[frame-at]
     if(type)pointer(box,type,px,py)
   }
-  for(const [at,key] of [[55,'T'],[75,'D'],[130,'D'],[215,'S']]){
+  for(const [at,key] of [[55,'T'],[75,'D'],[130,'D'],[bursts?260:215,'S']]){
     if(frame!==at&&frame!==at+3)continue
     box.querySelector('canvas').dispatchEvent(new KeyboardEvent(frame===at?'keydown':'keyup',
       {key,code:'Key'+key,keyCode:key.charCodeAt(0),bubbles:true}))
@@ -54,9 +54,9 @@ export async function verify(game,seeds,fixture,campaign) {
   const index=await (await fetch('/versions.json')).json()
   const build=fixture.peerBuild??index[game].workingSet,map=await hash([index[game].saves.content,campaign.map])
   const config={game,build,map,rules:await hash([campaign,seeds]),mods:[],players:['host','guest'],
-    seed:seeds[1],first:1,delay:fixture.delay??0}
+    seed:seeds[1],first:1,delay:fixture.maxDelay??fixture.delay??0}
   const rooms=[],clients=[],sessions=[],history=[[],[]],signals=[],boxes=[],syncs=[]
-  const inputs=[]
+  const inputs=[],movement=[[],[]]
   let failure,phase='init'
   const fail=e=>{failure??=e.message??e}
   async function until(label,test) {
@@ -69,6 +69,16 @@ export async function verify(game,seeds,fixture,campaign) {
     }
   }
   function join(i,session,transport=onlineRoom) {
+    // Hold ordered deliveries to the guest, including real move and stop
+    // commands. The host must still observe the same units and RNG each tick.
+    const queued=[]
+    function receive(bytes,from){
+      if(!i||!fixture.groupMs||!syncs[i]?.frame)return sessions[i].receive(bytes,from)
+      queued.push(bytes)
+      if(queued.length===1)setTimeout(()=>{
+        if(!signals[i].signal.aborted)for(const data of queued.splice(0))sessions[i].receive(data,from)
+      },fixture.groupMs)
+    }
     clients[i]=transport({game,build,map,name:config.players[i],session,
       openPeer:()=>new RTCPeerConnection({iceServers:[]}),
       onRoom:m=>{
@@ -78,7 +88,7 @@ export async function verify(game,seeds,fixture,campaign) {
           apply:batch=>syncs[i].apply(batch)
         })
       },onEnd:fail,onState:(state,seat)=>sessions[i]?.state(state,seat),
-      receive:(bytes,from)=>sessions[i].receive(bytes,from)})
+      receive})
   }
   async function start(i) {
     const controller=signals[i]=new AbortController(),signal=controller.signal
@@ -90,7 +100,7 @@ export async function verify(game,seeds,fixture,campaign) {
     document.body.append(box)
     const read=observer(game)
     let actors
-    const sync=syncs[i]=lockstep({game,seat:i,seeds,delay:config.delay,signal,submit:sessions[i].submit,
+    const sync=syncs[i]=lockstep({game,seat:i,seeds,delay:fixture.delay??0,maxDelay:config.delay,signal,submit:sessions[i].submit,
       validTarget:(actor,op,target)=>fixture.group||fixture.orders||actors[actor.seat]===actor.id&&
         (op==='deploy'&&target===0||actor.seat===0&&op==='move'&&target===fixture.target),
       inspect({frame,control,host,pending}){
@@ -122,6 +132,10 @@ export async function verify(game,seeds,fixture,campaign) {
           }
           // Infantry sequence 27 is deploying, 28 is the deployed idle pose.
           row.gi=gi.map(([p])=>[get(p+16),get(p+(yr?0x6c4:0x5ac))])
+          if(fixture.groupMs){
+            row.positions=gi.map(([,health,x,y])=>[x,y])
+            if(frame>=225&&frame<=260)movement[i].push(performance.now())
+          }
         }
         if(fixture.orders){
           const age=frame-fixture.deploy
@@ -161,7 +175,7 @@ export async function verify(game,seeds,fixture,campaign) {
         if(!fixture.pointer&&i===0&&fixture.target&&frame===5)pending.push({op:'move',unit:actors[0],target:fixture.target})
         if(fixture.pointer) {
           if(fixture.group&&frame===1)pointer(box,'move',430,370)
-          if(fixture.group&&!i)groupRoute(game,box,frame)
+          if(fixture.group&&!i)groupRoute(game,box,frame,fixture.groupMs)
           const event=fixture.group?null:fixture.construction&&frame>fixture.deploy
             ? constructionRoute(game,i,frame-fixture.deploy,fixture.orders) : pointerRoute(game,i,frame)
           if(event)pointer(box,...event)
@@ -202,7 +216,16 @@ export async function verify(game,seeds,fixture,campaign) {
     })))
     inputs.sort((a,b)=>a.frame-b.frame||a.seat-b.seat)
     const group=fixture.group?{ids:rows[0][69].gi.map(u=>u[0]),
-      deployed:rows[0][109].gi.map(u=>u[1]),standing:rows[0][169].gi.map(u=>u[1])}:undefined
+      // With long buffers, inspect poses just before the next order.
+      deployed:rows[0][fixture.groupMs?129:109].gi.map(u=>u[1]),
+      standing:rows[0][fixture.groupMs?188:169].gi.map(u=>u[1])}:undefined
+    if(fixture.groupMs){
+      group.moved=rows[0][259].positions.some(([x,y],j)=>{
+        const [oldX,oldY]=rows[0][188].positions[j]
+        return x!==oldX||y!==oldY
+      })
+      group.longestGapMs=movement.map(times=>Math.round(Math.max(...times.slice(1).map((t,j)=>t-times[j]))))
+    }
     return {inputs,game,build,group,population:rows[0].filter(r=>r.population).map(r=>r.population),frames:fixture.end,initial:rows[0][0].actors,bases:rows[0].at(-1).bases,
       simulation:await hash(rows[0]),paths:stats.map(s=>[s.localType,s.remoteType])}
   } finally {signals.forEach(c=>c.abort());clients.forEach(c=>c.close())}

@@ -221,14 +221,28 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
       }
       table.classList.add('fixed')
       const rules=group('rules')
+      function change(key,value){
+        // Wait for the authoritative revision before allowing another change.
+        for(const control of room.querySelectorAll('input,select,button'))control.disabled=true
+        for(const control of buttons)control.disabled=true
+        setOptions({...preset.config.options,[key]:value})
+      }
       for(const [label,value,key] of [
-        [t('Short Game','快速游戏'),scenario.shortGame],[t('Game Speed','游戏速度'),scenario.speed,'speed'],
-        [t('MCV Repacks','基地车可收起'),scenario.redeploy],[t('Credits','初始资金'),scenario.credits,'credits'],
-        [t('Crates Appear','随机宝箱'),scenario.crates],[t('Unit Count','初始单位'),scenario.units,'units'],
-        [t('Superweapons','超级武器'),scenario.superWeapons]
+        [t('Short Game','快速游戏'),scenario.shortGame,'shortGame'],[t('Game Speed','游戏速度'),scenario.speed,'speed'],
+        [t('MCV Repacks','基地车可收起'),scenario.redeploy,'redeploy'],[t('Credits','初始资金'),scenario.credits,'credits'],
+        [t('Crates Appear','随机宝箱'),scenario.crates,'crates'],[t('Unit Count','初始单位'),scenario.units,'units'],
+        [t('Superweapons','超级武器'),scenario.superWeapons,'superWeapons']
       ]) {
-        if(!key){
-          rules.append(group('rule',label,el('b',value?'lamp on':'lamp',value?t('On','开'):t('Off','关'))))
+        if(typeof value==='boolean'){
+          const state=value?t('On','开'):t('Off','关'),cls=value?'lamp on':'lamp'
+          const lamp=setOptions?button(state,()=>change(key,!value),cls):el('b',cls,state)
+          lamp.dataset.option=key
+          if(setOptions){
+            lamp.setAttribute('role','switch')
+            lamp.setAttribute('aria-label',label)
+            lamp.setAttribute('aria-checked',String(value))
+          }
+          rules.append(group('rule',label,lamp))
           continue
         }
         const output=el('output','number',value.toLocaleString('en-US'))
@@ -243,11 +257,7 @@ function lobbyView({dialog,panel,game,profile,t,unavailable,network}) {
           Object.assign(slider,{min,max,step,value})
           slider.oninput=()=>output.value=slider.valueAsNumber.toLocaleString('en-US')
           slider.onchange=()=>{
-            if(slider.valueAsNumber===value)return
-            // Commit only on release, and wait for the authoritative revision.
-            for(const control of room.querySelectorAll('input,select,button'))control.disabled=true
-            for(const control of buttons)control.disabled=true
-            setOptions({...preset.config.options,[key]:slider.valueAsNumber})
+            if(slider.valueAsNumber!==value)change(key,slider.valueAsNumber)
           }
           row.append(slider)
         }

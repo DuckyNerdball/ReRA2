@@ -223,6 +223,29 @@ for(const game of ['ra2','yuri'])for(const count of [2,3,8]) {
       assert.equal(sync.ahead,2)
       assert.deepEqual(orders,[150])
       sync.stop()
+
+      // One long stall per 12 ticks used to evade the two-stall threshold.
+      // Keep the first spike cheap, then grow while preserving every input.
+      put(tick,0);put(player,4096)
+      for(let i=0;i<count;i++)put(4096+i*4096+human,i?0:257)
+      let sent=0
+      const burst=lockstep({game,count,delay:4,maxDelay:32,seat:0,seeds:[1,2],validTarget:()=>true,
+        signal:new AbortController().signal,submit(n){assert.equal(n,++sent);return true}})
+      for(let i=0;i<2;i++)burst.poll(host,cpu,'kernel32.dll!GetTickCount')
+      burst.poll(host,cpu)
+      for(let f=1;f<=84;f++){
+        put(tick,f)
+        const next=burst.poll(host,cpu)
+        if(f%12===0)now+=480
+        burst.apply({frame:f,inputs:[]})
+        await next
+        if(f===12)assert.equal(burst.ahead,4)
+        if(f===36)assert(burst.ahead>12)
+      }
+      assert.equal(burst.ahead,32)
+      assert.equal(burst.takePeakWait(),480)
+      assert.equal(burst.takePeakWait(),0)
+      burst.stop()
     }finally{globalThis.performance=clock}
   }
 }
