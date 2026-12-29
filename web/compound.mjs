@@ -1,5 +1,7 @@
 // Version 3 compound files with a flat root and SummaryInformation.
-const FREE=0xffffffff, END=0xfffffffe, FAT=0xfffffffd
+const FREE=0xffffffff, END=0xfffffffe, FAT=0xfffffffd, DIFAT=0xfffffffc
+// The header holds 109 FAT sector IDs. Each DIFAT sector adds 127 IDs and a link.
+const difatSize=count=>ceil(Math.max(0,count-109),127)
 const summary='\x05SummaryInformation'
 const ceil=(n,k)=>Math.ceil(n/k)
 const view=b=>new DataView(b.buffer,b.byteOffset,b.byteLength)
@@ -92,19 +94,32 @@ export function compound(root) {
     dv.setUint32(p+120,e.bytes.length,true)
   })
   const dirStart=add(dir)
-  const count=ceil(fat.length,127)
-  if(count>109)throw Error('compound DIFAT required')
   const first=fat.length
+  // Each FAT sector covers 127 other sectors and itself. Include the DIFAT
+  // in that calculation until adding its sectors no longer grows the FAT.
+  let extra=0,count=ceil(first,127)
+  while(difatSize(count)>extra){
+    extra=difatSize(count)
+    count=ceil(first+extra,127)
+  }
+  const firstDifat=first+count
   for(let i=0;i<count;i++)fat.push(FAT)
+  for(let i=0;i<extra;i++)fat.push(DIFAT)
   const output=new Uint8Array((fat.length+1)*512),d=view(output)
   output.set([208,207,17,224,161,177,26,225])
   for(const [p,n] of [[24,62],[26,3],[28,65534],[30,9],[32,6]])d.setUint16(p,n,true)
-  for(const [p,n] of [[44,count],[48,dirStart],[56,4096],[60,miniStart],[64,minifat.length/512],[68,END]])d.setUint32(p,n,true)
+  for(const [p,n] of [[44,count],[48,dirStart],[56,4096],[60,miniStart],[64,minifat.length/512],
+    [68,extra?firstDifat:END],[72,extra]])d.setUint32(p,n,true)
   output.fill(255,76,512)
-  for(let i=0;i<count;i++)d.setUint32(76+4*i,first+i,true)
+  for(let i=0;i<Math.min(count,109);i++)d.setUint32(76+4*i,first+i,true)
   for(const [p,b] of chunks)output.set(b,p)
   output.fill(255,512*(first+1))
   fat.forEach((next,i)=>d.setUint32(512*(first+1)+4*i,next,true))
+  for(let i=0;i<extra;i++){
+    const p=512*(firstDifat+i+1),start=109+127*i
+    for(let j=0;j<127 && start+j<count;j++)d.setUint32(p+4*j,first+start+j,true)
+    d.setUint32(p+508,i+1<extra?firstDifat+i+1:END,true)
+  }
   return output
 }
 
@@ -131,17 +146,35 @@ function readProperties(bytes) {
 export function parseCompound(bytes) {
   const d=view(bytes),u=i=>d.getUint32(i,true)
   if(bytes.length%512 || bytes.length>64<<20 || u(0)!==0xe011cfd0 || u(4)!==0xe11ab1a1 ||
-     d.getUint16(30,true)!==9 || d.getUint16(32,true)!==6 || u(44)>109)throw Error('unsupported compound file')
+     d.getUint16(30,true)!==9 || d.getUint16(32,true)!==6)throw Error('unsupported compound file')
   function sector(i){
     if(i>=bytes.length/512-1)throw Error('bad sector')
     return bytes.subarray((i+1)*512,(i+2)*512)
   }
-  const fat=[]
-  for(let i=0;i<u(44);i++){
-    const block=view(sector(u(76+4*i)))
-    for(let j=0;j<128;j++)fat.push(block.getUint32(j*4,true))
-  }
   const used=new Set(),miniUsed=new Set()
+  const count=u(44),extra=u(72),total=bytes.length/512-1
+  if(extra!==difatSize(count) || count+extra>total || count*128<total)throw Error('bad DIFAT size')
+  const fatIds=[],difatIds=[]
+  for(let i=0;i<Math.min(count,109);i++)fatIds.push(u(76+4*i))
+  let next=u(68)
+  for(let i=0;i<extra;i++){
+    if(used.has(next))throw Error('bad DIFAT chain')
+    used.add(next)
+    difatIds.push(next)
+    const block=view(sector(next))
+    for(let j=0;j<127 && fatIds.length<count;j++)fatIds.push(block.getUint32(4*j,true))
+    next=block.getUint32(508,true)
+  }
+  if(next!==END)throw Error('bad DIFAT chain')
+  const fat=new Uint32Array(total)
+  let index=0
+  for(const id of fatIds){
+    if(used.has(id))throw Error('duplicate FAT sector')
+    used.add(id)
+    const block=view(sector(id))
+    for(let j=0;j<128 && index<total;j++)fat[index++]=block.getUint32(4*j,true)
+  }
+  if(fatIds.some(id=>fat[id]!==FAT) || difatIds.some(id=>fat[id]!==DIFAT))throw Error('bad FAT marker')
   let mini,small
   function chain(start,size,isMini=false){
     const parts=[],seen=isMini?miniUsed:used
