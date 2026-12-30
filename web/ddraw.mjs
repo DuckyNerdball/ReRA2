@@ -137,20 +137,38 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
     }
     return x.ddCopy(id,x0,y0,source,...area,key)
   }
+  // Both paths use the same guest Lock/Unlock checks and surface flags.
+  // Unlocking the primary still goes through presentation and pacing.
+  function lock(s,slot,n) {
+    const hr=x.ddInvoke(slot,x.stack()+4,n)
+    if (!hr) {
+      s.locked=slot===25
+      if(s.locked)s.exposed=true
+    }
+    return hr
+  }
+  function offscreenLock(slot) {
+    const id=arg(0)
+    if(id===primary)return false
+    const s=surfaces.get(id)
+    if(!s)throw Error('invalid IDirectDrawSurface')
+    const n=slot===25?5:2
+    reply(lock(s,slot,n),n)
+    return true
+  }
   let lastPresented
   async function surface(slot) {
     const id=arg(0), s=surfaces.get(id)
     if (!s) throw Error('invalid IDirectDrawSurface')
     let hr=0,n=1,damage
     switch(slot) {
-    case 0: case 1: case 2: case 25: case 32:
-      n=({0:3,1:1,2:1,25:5,32:2})[slot]
+    case 25: case 32:
+      n=slot===25?5:2
+      hr=lock(s,slot,n)
+      break
+    case 0: case 1: case 2:
+      n=slot===0?3:1
       hr=x.ddInvoke(slot,x.stack()+4,n)
-      if (!hr && slot===25) {
-        s.locked=true
-        s.exposed=true
-      }
-      if (!hr && slot===32) s.locked=false
       if (slot===2 && !hr) {
         surfaces.delete(id)
         if (primary===id) primary=0
@@ -216,5 +234,5 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
     }
     return reply(hr,n)
   }
-  return {create,device,surface,surfaces,clipper,isPrimary:id=>primary!==0 && id===primary}
+  return {create,device,surface,surfaces,offscreenLock,clipper,isPrimary:id=>primary!==0 && id===primary}
 }

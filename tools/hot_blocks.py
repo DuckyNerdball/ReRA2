@@ -1073,6 +1073,72 @@ SEARCH_PAIRS = (
 SEARCH_DIGEST = '162299702c0457f58e250b8f988167b83a76a2a0250fda746ef32f290eb1a014'
 
 
+# Consecutive vacant pairs overwrite the same temporary stack slots. Scan
+# only while BOTH cells follow the audited miss path, then replay the last
+# such pair to reconstruct registers, flags, spill slots and the final PC.
+SEARCH_PREFIX = """
+extern "C" uint32_t guestCapacity();
+template<bool vertical>
+static inline unsigned vacant_pairs(X86 *c,unsigned available){
+    const auto sp=c->r[4],actor=c->r[6],capacity=guestCapacity();
+    if(available<41 || sp<60 || sp>capacity-120 ||
+       (sp+120>0x87f7e8 && sp-60<0xa8b23c) || rd32(sp+60)!=0xffffffffu)return 0;
+    auto separate=[=](uint32_t p,uint32_t size){
+        return p<=capacity-size && (p+size<=sp-60 || p>=sp+120);
+    };
+    const int radius=rd32(sp+36),start=vertical?c->r[3]:rd32(sp+64);
+    if(unsigned(radius)>512 || start < -512 || start>=radius-int(vertical) || !separate(actor,0x220) ||
+       rd32(actor+0x11c))return 0;
+    unsigned visit=20; // bounds, valid cell query and immediate miss
+    if(!rd32(sp+32)){
+        if(int32_t(rd32(sp+48))<0)return 0;
+        const auto house=rd32(actor+0x21c);
+        if(!separate(house,0x1ee))return 0;
+        bool enabled=rd8(house+0x1ec)!=0;
+        visit+=6;
+        if(rd32(0xa8b238))++visit;
+        else if(enabled)visit+=2;
+        else{visit+=3;enabled=rd8(house+0x1ed)!=0;}
+        if(!enabled){
+            const uint32_t option=rd32(0x8871e0)+80u*rd32(house+0x184)+0x1581;
+            if(!separate(option,1) || rd8(option))return 0;
+            ++visit;
+        }
+    }
+    const auto grid=rd32(0x87f7e8+0x13c);
+    if(!grid || !separate(grid,0x100000))return 0;
+    const int width=rd32(0x87f7e8+0xf4);
+    const int extent=uint32_t(width)+2*rd32(0x87f7e8+0xf8);
+    const int cx=int16_t(rd16(sp+88)),cy=int16_t(rd16(sp+90));
+    const int low=int16_t(rd16(sp+(vertical?84:98)));
+    auto empty=[=](int x,int y){
+        if(x+y<=width || x-y>=width || y-x>=width || x+y>extent)return false;
+        const unsigned index=512*y+x;
+        if(index>=0x40000)return false;
+        const auto cell=rd32(grid+4*index);
+        return cell && separate(cell,0xec) && !rd32(cell+0xe8) && !rd32(cell+0xe4);
+    };
+    const unsigned cost=2*visit+1; // include the loop increment
+    const int end=radius-int(vertical),limit=start+int(available/cost);
+    int resume=start;
+    for(int n=start;n<=end && n<=limit;n++){
+        const int x=int16_t(cx+n),y=int16_t(cy+n);
+        if(vertical){
+            if(!empty(int16_t(cx+low),y) || !empty(int16_t(cx+radius),y))break;
+        }else{
+            if(!empty(x,int16_t(cy+low)) || !empty(x,int16_t(cy+radius)))break;
+        }
+        resume=n;
+    }
+    if(resume!=start){
+        if(vertical)c->r[3]=resume;
+        else wr32(sp+64,resume);
+    }
+    return (resume-start)*cost;
+}
+"""
+
+
 def search_loops(text, pcs, paths, bodies):
     # Each step has its own expected successor, even when the two sides
     # share a callee. Only skip forward to a verified direct branch target.
@@ -1084,7 +1150,8 @@ def search_loops(text, pcs, paths, bodies):
                  'X86 local; constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
                  '__builtin_memcpy(&local,c,bytes);',
                  'unsigned remaining=moBudget+1, last;',
-                 'do {']
+                 'do {',
+                 f'remaining-=vacant_pairs<{"true" if head==0x6f976d else "false"}>(&local,remaining-{len(path)});']
         for i,pc in enumerate(path):
             lines.append(f'point_{i}: search_{pc:x}(&local); --remaining; last={pc}u;')
             if i+1<len(path):
@@ -1104,7 +1171,7 @@ def search_loops(text, pcs, paths, bodies):
         steps = ''.join(f'static inline __attribute__((always_inline)) void search_{pc:x}(X86 *c) {bodies[pc]}\n'
                         for pc in sorted(helpers))
         pos = text.index('\n',text.index('#define recomp_shim_call'))+1
-        text = text[:pos]+steps+text[pos:]
+        text = text[:pos]+SEARCH_PREFIX+steps+text[pos:]
     return text
 
 
@@ -1423,6 +1490,65 @@ static inline unsigned terrain_prefix(X86 *c,unsigned available){
 """
 
 
+# The building pass walks the same vector forwards. Once a cached building
+# rectangle is consumed, only another full lookup can replace its stack
+# writes. Retain that lookup for the ordinary translated path.
+BUILDING_PREFIX = """
+extern "C" uint32_t guestCapacity();
+static inline unsigned building_prefix(X86 *c,unsigned available){
+    const uint32_t sp=c->r[4],start=c->r[0],capacity=guestCapacity();
+    if(available<4 || sp<92 || sp>capacity-76 || rd32(sp+72)!=start ||
+       (sp+76>0x839630 && sp-92<0x8525bc) || (sp+76>0xa40d13 && sp-92<=0xa40d13))return 0;
+    auto separate=[=](uint32_t addr,uint32_t bytes){
+        return addr>=4096 && addr<=capacity-bytes && (addr+bytes<=sp-92 || addr>=sp+76);
+    };
+    const auto list=rd32(0x8525ac),count=rd32(0x8525b8),camera=rd32(0x83996c);
+    if(start>=count || count>0x100000 || !separate(list,count*4) || !separate(camera,184))return 0;
+    const auto left=rd32(sp+16),top=rd32(sp+20),right=left+rd32(sp+24),bottom=top+rd32(sp+28);
+    uint32_t saved=c->r[3],resume=start,ebx=saved,charge=0,prefix=0;
+    bool bounds=false;
+    for(unsigned i=start;i<count && charge<=available;++i){
+        const auto obj=rd32(list+4*i);
+        if(!separate(obj,4))break;
+        const auto vt=rd32(obj);
+        if(!separate(vt,0x128))break;
+        const auto fn=rd32(vt+44);
+        if(fn!=0x453c40){
+            if(fn!=0x6e4b00 && fn!=0x423ec0 && fn!=0x70a2d0 && fn!=0x509800 && fn!=0x60d010)break;
+            if(!bounds){resume=i;prefix=charge;}
+            charge+=4;
+            continue;
+        }
+        if(!separate(obj,0x5b8))break;
+        const bool hidden=rd8(obj+0x5b7)!=0;
+        if(hidden && !rd8(0xa40d13)){
+            if(!bounds){resume=i;prefix=charge;}
+            charge+=6;
+            continue;
+        }
+        if(rd32(vt+0x124)!=0x450dd0 || rd32(vt+0xa8)!=0x453c70 ||
+           rd32(obj+0x88)-128u!=rd32(obj+0x51c) || rd32(obj+0x8c)-128u!=rd32(obj+0x520) ||
+           rd32(obj+0x90)!=rd32(obj+0x524) || rd32(camera+176)!=rd32(obj+0x528) ||
+           rd32(camera+180)!=rd32(obj+0x52c))break;
+        const auto x=rd32(0x839630)+rd32(obj+0x50c),y=rd32(0x839634)+rd32(obj+0x510);
+        unsigned tests;
+        if(int32_t(x)>=int32_t(right))tests=1;
+        else if(int32_t(y)>=int32_t(bottom))tests=2;
+        else if(int32_t(x+rd32(obj+0x514))<=int32_t(left))tests=3;
+        else if(int32_t(y+rd32(obj+0x518))<=int32_t(top))tests=4;
+        else break;
+        bounds=true;resume=i;ebx=saved;prefix=charge;
+        saved=tests==1?right:top;
+        charge+=15+hidden+tests;
+    }
+    if(prefix){
+        c->r[0]=resume;c->r[3]=ebx;wr32(sp+72,resume);
+    }
+    return prefix;
+}
+"""
+
+
 def forward_region(text, pcs, bodies, digest=None):
     if digest is not None and (not set(pcs) <= bodies.keys() or
             sha256(''.join(bodies[p] for p in pcs).encode()).hexdigest()!=digest):
@@ -1438,6 +1564,9 @@ def forward_region(text, pcs, bodies, digest=None):
         # Use the complete context for discovered loops and x87 operations.
         # The restrict-qualified pointer keeps guest memory disjoint.
         lines[:2] = ['X86 &local=*c;']
+    if pcs==BUILDING_SCAN and digest==RA2_DRAW_DIGESTS[0x6a9fac]:
+        steps.append(BUILDING_PREFIX)
+        lines.append(f'used+=building_prefix(&local,moBudget+1-used-{len(pcs)});')
     if pcs==TERRAIN_SCAN and digest==RA2_DRAW_DIGESTS[0x6a9e5a]:
         steps.append(TERRAIN_PREFIX)
         lines.append(f'used+=terrain_prefix(&local,moBudget+1-used-{len(pcs)});')

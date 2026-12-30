@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {scheduler,launcherWait,ra2FrameWait} from '../web/threads.mjs'
 
-let reads=0, clock=0, args=[], selected=0, heap=1024
+let selections=0, reads=0, clock=0, args=[], selected=0, heap=1024
 const mem=new Uint8Array(65536)
 const view=new DataView(mem.buffer)
 const get=p=>view.getUint32(p,true)
@@ -12,7 +12,7 @@ const x={
     assert.deepEqual([slot,id,pc,param],[1,2,42,23])
     assert(top>low && low>=0x3100000)
   },
-  selectThread(slot) { selected=slot },
+  selectThread(slot) { selections++;selected=slot },
   reply(v,n) { returns[selected]=[v,n] }
 }
 const pool=scheduler(x,{arg:i=>args[i],mem:new Uint8Array(64<<20),get,put,
@@ -41,6 +41,15 @@ call('WaitForSingleObject',event,0xffffffff)
 await pool.schedule()
 await pool.schedule(true)
 assert.equal(reads,before)
+// A sleeping worker cannot consume the main thread's quantum. When
+// signaled, write the pending wait result on the worker's stack only.
+const count=selections
+const prior=returns[0]
+pool.current.ticks=31
+assert.equal(pool.slice(),undefined)
+assert.equal(pool.current.ticks,0)
+assert.equal(selections,count)
+assert.equal(returns[0],prior)
 const blocked=pool.threads.filter(t=>t.poll)
 assert.equal(launcherWait(blocked,100),null)
 assert.equal(launcherWait(pool.threads,Infinity),null)
@@ -51,14 +60,31 @@ assert(!waiting.has({...pool.lookup(event)}))
 assert.equal(call('GetCurrentThreadId'),1)
 assert.equal(call('TlsGetValue',tls),88)
 call('SetEvent',event)
+const signalReply=returns[0]
+await pool.slice()
+assert.equal(selected,1)
+assert.deepEqual(returns[1],[0,2])
+assert.equal(returns[0],signalReply)
+assert.equal(pool.lookup(event).signaled,false)
+call('Sleep',2)
+const sleepReply=returns[1]
+assert.deepEqual(sleepReply,[0,1])
+await pool.schedule()
+assert.equal(selected,0)
+assert.equal(pool.slice(),undefined)
+clock+=2
+await pool.slice()
+assert.equal(selected,1)
+await pool.slice()
+assert.equal(selected,0)
 call('WaitForSingleObject',h,50)
 await pool.schedule()
 assert.equal(selected,1)
-assert.deepEqual(returns[1],[0,2])
+assert.equal(returns[1],sleepReply)
 assert.equal(call('TlsGetValue',tls),77)
 call('WaitForSingleObject',event,4)
 await pool.schedule()
-assert.equal(clock-start,4)
+assert.equal(clock-start,6)
 assert.deepEqual(returns[1],[258,2])
 call('ExitThread',39)
 await pool.schedule()

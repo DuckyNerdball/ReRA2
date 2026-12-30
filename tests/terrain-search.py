@@ -245,7 +245,34 @@ def verify(game):
       wr32(actor+0x51c,seed==2);wr8(actor+0x5b7,seed==3);
       wr32(actor+0x50c,seed==4?50:900);wr32(actor+0x510,50);
       wr32(actor+0x514,20);wr32(actor+0x518,20);
+      wr8(0xa40d13,seed==9);
+      if(seed==5){wr32(actor+0x50c,10);wr32(actor+0x510,900);}
+      if(seed==6)wr32(actor+0x50c,-40);
+      if(seed==7){wr32(actor+0x50c,10);wr32(actor+0x510,-40);}
+      if(seed==8)wr32(camera+180,3);
+      if(seed==9)wr8(actor+0x5b7,1);
+      if(seed==10)for(int j=0;j<35;j++)wr32(vector+4*j,house);
+      if(seed==11 || seed==12){
+        wr32(vector+4*6,12000);
+        wr32(12000,seed==11?vt:13000);
+        wr32(12000+0x88,128);wr32(12000+0x8c,128);
+        wr32(12000+0x514,40);wr32(12000+0x518,40);
+      }
+      if(seed>=13){
+        // Alternate different misses so replay depends on the previous
+        // building's comparison, even across non-building entries.
+        memcpy(memory+12000,memory+actor,0x5b8);
+        wr32(12000+0x50c,seed==13?-40:50);
+        wr32(12000+0x510,seed==14?-40:900);
+        if(seed==15)wr8(12000+0x5b7,1);
+        if(seed==16)wr32(12000+0x528,3);
+        if(seed==17)wr32(12000+0x524,1);
+        if(seed==18)wr32(12000+0x510,50);
+        if(seed==19){wr32(actor+0x50c,50);wr32(actor+0x510,-40);wr32(12000+0x50c,900);}
+        for(int j=2;j<35;j+=4)wr32(vector+4*j,12000);
+      }
       wr32(sp+0x18,100);wr32(sp+0x1c,100);
+      @BUILDING@
     }else if(head==0x48bf3d || head==0x48a71e || head==0x52d2c4){
       constexpr unsigned src=4096,z=4608,light=5120,dst=5632,h=6144,table=6656;
       for(int i=0;i<160;i++){
@@ -312,6 +339,19 @@ def verify(game):
       wr32(cell+0xe8,seed==10?15000:0);
       wr32(cell+0xe4,seed==11?15000:0);
       wr32(actor+0x11c,seed==12?15000:0);
+      // Stop after two or more vacant pairs, on either side of a ring.
+      if(seed>=13 && seed<=16){
+        unsigned x=seed%2?28:29,y=seed<15?26:34;
+        if(head==0x6f976d){const auto tmp=x;x=y;y=tmp;}
+        wr32(0x100000+4*(y*512+x),14000);
+        wr32(14000+(seed%2?0xe8:0xe4),15000);
+      }
+      if(seed==17){wr32(0xa8b238,1);wr8(house+0x1ec,1);}
+      if(seed==18)wr32(sp+0x30,50);
+      if(seed==19){
+        wr32(sp+0x40,3);a.r[3]=3;
+      }
+      @VACANT@
       wr32(0xabdc74,0);
     }
     X86 b=a;
@@ -354,6 +394,29 @@ def verify(game):
   else assert(longest>180u);
 }}
 """.replace('@OPT@',opt).replace('@REF@',ref)
+    code = code.replace('@VACANT@', """
+      if(seed==0 || seed==6 || seed==13 || seed==15 || seed==17){
+        const unsigned cost=seed==6?41:seed==17?55:61;
+        X86 probe=a;
+        if(head==0x6f976d){
+          assert(!vacant_pairs<true>(&probe,cost-1));
+          assert(vacant_pairs<true>(&probe,cost)==cost && probe.r[3]==unsigned(-3));
+        }else{
+          assert(!vacant_pairs<false>(&probe,cost-1));
+          assert(vacant_pairs<false>(&probe,cost)==cost && rd32(sp+64)==unsigned(-3));
+          wr32(sp+64,-4);
+        }
+      }
+    """ if not terrain else '')
+    code = code.replace('@BUILDING@', """
+      if(seed==0 || seed==5 || seed==6 || seed==7 || seed==9){
+        X86 probe=a;
+        // The initial non-building precedes two cached misses.
+        const unsigned cost=4+(seed==6?18:seed==7?19:seed==0?16:17);
+        assert(building_prefix(&probe,cost)==cost && probe.r[0]==2);
+        wr32(sp+72,0);
+      }
+    """ if terrain else '')
     code = code.replace('@PREFIX@', """
         X86 probe=a;
         // An all-building tail must not trigger repeated lookahead.

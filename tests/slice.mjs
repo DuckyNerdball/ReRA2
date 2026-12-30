@@ -10,7 +10,8 @@ const x={
   reply:(v,n)=>replies.push([v,n]),
   spawnThread:slot=>assert.equal(slot,1)
 }
-const session={named:new Map(),desktops:new Map(),now:()=>0}
+let clock=0
+const session={named:new Map(),desktops:new Map(),now:()=>clock}
 const imports={}
 const host=startup(x,{base:0,entry:0,imports,launcher:true,executable:'test.exe'},
   new Uint8Array(),{},session)
@@ -110,6 +111,7 @@ assert.notEqual(host.pool.current,startThread)
 
 // Optional import-only measurement. Exclude thread setup and array growth.
 if (process.env.MEASURE_SURFACE) {
+  const {selectThread,reply}=x
   let calls=0,rotations=0
   x.selectThread=()=>{rotations++}
   x.reply=()=>{calls++}
@@ -124,4 +126,30 @@ if (process.env.MEASURE_SURFACE) {
   assert.equal(rotations,14062)
   assert.equal(host.get(address),0xffffffff)
   console.log({calls,rotations,ms})
+  x.selectThread=selectThread
+  x.reply=reply
 }
+
+// The fast imports have the same stack cleanup, timestamps and errors.
+clock=4567890.125
+host.put(x.stack()+4,address)
+assert.equal(host.invokeFast('kernel32.dll!QueryPerformanceCounter'),undefined)
+assert.deepEqual(replies.at(-1),[1,1])
+assert.equal(new DataView(x.memory.buffer).getBigUint64(address,true),4567890125n)
+let hr=0
+x.ddInvoke=(slot,p,n)=>{
+  assert.equal(p,x.stack()+4)
+  assert.equal(n,slot===25?5:2)
+  return hr
+}
+assert.equal(host.invokeFast('DDS!25'),undefined)
+assert.deepEqual(replies.at(-1),[0,5])
+assert.equal(host.dd.surfaces.get(address).locked,true)
+hr=0x80070057
+assert.equal(host.invokeFast('DDS!32'),undefined)
+assert.deepEqual(replies.at(-1),[hr,2])
+assert.equal(host.dd.surfaces.get(address).locked,true)
+hr=0
+assert.equal(host.invokeFast('DDS!32'),undefined)
+assert.equal(host.dd.surfaces.get(address).locked,false)
+console.log('Slice scheduling, batch limits, performance counter and surface locks OK')

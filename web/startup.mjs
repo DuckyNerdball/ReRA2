@@ -354,10 +354,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     }
     case 'winmm.dll!timeGetTime':
     case 'kernel32.dll!GetTickCount': return x.reply(Math.floor(now()),0)
-    case 'kernel32.dll!QueryPerformanceCounter':
     case 'kernel32.dll!QueryPerformanceFrequency':
-      view.setBigUint64(arg(0),name.endsWith('Frequency') ? 1000000n :
-        BigInt(Math.floor(now()*1000)),true)
+      view.setBigUint64(arg(0),1000000n,true)
       return x.reply(1,1)
     case 'winmm.dll!timeBeginPeriod':
     case 'winmm.dll!timeEndPeriod': {
@@ -897,6 +895,9 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     if (name==='DDS!24') {
       if (!dd.surfaces.has(arg(0))) throw Error('invalid IDirectDrawSurface')
       x.reply(0,1)
+    } else if (name==='kernel32.dll!QueryPerformanceCounter') {
+      view.setBigUint64(arg(0),BigInt(Math.floor(now()*1000)),true)
+      x.reply(1,1)
     } else if (name==='kernel32.dll!InterlockedIncrement' || name==='kernel32.dll!InterlockedDecrement') {
       const address=arg(0)
       put(address,get(address)+(name.endsWith('Increment')?1:-1))
@@ -916,7 +917,8 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
   // microtask per lock. A contended lock always goes through the scheduler.
   function invokeFast(name) {
     if(session.foreground || localPlayer)return dispatch(name)
-    if(name==='host!slice')return pool.schedule(true)
+    if(name==='host!slice')return pool.slice()
+    if((name==='DDS!25'||name==='DDS!32') && dd.offscreenLock(name==='DDS!25'?25:32))return pool.schedule()
     if(name==='user32.dll!SetRect'){
       ui.invoke('SetRect')
       return pool.schedule()

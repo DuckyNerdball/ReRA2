@@ -42,6 +42,8 @@ jobs:
           node tests/launcher.mjs
           node tests/ranges.mjs
           node tests/threads.mjs
+          node tests/slice.mjs
+          node tests/primary-copy.mjs
           node tests/step-pacing.mjs
           node tests/campaign-player.mjs
       - name: Install Emscripten 7.0.5

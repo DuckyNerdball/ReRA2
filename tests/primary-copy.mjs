@@ -48,7 +48,16 @@ await blit(1,2,1,53,15,3,3)
 assert.deepEqual(area,[3,3,54,17])
 await blit(1,1,3,56,19,0,2)
 await blit(1,0,0,64,21,0,3)
+args=[2]
+assert.equal(dd.offscreenLock(25),true)
+assert.equal(dd.surfaces.get(2).locked,true)
+assert.equal(dd.surfaces.get(2).exposed,true)
+assert.equal(dd.offscreenLock(32),true)
+assert.equal(dd.surfaces.get(2).locked,false)
+assert.equal(called,4)
 args=[1]
+assert.equal(dd.offscreenLock(25),false)
+assert.equal(dd.offscreenLock(32),false)
 await dd.surface(25)
 mem[ptr(1)]^=255
 await dd.surface(32)

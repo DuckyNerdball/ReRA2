@@ -45,10 +45,11 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
         if (all && objects.length>1) for (const o of objects) acquire(o,t)
         else acquire(objects[index],t)
       }
-      reply(index<0?258:index,n)
+      t.poll.result=index<0?258:index
       return true
     }
     t.poll.objects=objects
+    t.poll.words=n
   }
   function schedule(force=false) {
     if (!force && !current.poll && current.exit===undefined && ++current.ticks<32) return
@@ -63,23 +64,39 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     waitUntil(until)
     return rotate()
   }
+  // Poll shared locks, timers and handles before switching the Wasm CPU.
+  // Only a successful wait needs its thread's guest stack for the reply.
+  function selectReady(at,keepCurrent=false) {
+    let deadline=Infinity
+    for (let i=1;i<=threads.length;i++) {
+      const t=threads[(at+i)%threads.length]
+      if (t.exit!==undefined || t.suspended) continue
+      if (t.poll && !t.poll()) {
+        deadline=Math.min(deadline,t.until)
+        continue
+      }
+      if (!keepCurrent || t!==current) x.selectThread(t.slot)
+      if (t.poll?.objects) reply(t.poll.result,t.poll.words)
+      t.poll=null
+      t.ticks=0
+      current=t
+      return
+    }
+    return deadline
+  }
+  // A completed compute slice has no pending import. If every other
+  // thread is blocked the same CPU wins, with no promise or re-selection.
+  function slice() {
+    if(current.poll || current.exit!==undefined || current.suspended)return rotate()
+    const previous=current
+    selectReady(threads.indexOf(current),true)
+    if(previous!==current)return Promise.resolve()
+  }
   async function rotate() {
     const at=threads.indexOf(current)
     for (;;) {
-      let deadline=Infinity
-      for (let i=1;i<=threads.length;i++) {
-        const t=threads[(at+i)%threads.length]
-        if (t.exit!==undefined || t.suspended) continue
-        x.selectThread(t.slot)
-        if (t.poll && !t.poll()) {
-          deadline=Math.min(deadline,t.until)
-          continue
-        }
-        t.poll=null
-        t.ticks=0
-        current=t
-        return
-      }
+      const deadline=selectReady(at)
+      if (deadline===undefined) return
       if (session.idle && await session.idle(threads,deadline)) continue
       if (!Number.isFinite(deadline)) throw Error('guest threads deadlocked or finished')
       await delay(Math.max(0,Math.ceil(deadline-now())))
@@ -233,7 +250,7 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     if (!--event.refs && event.label) session.named.delete(event.label)
     return events.delete(h)
   }
-  return {dispatch,schedule,hold,close,handles,lookup,get current(){return current},threads}
+  return {dispatch,schedule,slice,hold,close,handles,lookup,get current(){return current},threads}
 }
 
 // A child can only signal an event or mutex shared by object identity.
