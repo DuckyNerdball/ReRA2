@@ -18,6 +18,7 @@ header = r"""
 #include "x86.h"
 static uint8_t memory[0x3200000];
 uint8_t *g_mem=memory;
+extern "C" uint32_t guestCapacity(){return sizeof(memory);}
 uint32_t g_watch_len,g_watch_base,g_dirty_count,recomp_frame_watch;
 unsigned moBudget,moLast;
 void recomp_backedge_poll(){}
@@ -281,6 +282,20 @@ def verify(game):
         wr16(p,seed+i*5);wr16(p+2,30-seed-i);
         wr16(p+4,seed%3?14:0);wr16(p+6,seed&1?7:0);
       }
+      if(seed==1 || seed==7 || seed==11 || seed==19){
+        // Right, bottom, left and top misses, including a different
+        // object type between two terrain entries and an unknown exit.
+        constexpr unsigned other=13000,methods=13500;
+        wr16(sprite+6,2);
+        wr32(actor+0xc0,seed==1?900:seed==11?-900:50);
+        wr32(actor+0xc4,seed==7?900:seed==19?-900:50);
+        wr32(other,methods);wr32(methods+0x2c,0x453c40);
+        wr32(vector+44,other);
+        if(seed==11){
+          wr32(vector+20,14000);wr32(14000,14500);wr32(14500+0x2c,0x123456);
+        }
+        @PREFIX@
+      }
     }else{
       a.r[6]=actor; a.r[3]=-4;
       wr32(sp+0x40,-4); wr32(sp+0x24,4); wr32(sp+0x54,-4);
@@ -339,6 +354,16 @@ def verify(game):
   else assert(longest>180u);
 }}
 """.replace('@OPT@',opt).replace('@REF@',ref)
+    code = code.replace('@PREFIX@', """
+        X86 probe=a;
+        // An all-building tail must not trigger repeated lookahead.
+        wr32(vector+48,other);
+        assert(!terrain_prefix(&probe,300));
+        wr32(vector+48,actor);
+        assert(terrain_prefix(&probe,40)==4+(seed==1?33:seed==7?34:seed==11?35:36));
+        assert(probe.r[0]==10);
+        wr32(sp+0x48,12);
+    """ if terrain else '')
     with TemporaryDirectory() as tmp:
         f=Path(tmp)/'compare.cpp'
         f.write_text(code)

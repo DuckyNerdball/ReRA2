@@ -29,12 +29,14 @@ jobs:
           python -B tests/aot_audit.py
           python -B tests/branch-regions.py
           python -B tests/pixel-loops.py
+          python -B tests/depth-pixels.py
           python -B tests/deferred-flags.py
           python -B tests/hot_blocks.py
           python -B tests/yuri-movement.py
           python -B tests/omega-regions.py
           python -B tests/omega-pixels.py
           python -B tests/terrain-search.py
+          python -B tests/weapon-score.py
           python -B tests/omega-building.py
           python -B tests/stage.py
           node tests/launcher.mjs

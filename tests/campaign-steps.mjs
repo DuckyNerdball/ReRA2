@@ -47,11 +47,14 @@ async function soviet(steps,game){
 
 async function measure(run){
   const steps=[],updates=[]
+  let hidden=document.hidden
+  document.addEventListener('visibilitychange',()=>{hidden ||= document.hidden})
   document.addEventListener('simulation-step',({detail:d})=>steps.push(d))
   document.addEventListener('primary-update',({detail:{tick}})=>{
     if(updates.at(-1)?.tick!==tick)updates.push({tick,time:performance.now()})
   })
   const {map,first,last,size}=await run()
+  if(hidden)throw Error('Campaign lost foreground visibility during measurement')
   return {map,first,last,size,steps,updates}
 }
 

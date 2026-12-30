@@ -201,7 +201,66 @@ function triples(x,mem,put){
   }
 }
 
+// The real scoring epilogue leaves the secondary value in ECX. Make
+// that the next receiver, and interrupt mid-call at the slice boundary.
+function weapon(x,mem,put){
+  const entry=0x57ba5c,obj=0x20000,vt=0x30000,type=0x40000,primary=0x50000,secondary=0x60000
+  put(obj,vt);put(obj+0x6c4,type)
+  put(vt+0x84,0x6f3270);put(vt+0x88,0x41c200);put(vt+0x3f8,0x70e140)
+  put(type+0x898,primary);put(type+0x8b4,secondary)
+  put(primary+0x98,150);put(primary+0xa4,100)
+  put(secondary+0x98,obj);put(secondary+0xa4,250)
+  put(0x7e37b4,0x3f800000)
+  const args=new Uint32Array(256)
+  args[0]=obj;args[1]=0x6f3970
+  for(let i=2;i<args.length;i++)args[i]=i%2?-1:0x6f3970
+  const stack=new Uint32Array(mem.buffer,mem.byteOffset+top-args.byteLength,args.length)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,args.length-2)
+    stack.set(args)
+    if(x.run(0)!==0x20504 || x.stack()<top-600)throw Error('Unexpected weapon scoring exit')
+    return [x.last(),x.stack(),x.retval()].join(' ')
+  }
+}
+
+// Use the original row prologue, depth test and palette. Interrupt a
+// long row and compare every written byte as well as the resumed block.
+function depth(x,mem,put){
+  const ra2=game==='depth-ra2',entry=ra2?0x5de864:0x57ba5c
+  const palette=0x100000,table=0x140000,buf=0x200000,vt=0x210000
+  const source=0x220000,z=0x230000,light=0x240000,dst=0x250000
+  put(ra2?0x839c6c:0x887644,buf);put(ra2?0x8315b4:0x87e8a4,buf)
+  put(buf+28,dst);put(vt+4,palette);put(vt+8,table)
+  for(let j=0;j<4096;j++){
+    mem.setUint8(source+j,j%7?j:0)
+    mem.setUint16(z+2*j,j%5?140:22,true)
+    mem.setUint16(light+2*j,j%16,true)
+    mem.setUint16(table+2*j,(j%16)<<8,true)
+    mem.setUint16(palette+2*j,31*j,true)
+  }
+  const args=[vt,ra2?0x488870:0x494b60,0x20500,dst,source,4096,60,z,light,0,0]
+  let first=true
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,args.length-2)
+    for(let i=0;i<args.length;i++)put(x.stack()+i*4,args[i])
+    if(x.run(0)!==0x20504)throw Error('Unexpected depth row exit')
+    if(first){
+      first=false
+      const pixels=new Uint16Array(mem.buffer,mem.byteOffset+dst,4096)
+      assert.equal(pixels[1],257*31)
+      return [x.last(),x.stack(),x.retval(),pixels.join(',')].join(' ')
+    }
+  }
+}
+
 const scenarios={
+  depth:{prepare:depth,runs:256,label:'depth row slices'},
+  'depth-ra2':{prepare:depth,runs:256,label:'depth row slices'},
+  weapon:{prepare:weapon,runs:256,label:'weapon scoring slices'},
   eligibility:{prepare:statusBytes,runs:256,label:'eligibility slices'},
   frames:{prepare:tiles,runs:256,label:'multi-frame tile slices'},
   triples:{prepare:triples,runs:256,label:'coordinate comparison slices'},

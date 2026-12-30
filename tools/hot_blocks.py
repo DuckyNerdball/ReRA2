@@ -801,11 +801,115 @@ def pixel_cases(loop, outgoing):
             '--i; continue;', '}']
 
 
-def pixel_function(loop, outgoing):
+# Both engines draw these rows with the same Z test and palette math.
+# Their surface pointers and block addresses differ.
+DEPTH_ROWS = {
+    RA2_PIXEL_LOOPS[0]: (0x839c6c,0x8315b4,'f7b5ecf7fa6ee613c1d1341b1f61233f839f62a53a0e0fa7efa6eb8f67cfdbf7'),
+    PIXEL_LOOPS[1]: (0x887644,0x87e8a4,'472dfaaa9acec8d0c811031a19f0aa7e6da9e940d23ceff33c6bd52a649a80ac'),
+}
+# In the transparent and run-length rows only the final iteration's
+# arithmetic flags survive. Reserve that iteration for the original code.
+SPRITE_ROWS = {
+    RA2_PIXEL_LOOPS[3]: ('c65056f6662c55ce459792e73e65790b806b526ccbcb70c570cade21559268c7', """
+    while(i<=8187 && int32_t(local.r[1])>1){
+        uint32_t index=rd8(local.r[6]++);
+        if(index!=rd32(0x79dad0))wr16(local.r[7],index);
+        local.r[7]+=2;
+        --local.r[1];
+        i+=2;
+    }
+"""),
+    OMEGA_PIXEL_LOOPS[1]: ('91aa41f27c17cea353843b5e3bed831200ebfb32017ca978ee1f3ff51b189a4d', """
+    const auto scratch=local.r[4]+24;
+    while(i<=8185 && int32_t(local.r[7])>1){
+        const auto index=rd8(local.r[2]);
+        if(index){
+            ++local.r[2];
+            wr8(scratch,index);
+            const auto color=rd8(rd32(local.r[5]+4)+index);
+            local.r[1]=color;
+            wr8(local.r[6]++,color);
+            --local.r[7];
+            i+=2;
+        }else{
+            // The first scratch write must not alias the skip length.
+            if(local.r[2]+1==scratch)break;
+            const auto skip=rd8(local.r[2]+1);
+            if(skip>=local.r[7])break;
+            local.r[2]+=2;
+            wr8(scratch,skip);
+            local.r[6]+=skip;
+            local.r[7]-=skip;
+            i+=3;
+        }
+    }
+"""),
+}
+ROW_PCS = frozenset(pc for row in (*DEPTH_ROWS,*SPRITE_ROWS) for pc in row)
+
+
+def pixel_prefix(loop, guarded):
+    source = ''.join(guarded.get(pc,'') for pc in loop)
+    if loop in SPRITE_ROWS:
+        digest, prefix = SPRITE_ROWS[loop]
+        return prefix if sha256(source.encode()).hexdigest()==digest else ''
+    if loop not in DEPTH_ROWS:
+        return ''
+    zbuf, light, digest = DEPTH_ROWS[loop]
+    if sha256(source.encode()).hexdigest()!=digest:
+        return ''
+    # Each pixel costs four blocks, plus one when the Z test passes.
+    # Allow for the longest pixel and reserve the full original loop.
+    return """
+    // Process a contiguous run before either circular buffer wraps.
+    // The last pixel executes its original blocks to set flags, EAX,
+    // EBX and the resume PC, even at the end of a slice.
+    const auto sp=local.r[4],dst=local.r[7],capacity=guestCapacity;
+    const auto count=sp<=capacity-45 ? rd32(sp+36) : 0u;
+    if(count>=6 && count<=4096 && i<=8179 && dst>=4096 &&
+       dst<=capacity-2*count && (dst+2*count<=sp+24 || dst>=sp+45)){
+        const auto depth=local.r[2],light=local.r[6],zbuf=local.r[5];
+        const auto input=rd32(sp+24),shades=rd32(sp+40);
+        // The output and the deferred stack stores must not modify
+        // any input, including the two lookup tables and their pointers.
+        auto safe=[=](uint32_t p,uint32_t size){
+            return p>=4096 && p<=capacity-size && (p+size<=sp+24 || p>=sp+45) &&
+                   (p+size<=dst || p>=dst+2*count);
+        };
+        if(safe(@Z@,4) && safe(@LIGHT@,4) && safe(zbuf,32) && zbuf==rd32(@Z@) &&
+           safe(rd32(@LIGHT@),32) && safe(local.r[1],8) && safe(rd32(local.r[1]+4),131072) &&
+           safe(shades,131072) && safe(input,count) && safe(depth,2*count) && safe(light,2*count) &&
+           depth+2*count<=rd32(zbuf+28) && light+2*count<=rd32(rd32(@LIGHT@)+28)){
+            const auto palette=rd32(local.r[1]+4);
+            const int32_t plane=rd32(sp+32);
+            unsigned n=0;
+            int lastIndex=-1;
+            do{
+                if(plane<rd16(depth+2*n)){
+                    ++i;
+                    lastIndex=rd8(input+n);
+                    if(lastIndex){
+                        const auto shade=rd16(shades+2*rd16(light+2*n));
+                        wr16(dst+2*n,rd16(palette+2*(shade|lastIndex)));
+                    }
+                }
+                i+=4;
+                ++n;
+            }while(n+1<count && i<=8179);
+            if(lastIndex>=0)wr8(sp+44,lastIndex);
+            wr32(sp+24,input+n);
+            wr32(sp+36,count-n);
+            local.r[2]+=2*n;local.r[6]+=2*n;local.r[7]+=2*n;
+        }
+    }
+""".replace('@Z@',hex(zbuf)).replace('@LIGHT@',hex(light))
+
+
+def pixel_function(loop, outgoing, prefix=''):
     # Keep each audited integer loop out of the large dispatch function.
     # Save its registers, flags and the last PC before returning to run().
     name = f'pixels_{loop[0]:08x}'
-    body = '\n'.join(pixel_body(loop, outgoing, 'local', 'last'))
+    body = prefix + '\n'.join(pixel_body(loop, outgoing, 'local', 'last'))
     function = f"""static __attribute__((noinline)) int {name}(X86 &state, int i, unsigned &last) {{
 X86 local;
 constexpr auto bytes=__builtin_offsetof(X86,eflags_df);
@@ -1247,6 +1351,78 @@ def local_loops(text, pcs, targets, heads):
     return loops
 
 
+# Consecutive negative intersection tests write the same scratch rectangle
+# and the same stack slots. Replay the last complete terrain iteration to
+# materialize them, including its incoming EBX saved by the bounds routine.
+# All ordinary exits still run inside the digest-checked translated region.
+TERRAIN_PREFIX = """
+extern "C" uint32_t guestCapacity();
+static inline unsigned terrain_prefix(X86 *c,unsigned available){
+    const uint32_t sp=c->r[4],start=c->r[0],capacity=guestCapacity();
+    if(!start || start>=0x100000 || sp<88 || sp>capacity-76 ||
+       (sp+76>0x839630 && sp-88<0x8525b0) || rd32(sp+72)!=start)return 0;
+    auto separate=[=](uint32_t addr,uint32_t bytes){
+        return addr>=4096 && addr<=capacity-bytes && (addr+bytes<=sp-88 || addr>=sp+76);
+    };
+    const auto list=rd32(0x8525ac),camera=rd32(0x83996c);
+    if(!separate(list,(start+1)*4) || !separate(camera,184))return 0;
+    const uint32_t dx=rd32(0x839630)-rd32(camera+176),dy=rd32(0x839634)-rd32(camera+180);
+    const uint32_t left=rd32(sp+16),top=rd32(sp+20),right=left+rd32(sp+24),bottom=top+rd32(sp+28);
+    uint32_t index=start,saved=c->r[3],resume=start,ebx=saved,charge=0,prefix=0;
+    while(charge<=available){
+        const uint32_t obj=rd32(list+index*4);
+        if(!separate(obj,200))break;
+        const auto vt=rd32(obj);
+        if(!separate(vt,296))break;
+        const auto fn=rd32(vt+44);
+        if(fn!=0x6e4b00){
+            // Only look ahead from terrain. Otherwise every object in
+            // a long non-terrain tail would rescan the remaining tail.
+            if(index==start)break;
+            if(fn!=0x453c40 && fn!=0x423ec0 && fn!=0x70a2d0 && fn!=0x509800 && fn!=0x60d010)break;
+            charge+=4;
+        }else{
+            if(rd32(vt+0x44)!=0x5d4f10 || rd32(vt+0x124)!=0x6e4910 ||
+               rd32(vt+0x84)!=0x6e4900 || !rd8(obj+0x7d) || rd8(obj+0xb5))break;
+            const auto type=rd32(obj+0xb0);
+            if(!separate(type,0x284) || rd8(type+0x283))break;
+            const auto methods=rd32(type),sprite=rd32(type+0xa4);
+            if(!separate(methods,0xa0) || rd32(methods+0x9c)!=0x41c300 || !separate(sprite,16))break;
+            const int frames=int16_t(rd16(sprite+6));
+            if(frames<=0 || !separate(sprite,16+24*(frames/2)))break;
+            const auto a=sprite+8,b=a+24*(frames/2);
+            const int ax=int16_t(rd16(a)),ay=int16_t(rd16(a+2)),aw=int16_t(rd16(a+4)),ah=int16_t(rd16(a+6));
+            const int bx=int16_t(rd16(b)),by=int16_t(rd16(b+2)),bw=int16_t(rd16(b+4)),bh=int16_t(rd16(b+6));
+            if(aw<=0 || ah<=0 || bw<=0 || bh<=0)break;
+            // Expanding the far edge includes the guest's extra pixel.
+            const int x0=ax<bx?ax:bx,y0=ay<by?ay:by;
+            const int x1=ax+aw<bx+bw?bx+bw+1:ax+aw;
+            const int y1=ay+ah<by+bh?by+bh+1:ay+ah;
+            const uint32_t x=rd32(obj+192)+dx+x0-int16_t(rd16(sprite+2))/2;
+            const uint32_t y=rd32(obj+196)+dy+y0-int16_t(rd16(sprite+4))/2;
+            // Both positive frames visit 15 dispatch blocks, 16 bounds
+            // blocks and the decrement, plus one to four comparisons.
+            unsigned cost;
+            if(int32_t(x)>=int32_t(right))cost=33;
+            else if(int32_t(y)>=int32_t(bottom))cost=34;
+            else if(int32_t(x+(x1-x0))<=int32_t(left))cost=35;
+            else if(int32_t(y+(y1-y0))<=int32_t(top))cost=36;
+            else break;
+            resume=index; ebx=saved; prefix=charge;
+            saved=cost==33?right:top;
+            charge+=cost;
+        }
+        if(!index)break;
+        --index;
+    }
+    if(prefix){
+        c->r[0]=resume; c->r[3]=ebx; wr32(sp+72,resume);
+    }
+    return prefix;
+}
+"""
+
+
 def forward_region(text, pcs, bodies, digest=None):
     if digest is not None and (not set(pcs) <= bodies.keys() or
             sha256(''.join(bodies[p] for p in pcs).encode()).hexdigest()!=digest):
@@ -1262,6 +1438,9 @@ def forward_region(text, pcs, bodies, digest=None):
         # Use the complete context for discovered loops and x87 operations.
         # The restrict-qualified pointer keeps guest memory disjoint.
         lines[:2] = ['X86 &local=*c;']
+    if pcs==TERRAIN_SCAN and digest==RA2_DRAW_DIGESTS[0x6a9e5a]:
+        steps.append(TERRAIN_PREFIX)
+        lines.append(f'used+=terrain_prefix(&local,moBudget+1-used-{len(pcs)});')
     if 0x20520 in pcs:
         # The extension bridge also reads and restores DF and miscellaneous flags.
         if head not in FULL_CONTEXT:
@@ -1409,6 +1588,124 @@ BUILDING_OTHER = (BUILDING_MISS[:BUILDING_MISS.index(0x426580)] +
                   (0x46b550,0x41021d,0x44ea15) + BUILDING_MISS[BUILDING_MISS.index(0x44ea52):])
 BASE_MISS = BUILDING_MISS[1:BUILDING_MISS.index(0x44e904)]
 BUILDING_DIGEST = '875ced308e4d59de3275ed832a0e797355817d32a9b141f203d9c24f023803a7'
+
+
+# The target scorer asks the virtual weapon getter three times per
+# nonempty slot. Only the last call's stack frame survives. Check the
+# complete read-only path, including all return sites and the MO bridge.
+SCORE_BLOCKS = (0x6f3970,0x6f3984,0x6f398e,0x717880,0x6f3995,0x6f39f4,0x6f3a00,
+                0x6f3a05,0x6f3a11,0x6f3a25,0x6f3a3e,0x6f3a43,0x6f3a4f,0x6f3a65,
+                0x6f3a70,0x6f3a78)
+SCORE_BUILDING = (0x4526f0,0x452734,0x458dd0,0x458de0,0x458dfc,0x45273e,0x4527b4,0x4527bc)
+SCORE_GETTERS = (0x459ee0,0x41c200,0x741490,0x51faf0)
+SCORE_LOOKUP = (0x70e140,0x70e154,0x750010,0x750025,0x70e15f,0x70e17e,0x6f3270,0x70e189,
+                0x7177c0,0x70e190)
+SCORE_HOOK = (0x3142510,0x314253b,0x20520,0x57177c0)
+SCORE_DIGESTS = {True:'846eee606f36a19dab59fb7d03af52a2888f2479e5a83807b2869e9609305ded',False:'082526b5f69c630a10936affa5fcad9e7a9adc8ed373a2ccce6788abaa3c3a9e'}
+
+
+def score_blocks(src, parts, targets):
+    omega = 'extension.cpp' in parts
+    required = set(SCORE_BLOCKS + SCORE_BUILDING + SCORE_GETTERS + SCORE_LOOKUP +
+                   (SCORE_HOOK if omega else ()))
+    if not required <= targets or any(pc+0x5000000 in targets for pc in required
+                                     if not (omega and pc==0x7177c0)):
+        return {}
+    bodies = {}
+    if omega:
+        if sha256((src/'extension.cpp').read_bytes()).hexdigest()!=OMEGA_BRIDGE_DIGEST:
+            return {}
+        bodies[0x20520] = '{ fn_00020520(c); }'
+    for name, pcs in parts.items():
+        selected = required.intersection(pcs)-{0x20520}
+        if not selected:
+            continue
+        text = (src/name).read_text()
+        for pc in selected:
+            start = text.index('{',text.index(f'void fn_{pc:08x}('))
+            end = text.index('\n',start) if omega and pc==0x7177c0 else text.index('\n}',start)+2
+            bodies[pc] = text[start:end]
+    digest = sha256(''.join(bodies[pc] for pc in sorted(bodies)).encode()).hexdigest()
+    return bodies if digest==SCORE_DIGESTS[omega] else {}
+
+
+def weapon_score(bodies):
+    if not bodies:
+        return ''
+    omega = 0x20520 in bodies
+    # Compile the real final lookup, including the guest x87 operation,
+    # callback stack and epilogue. Earlier identical FLD/FCOMP pairs
+    # overwrite the same x87 slot and produce the same status bits.
+    calls = set()
+    def step(*pcs):
+        calls.update(pcs)
+        return ' '.join(f'score_{pc:x}(c);' for pc in pcs)
+
+    code = f"""
+extern "C" uint32_t guestCapacity();
+static inline unsigned weapon_score(X86 *c){{
+    const uint32_t obj=c->r[1],sp=c->r[4],capacity=guestCapacity();
+    // Nothing read by any elided call may alias the guest stack writes.
+    if(sp<128 || sp>capacity-8 || rd32(sp+4)!=0xffffffffu)return 0;
+    auto separate=[=](uint32_t p,uint32_t bytes){{
+        return p>=0x10000 && p<=capacity-bytes && (p+bytes<=sp-128 || p>=sp+8);
+    }};
+    if(!separate(obj,0x703) || !separate(0x7e37b4,4))return 0;
+    const auto vt=rd32(obj);
+    if(!separate(vt,0x404) || rd32(vt+0x84)!=0x6f3270)return 0;
+    const auto method=rd32(vt+0x3f8),kind=rd32(vt+0x88);
+    const bool building=method==0x4526f0;
+    if(!building && method!=0x70e140)return 0;
+    uint32_t type;
+    if(kind==0x459ee0)type=rd32(obj+0x520);
+    else if(kind==0x51faf0)type=rd32(obj+0x6c0);
+    else if(kind==0x41c200 || kind==0x741490)type=rd32(obj+0x6c4);
+    else return 0;
+    if(!separate(type,0x900) || int32_t(rd32(type+0x808))>0 ||
+       !(rdf32(obj+0x150)<rdf32(0x7e37b4)))return 0;
+    bool extra=false;
+    unsigned cost={15 if omega else 11};
+    if(building){{
+        if(kind!=0x459ee0 || rd8(obj+0x702) || rd32(vt+0x400)!=0x458dd0 ||
+           !separate(type,0x157d))return 0;
+        extra=rd8(type+0x157b)!=0;
+        if(extra && rd8(type+0x157c))return 0;
+        cost+=7+extra;
+    }}
+    const auto primary=rd32(type+0x898),secondary=rd32(type+0x8b4);
+    if(!separate(primary,0xa8) || (secondary && !separate(secondary,0xa8)))return 0;
+    {step(0x6f3970)}
+    c->r[7]=rd32(primary+0xa4);
+    if(secondary){{
+        c->r[7]+=rd32(primary+0x98);
+        c->r[3]=1; c->r[0]=type+0x8b4;
+        {step(0x6f3a4f)}
+    }}else{{
+        c->r[0]=type+0x898;
+        {step(0x6f3a25)}
+    }}
+    if(building){{
+        {step(0x4526f0,0x452734,0x458dd0)}
+        if(extra){step(0x458de0)}
+        {step(0x458dfc,0x45273e,0x4527b4)}
+    }}
+    {step(*SCORE_LOOKUP[:7])}
+    if(kind==0x459ee0){step(0x459ee0)}
+    else if(kind==0x51faf0){step(0x51faf0)}
+    else {step(0x41c200)}
+    {step(0x70e189,0x7177c0)}
+    {step(*SCORE_HOOK) if omega else ''}
+    {step(0x70e190)}
+    if(building){step(0x4527bc)}
+    if(secondary){{ {step(0x6f3a65)} }}
+    else{{ {step(0x6f3a3e,0x6f3a70)} }}
+    {step(0x6f3a78)}
+    return secondary ? 17+6*cost : 15+4*cost;
+}}
+"""
+    declarations = 'void fn_00020520(X86*); void omegaEnter(X86*,unsigned);\n' if omega else ''
+    return declarations + ''.join(f'static inline __attribute__((always_inline)) void score_{pc:x}(X86 *c) {bodies[pc]}\n'
+                                 for pc in sorted(calls)) + code
 
 
 def building_miss(src, parts, targets):
@@ -1905,6 +2202,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     regions = {}
     digests = RA2_DRAW_DIGESTS
     if yuri and chains is not None:
+        score = weapon_score(score_blocks(src,parts,chains))
         regions, region_steps = extension_loops(src, parts, chains | (hot & set(OMEGA_TIMERS)))
         digests = LOOP_DIGESTS
     elif chains is not None and not yuri:
@@ -1936,6 +2234,13 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             discovered = local_loops(text, pcs, chains, YURI_LOOPS if yuri else RA2_LOOPS)
             for loop in discovered.values():
                 unit = forward_region(unit, tuple(loop), loop)
+            if yuri and score and 0x6f3970 in pcs:
+                # The longest eligible path is a building with two weapons.
+                limit = 17+6*(23 if bindings else 19)-1
+                marker = 'void fn_006f3970(X86 *RECOMP_CTX c) {'
+                unit = replace_once(unit, marker, score + marker +
+                    f'\n    if(moBudget>={limit}) if(auto n=weapon_score(c)) {{'
+                    ' moBudget-=n-1; moLast=0x6f3a78; return; }')
             if bindings and miss and BASE_MISS[0] in pcs:
                 marker = 'void fn_007077c0(X86 *RECOMP_CTX c) {'
                 charge = len(BASE_MISS)-1
@@ -1953,7 +2258,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
             body = text[start:text.index('\n}',start)+2]
-            if (chains is not None and pc in OMEGA_FIND) or (pixels and (pc in PIXEL_PCS or pc in OMEGA_PIXEL_PCS)) or pc in audio_pcs or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
+            if pc in ROW_PCS or (chains is not None and pc in OMEGA_FIND) or (pixels and (pc in PIXEL_PCS or pc in OMEGA_PIXEL_PCS)) or pc in audio_pcs or pc in INFANTRY_PCS or pc in DETACH_MISS or pc in ARMY_TRACES[0] or pc == 0x59477b or pc in SCAN_BLOCKS or pc in cost:
                 guarded[pc] = body
             functions.append(body.replace(signature, f'static __attribute__((always_inline)) inline void hot_{pc:08x}('))
             cases.append(f'case {pc}: L{pc}:')
@@ -1990,8 +2295,12 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     for index, loop in enumerate(cases):
         if not isinstance(loop, tuple):
             continue
-        if pixels and loop in pixel_loops:
-            function, cases[index] = pixel_function(loop, outgoing)
+        # SOV04DMD did not sustain an improvement with the row shortcuts.
+        # Keep the retail Yuri pixel dispatcher and share weapon scoring.
+        use_prefix = chains is not None and (not yuri or (pixels and bindings))
+        prefix = pixel_prefix(loop,guarded) if use_prefix else ''
+        if prefix or (pixels and loop in pixel_loops):
+            function, cases[index] = pixel_function(loop, outgoing, prefix)
             functions.append(function)
         else:
             cases[index] = '\n'.join(pixel_cases(loop, outgoing))

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import OMEGA_PIXEL_LOOPS, OMEGA_PIXEL_PCS, OMEGA_PIXEL_DIGEST
-from hot_blocks import chained_targets, omega_blocks, pixel_function
+from hot_blocks import chained_targets, omega_blocks, pixel_function, pixel_prefix
 
 kit = root/'generated'
 src = kit/'src/omega/main'
@@ -43,7 +43,8 @@ code += 'void one(X86 &cpu) { switch(cpu.eip){\n'
 for pc in sorted(bodies):
     code += f'case {pc}: hot_{pc:08x}(&cpu);break;\n'
 code += 'default:assert(false);}}\n'
-helpers = [pixel_function(loop,edges) for loop in OMEGA_PIXEL_LOOPS]
+assert pixel_prefix(OMEGA_PIXEL_LOOPS[1],bodies)
+helpers = [pixel_function(loop,edges,pixel_prefix(loop,bodies)) for loop in OMEGA_PIXEL_LOOPS]
 for function, _ in helpers:
     code += function+'\n'
 code += 'int run(X86 &cpu, int i, unsigned &previous) {for(;i<8192;++i){switch(cpu.eip){\n'

@@ -34,7 +34,15 @@ async function call(method,params={},sessionId) {
   }
 }
 try {
-  const {targetId}=await call('Target.createTarget',{url:'about:blank'})
+  // Reuse this isolated profile's startup tab. A second tab can lose
+  // focus to about:blank even after Page.bringToFront during startup.
+  let page
+  for(let i=0;i<40 && !page;i++){
+    const {targetInfos}=await call('Target.getTargets')
+    page=targetInfos.find(t=>t.type==='page' && t.url==='about:blank')
+    if(!page)await new Promise(resolve=>setTimeout(resolve,25))
+  }
+  const {targetId}=page??await call('Target.createTarget',{url:'about:blank'})
   const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true})
   if(init){
     await call('Page.enable',{},sessionId)
@@ -48,7 +56,6 @@ try {
       if(page.result.value===url)break
     }
   }
-  // The startup about:blank tab can win focus and leave the game paused at tick 0.
   await call('Page.bringToFront',{},sessionId)
   const {result,exceptionDetails}=await call('Runtime.evaluate',{
     expression,awaitPromise:true,returnByValue:true
