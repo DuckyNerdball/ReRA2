@@ -2096,15 +2096,15 @@ static inline unsigned weapon_score(X86 *c){{
                                  for pc in sorted(calls)) + code
 
 
-def building_miss(src, parts, targets):
-    if (len(BUILDING_MISS),len(BUILDING_OTHER)) != (122,105):
-        return ''
-    if not targets.issuperset((*BUILDING_MISS,0x46b550)) or 'extension.cpp' not in parts:
-        return ''
-    required = set(BUILDING_MISS + BUILDING_OTHER) - {0x20520}
-    if any(pc+0x5000000 in targets for pc in required-{0x707b09,0x707b19}):
-        return ''
-    digest = sha256((src/'extension.cpp').read_bytes())
+def reference_blocks_match(src, parts, targets, blocks, hooks, expected, *, bridge=False):
+    required = set(blocks) - {0x20520}
+    if not targets.issuperset(blocks) or any(pc+0x5000000 in targets for pc in required-hooks):
+        return False
+    digest = sha256()
+    if bridge:
+        if 'extension.cpp' not in parts:
+            return False
+        digest.update((src/'extension.cpp').read_bytes())
     for name, pcs in sorted(parts.items()):
         selected = required.intersection(pcs)
         if not selected:
@@ -2112,20 +2112,27 @@ def building_miss(src, parts, targets):
         text = (src/name).read_text()
         for pc in sorted(selected):
             pos = text.index(f'void fn_{pc:08x}(')
-            end = text.index('\n',pos) if pc in (0x707b09,0x707b19) else text.index('\n}',pos)+2
+            end = text.index('\n',pos) if pc in hooks else text.index('\n}',pos)+2
             digest.update(text[pos:end].encode())
-    if digest.hexdigest() != BUILDING_DIGEST:
+    return digest.hexdigest()==expected
+
+
+def building_miss(src, parts, targets):
+    if (len(BUILDING_MISS),len(BUILDING_OTHER)) != (122,105):
+        return ''
+    if not reference_blocks_match(src, parts, targets, BUILDING_MISS+BUILDING_OTHER,
+                                  {0x707b09,0x707b19}, BUILDING_DIGEST, bridge=True):
         return ''
     return """
 extern "C" uint32_t guestCapacity();
 void fn_00707ca4(X86*);
-template<bool building>
+template<bool building,unsigned frame=12>
 static inline unsigned reference_cost(uint32_t sp,uint32_t obj,uint32_t target) {
     // MO allocates objects above the core header's default 256 MiB.
     const uint32_t capacity=guestCapacity();
     // A temporary stack write must never be observed through any pointer.
     auto separate=[sp,capacity](uint32_t a,uint32_t len){
-        return a>=0x10000 && a<=capacity-len && (a>=sp+12 || a+len<=sp-108);
+        return a>=0x10000 && a<=capacity-len && (a>=sp+frame || a+len<=sp-108);
     };
     if(!separate(obj,0x680) || !separate(target,0x119) ||
        !separate(0xa8e7ac,4) || rd32(0xa8e7ac))return 0;
@@ -2248,6 +2255,81 @@ static inline unsigned detach_prefix(X86 *c,unsigned available){
     return charge;
 }
 """.replace('@SHORT@',str(len(BUILDING_OTHER)+2)).replace('@FULL@',str(len(BUILDING_MISS)+2))
+
+
+# The mixed removal list dispatches through +0x28. Mobile objects share
+# the 4d9960 base and Ares callback, but have different final checks.
+MIXED_LOOP = (0x725947,0x725957)
+MOBILE_WRAPPERS = (
+    (0x41b660,0x41b673,0x41b685,0x41b693),
+    (0x51aa10,0x51aa23,0x51aa35),
+    (0x7446e0,0x7446f3,0x744705,0x744713),
+)
+ANIMATION_WRAPPER = (0x425150,0x425164,0x4251a3,0x4251b1,0x4251c9,0x4251e1)
+MIXED_BLOCKS = (*MIXED_LOOP,0x4d9960,*OMEGA_DETACH,*ANIMATION_WRAPPER,
+                *(pc for path in MOBILE_WRAPPERS for pc in path))
+MIXED_DIGEST = '847dcab2a599f16c105b2f78654819772e612535be97773e20eacd58ffa49bd8'
+
+
+def mixed_detach(src, parts, targets):
+    # building_miss already pins the shared base, animation parent,
+    # callback bridge and building paths. Also pin the mixed loop, its
+    # wrappers and the third callback, including its overridden entry.
+    if not reference_blocks_match(src, parts, targets, MIXED_BLOCKS, {0x4d99aa}, MIXED_DIGEST):
+        return ''
+    return """
+static inline unsigned mixed_prefix(X86 *c,unsigned available){
+    const auto top=c->r[4],start=c->r[5],target=c->r[6],capacity=guestCapacity();
+    // The two wrappers enter the shared base with ESP at top-72.
+    // Protect the entire scratch range, including outer saved registers.
+    if(available<26 || !uint8_t(c->r[7]) || top<180 || top>capacity ||
+       (top>0xb0f724 && top-180<0xb0f734))return 0;
+    auto separate=[=](uint32_t p,uint32_t size){
+        return p>=0x10000 && p<=capacity-size && (p>=top || p+size<=top-180);
+    };
+    const auto count=rd32(0xb0f730),list=rd32(0xb0f724);
+    if(!target || count>0x100000 || start>=count || count-start<2 ||
+       !separate(list,4*count))return 0;
+    unsigned method=0,used=0,resume=start,charge=0;
+    for(unsigned i=start;i<count;i++){
+        const auto obj=rd32(list+4*i);
+        if(!separate(obj,0x184))break;
+        const auto vt=rd32(obj);
+        if(!separate(vt,0x2c))break;
+        const auto entry=rd32(vt+0x28);
+        // Each method leaves a different set of popped stack words.
+        // Replay its final iteration before crossing a method boundary.
+        if(i!=start && entry!=method)break;
+        method=entry;
+        auto ref=[=](unsigned offset){return rd32(obj+offset)==target;};
+        unsigned cost;
+        if(entry==0x425150){
+            if(ref(0x34)||ref(0x30)||ref(0x88)||ref(0xcc)||ref(0xc8)||ref(0x17c)||ref(0x180))break;
+            cost=13;
+        }else if(entry==0x44e8f0){
+            cost=reference_cost<true>(top-12,obj,target);
+            if(!cost)break;
+            cost+=2;
+        }else{
+            if(entry!=0x41b660 && entry!=0x51aa10 && entry!=0x7446e0)break;
+            if(!separate(obj,0x6d0) || obj==target || rd32(obj+0x694) ||
+               rd32(obj+0x5bc) || rd32(obj+0x598) || ref(0x5d4) || ref(0x5d8) ||
+               ref(0x5a8) || ref(0x5a4) || ref(0x5cc) || ref(0x5c8))break;
+            if(entry==0x51aa10 ? ref(0x6c0) : (ref(0x6c4) || ref(entry==0x41b660?0x6cc:0x6c8)))break;
+            cost=reference_cost<false,72>(top-72,obj,target);
+            if(!cost)break;
+            // Two loop blocks, wrapper, base call site and 17 post-call blocks.
+            cost+=2+(entry==0x51aa10?3:4)+1+17;
+        }
+        if(cost>available-used)break;
+        resume=i;
+        charge=used;
+        used+=cost;
+    }
+    c->r[5]=resume;
+    return charge;
+}
+"""
 
 
 SHORT_HANDLERS = (
@@ -2764,12 +2846,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 unit = replace_once(unit, marker, score + marker +
                     f'\n    if(moBudget>={limit}) if(auto n=weapon_score(c)) {{'
                     ' moBudget-=n-1; moLast=0x6f3a78; return; }')
-            if bindings and miss and DETACH_LOOP[0] in pcs:
-                prefix = detach_loop(text, chains)
-                if prefix:
-                    marker = 'void fn_00725a2e(X86 *RECOMP_CTX c) {'
-                    unit = replace_once(unit, marker, miss + prefix + marker +
-                        '\n    moBudget-=detach_prefix(c,moBudget+1);')
+            if bindings and miss and (MIXED_LOOP[0] in pcs or DETACH_LOOP[0] in pcs):
+                header = miss
+                for head, prefix, helper in (
+                    (MIXED_LOOP[0],mixed_detach(src,parts,chains),'mixed_prefix'),
+                    (DETACH_LOOP[0],detach_loop(text,chains),'detach_prefix'),
+                ):
+                    if prefix and head in pcs:
+                        marker = f'void fn_{head:08x}(X86 *RECOMP_CTX c) {{'
+                        unit = replace_once(unit, marker, header + prefix + marker +
+                            f'\n    moBudget-={helper}(c,moBudget+1);')
+                        header = ''
             if bindings and miss and BASE_MISS[0] in pcs:
                 marker = 'void fn_007077c0(X86 *RECOMP_CTX c) {'
                 charge = len(BASE_MISS)-1

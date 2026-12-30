@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'tools'))
+from hot_blocks import MIXED_BLOCKS, mixed_detach
 from hot_blocks import BUILDING_MISS, BUILDING_OTHER, BASE_MISS, DETACH_LOOP, building_miss, detach_loop
 
 kit = Path(sys.argv[1]) if len(sys.argv)>1 else root/'generated'
@@ -29,6 +30,7 @@ with TemporaryDirectory() as tmp:
 code = """
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 #include "x86.h"
 static uint8_t memory[0x19000000];
 extern "C" uint32_t guestCapacity(){return sizeof(memory);}
@@ -46,18 +48,113 @@ prefix = detach_loop(loop,targets)
 assert prefix and not detach_loop(loop,targets-{DETACH_LOOP[1]})
 assert not detach_loop(loop,targets|{DETACH_LOOP[0]+0x5000000})
 assert not detach_loop(loop.replace('0xb0f5bcu','0xb0f5dcu'),targets)
-code += (src/'extension.cpp').read_text() + shortcut + prefix
+mixed = mixed_detach(src,parts,targets)
+assert mixed and not mixed_detach(src,parts,targets-{0x4d9960})
+assert not mixed_detach(src,parts,targets|{0x5725947})
+code += (src/'extension.cpp').read_text() + shortcut + prefix + mixed
 for name,pcs in parts.items():
-    selected = set(BUILDING_MISS+BUILDING_OTHER+DETACH_LOOP).intersection(pcs) - {0x20520}
+    selected = set(BUILDING_MISS+BUILDING_OTHER+DETACH_LOOP+MIXED_BLOCKS).intersection(pcs) - {0x20520}
     if not selected:
         continue
     text = (src/name).read_text()
     for pc in sorted(selected):
         pos = text.index(f'void fn_{pc:08x}(')
-        end = text.index('\n',pos) if pc in (0x707b09,0x707b19) else text.index('\n}',pos)+2
+        end = text.index('\n',pos) if pc in (0x707b09,0x707b19,0x4d99aa) else text.index('\n}',pos)+2
         code += text[pos:end]+'\n'
 code += """
+void mixed_iteration(X86 *x,unsigned &blocks){
+    assert(x->eip==0x725947);
+    do {
+        ++blocks;
+        assert(blocks<8192);
+        switch(x->eip){
+""" + ''.join(f'case {pc}:fn_{pc:08x}(x);break;\n'
+              for pc in sorted(set(BUILDING_MISS+BUILDING_OTHER+MIXED_BLOCKS))) + """
+        default:printf("unexpected %x\\n",x->eip);assert(false);
+        }
+    }while(x->eip!=0x725947 && x->eip!=0x725961);
+}
+void test_mixed(){
+    constexpr unsigned list=0x21000, target=0x14000, top=0x11000;
+    wr32(0xb0f724,list);wr32(0xb0f730,5);
+    wr32(target+4,0x15a00);wr32(0x15a0c,0x410210);wr32(target,0x15c00);
+    for(unsigned method:{0x41b660,0x51aa10,0x7446e0,0x425150,0x44e8f0}){
+        wr32(0x15028,method);wr32(0x150c4,0x41c010);
+        wr32(0x15610,0x4e0550);wr32(0x15810,0x45a610);
+        for(unsigned i=0;i<5;i++){
+            const auto obj=0x18001000+i*4096;
+            wr32(list+4*i,obj);wr32(obj,0x15000);
+            wr32(obj+0xe4,0x15400);wr32(obj+0xe8,method==0x44e8f0?1:i%2);
+            wr32(obj+0x470,0x15600);wr32(obj+0x520,0x16000);
+            wr32(obj+0x66c,0x15800);
+        }
+        for(unsigned seed=0;seed<4;seed++){
+            wr32(0x15c2c,seed%2?0x46b550:0x426580);
+            X86 start={};
+            for(unsigned i=0;i<8;i++)start.r[i]=seed*77+i;
+            x86_set_eflags(&start,0x202u^(seed*0x113u));
+            start.eip=0x725947;start.r[4]=top;start.r[5]=seed/2;
+            start.r[6]=target;start.r[7]=0x101;
+            unsigned cumulative[6]={};
+            X86 ref=start;
+            for(unsigned i=start.r[5];i<5;i++){
+                cumulative[i+1]=cumulative[i];
+                mixed_iteration(&ref,cumulative[i+1]);
+            }
+            for(unsigned budget=0;budget<=cumulative[5]+2;budget++){
+                memset(memory+top-512,seed*27+1,1024);
+                X86 a=start,b=start;
+                unsigned used=mixed_prefix(&a,budget),last=start.r[5];
+                while(last+1<5 && cumulative[last+2]<=budget)++last;
+                assert(a.r[5]==last && used==cumulative[last]);
+                mixed_iteration(&a,used);
+                uint8_t result[1024];
+                memcpy(result,memory+top-512,1024);
+                memset(memory+top-512,seed*27+1,1024);
+                unsigned expected=0;
+                for(unsigned i=start.r[5];i<=last;i++)mixed_iteration(&b,expected);
+                assert(expected==used && !memcmp(&a,&b,sizeof(a)));
+                assert(!memcmp(result,memory+top-512,1024));
+            }
+            auto reject=[&](unsigned addr,unsigned value){
+                unsigned prior=rd32(addr);
+                wr32(addr,value);
+                X86 probe=start;
+                assert(!mixed_prefix(&probe,8192) && !memcmp(&probe,&start,sizeof(start)));
+                wr32(addr,prior);
+            };
+            unsigned obj=rd32(list+4*(start.r[5]+1));
+            reject(obj+0x34,target);reject(obj,top-20);
+            // A change to another known method also ends the run.
+            wr32(0x17028,method==0x425150?0x51aa10:0x425150);
+            wr32(0x170c4,0x41c010);
+            reject(obj,0x17000);
+            const auto third=rd32(list+4*(start.r[5]+2));
+            wr32(third,0x17000);
+            X86 pair=start;
+            assert(mixed_prefix(&pair,8192)==cumulative[start.r[5]+1]);
+            assert(pair.r[5]==start.r[5]+1);
+            wr32(third,0x15000);
+            reject(0xb0f724,top-4);reject(obj+0x88,target);
+            if(method==0x425150)reject(obj+0x180,target);
+            else if(method==0x44e8f0)reject(obj+0x57c,target);
+            else{
+                reject(obj+0x694,1);reject(obj+0x5d4,target);reject(obj+0x598,1);
+                reject(obj+0xe8,2);reject(obj+0x5bc,1);
+                // This slot aliases an outer PUSH above the base frame.
+                const auto count=rd32(obj+0xe8);
+                wr32(obj+0xe8,1);
+                reject(obj+0xe4,top-4);
+                wr32(obj+0xe8,count);
+                reject(obj+(method==0x51aa10?0x6c0:method==0x41b660?0x6cc:0x6c8),target);
+            }
+        }
+    }
+}
+"""
+code += """
 int main(){
+    test_mixed();
     for(unsigned mode=0;mode<3;mode++)for(unsigned seed=0;seed<128;seed++){
         const unsigned obj=0x18021810, target=0x14000, sp=0x11000+4*(seed%64);
         X86 c={};
@@ -187,4 +284,4 @@ with TemporaryDirectory() as tmp:
     f.write_text(code)
     subprocess.run(['c++','-std=c++20','-O2','-I',(root if kit==root/'generated' else kit)/'core/vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
     subprocess.run([f.with_suffix('')],check=True)
-print('MO unit and building reference checks match both callbacks, flags and stack')
+print('MO mixed and building reference scans match callbacks, flags, stack and slice budgets')

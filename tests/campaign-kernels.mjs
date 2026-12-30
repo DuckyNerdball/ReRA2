@@ -106,13 +106,22 @@ function detach(x,mem,put){
     put(target+4,0x109000);put(0x10900c,0x410210)
     put(target,0x10a000);put(0x10a02c,0x426580)
   }
-  const args=[1,target,0,0,0,buildings?0x725a2e:0x725ac3]
+  const mobile=game==='mobile'
+  if(mobile){
+    put(0xb0f724,vector)
+    put(0xb0f730,256)
+  }
+  const args=[1,target,0,0,0,mobile?0x725947:buildings?0x725a2e:0x725ac3]
   return ()=>{
     x.spawnThread(1,2,0x725a97,0,top-65536,top)
     x.selectThread(1)
     x.enterGuest(0x725a97,args.length-2)
     for(let i=0;i<args.length;i++)put(x.stack()+i*4,args[i])
     if(x.run(0)!==0x20504)throw Error('Unexpected detach exit')
+    // One entry block and 82 complete infantry misses leave 73 blocks
+    // of the next iteration. Resume inside the base reference checks.
+    if(mobile && (x.last()!==0x707bc0 || x.stack()!==top-104 || x.retval()!==0))
+      throw Error('Unexpected mobile detach boundary')
     return x.last()+' '+x.stack()+' '+x.retval()
   }
 }
@@ -417,6 +426,7 @@ const scenarios={
   mixed:{prepare:terrain,runs:256,label:'building passes'},
   omega:{prepare:search,runs:1024,label:'search slices'},
   yuri:{prepare:search,runs:1024,label:'search slices'},
+  mobile:{prepare:detach,runs:512,label:'mobile reference slices'},
   buildings:{prepare:detach,runs:512,label:'building reference slices'},
   detach:{prepare:detach,runs:512,label:'detach slices'}
 }
@@ -429,8 +439,7 @@ if(game==='--verify'){
       prepare(file)()
     }
     if(engine==='omega'){
-      game='handler'
-      prepare(file)()
+      for(game of ['handler','mobile'])prepare(file)()
     }
     console.log(engine,'reference scans and sprite checks OK')
   }
