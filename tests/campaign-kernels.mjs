@@ -97,7 +97,15 @@ function detach(x,mem,put){
   put(0xb0f61c,vector)
   put(0xb0f628,256)
   for(let i=0;i<256;i++)put(vector+4*i,actor)
-  const args=[1,target,0,0,0,0x725ac3]
+  const buildings=game==='buildings'
+  if(buildings){
+    put(0xb0f5bc,vector);put(0xb0f5c8,256);put(vt+0x28,0x44e8f0)
+    put(actor+0xe4,0x105000);put(actor+0xe8,1);put(actor+0x520,0x106000)
+    put(actor+0x66c,0x108000);put(0x108010,0x45a610)
+    put(target+4,0x109000);put(0x10900c,0x410210)
+    put(target,0x10a000);put(0x10a02c,0x426580)
+  }
+  const args=[1,target,0,0,0,buildings?0x725a2e:0x725ac3]
   return ()=>{
     x.spawnThread(1,2,0x725a97,0,top-65536,top)
     x.selectThread(1)
@@ -135,6 +143,50 @@ function tiles(x,mem,put){
     if(pc!==0x20504 || left!==(game==='frames'?130:64) || x.last()!==(game==='frames'?0x5480a5:0x77f12b))
       throw Error(pc.toString(16)+' '+x.last().toString(16)+' '+left)
     return [left,x.last(),x.stack(),mem.getUint32(sp+0x60,true)].join(' ')
+  }
+}
+
+// The first cell of each triple initializes EBP. The remaining two
+// enter after the initializer. The last row restores the guest stack.
+function neighbors(x,mem,put){
+  const entry=0x6a862a,grid=0x100000,cell=0x300000
+  put(0x8324e0+0xf0,64);put(0x8324e0+0xf4,100);put(0x8324e0+0x138,grid)
+  new Uint32Array(mem.buffer,mem.byteOffset+grid,262144).fill(cell)
+  put(cell+0x38,0xffff)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,22)
+    const sp=x.stack()
+    new Uint32Array(mem.buffer,mem.byteOffset+sp,24).fill(0)
+    put(sp+0x1c,40);put(sp+0x20,39);put(sp+0x54,0x20500)
+    if(x.run(0)!==0x20500 || x.stack()!==top || mem.getUint32(sp+0x1c,true)!==52)
+      throw Error('Unexpected neighboring tile exit')
+    return [x.last(),x.stack(),x.retval(),mem.getUint32(sp+0x30,true)].join(' ')
+  }
+}
+
+// The guest epilogue supplies ECX and the row loop reads a pair of
+// neighboring pixels for every nonempty index. Keep all scratch data
+// within the same guest stack as the original function.
+function samplePair(x,mem,put){
+  const entry=0x725a97,surface=0x200000,vt=0x201000,pixels=0x202000
+  put(surface,vt);put(surface+4,4);put(surface+0x10,2);put(surface+0x14,pixels)
+  put(vt+0x28,0x7bae60);put(vt+0x5c,0x4115f0);put(vt+0x60,0x411570)
+  put(vt+0x70,0x411630);put(vt+0x74,0x411640);put(vt+0x7c,0x411540)
+  put(pixels,0x1234)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,62)
+    const sp=x.stack()+24
+    new Uint32Array(mem.buffer,mem.byteOffset+sp-24,64).fill(0)
+    put(sp-8,surface);put(sp-4,0x7569f6)
+    put(sp+0x1c,surface);put(sp+0x20,500);put(sp+0x48,0x204000)
+    if(x.run(0)!==0x20504)throw Error('Unexpected pixel lookup exit')
+    const left=mem.getUint32(sp+0x20,true)
+    if(left!==260 || mem.getUint16(0xb2ff78,true)!==0x100)throw Error('Unexpected sample '+left)
+    return [left,x.last(),x.stack(),x.retval(),mem.getUint32(surface+12,true)].join(' ')
   }
 }
 
@@ -266,11 +318,14 @@ const scenarios={
   triples:{prepare:triples,runs:256,label:'coordinate comparison slices'},
   status:{prepare:statusBytes,runs:256,label:'status test slices'},
   tiles:{prepare:tiles,runs:256,label:'tile projection slices'},
+  pair:{prepare:samplePair,runs:256,label:'pixel pair slices'},
+  neighbors:{prepare:neighbors,runs:4096,label:'neighbor scans'},
   types:{prepare:types,runs:256,label:'type scan slices'},
   ra2:{prepare:terrain,runs:256,label:'rectangles'},
   mixed:{prepare:terrain,runs:256,label:'building passes'},
   omega:{prepare:search,runs:1024,label:'search slices'},
   yuri:{prepare:search,runs:1024,label:'search slices'},
+  buildings:{prepare:detach,runs:512,label:'building reference slices'},
   detach:{prepare:detach,runs:512,label:'detach slices'}
 }
 const game=process.argv[2]

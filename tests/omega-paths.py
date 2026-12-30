@@ -9,7 +9,8 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import OMEGA_PATHS, add_paths, path_bodies
 
-kit = Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/standalone-src'
+kit = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'generated'
+core = root/'core' if kit==root/'generated' else kit/'core'
 src = kit/'src/omega/main'
 parts = json.loads((src/'manifest.json').read_bytes())
 targets = set().union(*parts.values())
@@ -72,6 +73,21 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
     if(seed==5)wr32(obj+0x2d4,target);
     if(seed==6)wr32(obj+0xe8,2);
     if(seed==7)wr32(8192+0x48,0x410210);
+    if(pc==0x4115f0 || pc==0x7bae60 || pc==0x7569f6){
+        a.r[5]=0;
+        wr32(obj+4,4);wr32(obj+0x10,seed==1?1:2);wr32(obj+0x14,seed==2?0:12288);
+        wr32(8192+0x28,seed==3?0xabcdef:0x7bae60);
+        wr32(8192+0x5c,seed==4?0xabcdef:0x4115f0);
+        wr32(8192+0x60,seed==5?0xabcdef:0x411570);
+        wr32(8192+0x70,seed==6?0xabcdef:0x411630);
+        wr32(8192+0x74,seed==7?0xabcdef:0x411640);
+        wr32(8192+0x7c,seed==8?0xabcdef:0x411540);
+        wr32(sp+4,pc==0x4115f0?0:target);wr32(sp+8,0);
+        wr32(sp+0x48,target+8);wr32(target+8,seed==9?-1:0);
+        wr32(sp+0x1c,obj);wr32(sp+0x20,2);
+        wr16(12288,0x1342);wr16(12290,0x3456);
+    }
+    wr32(0xb2ff78,0xabcddcba);
     static uint8_t initial[16384], result[16384];
     memcpy(initial,memory,sizeof(initial));
     X86 b=a; moLast=pc; moBudget=budget;
@@ -82,6 +98,8 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
     if(seed==15 && budget==127)switch(pc){
 """ + '\n'.join(ends) + """
     }
+    const auto pair=rd32(0xb2ff78);
+    wr32(0xb2ff78,0xabcddcba);
     memcpy(result,memory,sizeof(result));
     memcpy(memory,initial,sizeof(initial));
     for(unsigned i=0;i<=budget-moBudget;++i){
@@ -91,6 +109,7 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
         default:assert(false);
         }
     }
+    assert(pair==rd32(0xb2ff78));
     assert(!memcmp(result,memory,sizeof(result)));
     assert(!memcmp(&a,&b,sizeof(a)));
 }}}
@@ -98,6 +117,6 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
 with TemporaryDirectory() as tmp:
     f=Path(tmp)/'paths.cpp'
     f.write_text(code)
-    subprocess.run(['c++','-std=c++20','-O2','-I',kit/'core/vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
+    subprocess.run(['c++','-std=c++20','-O2','-I',core/'vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
     subprocess.run([f.with_suffix('')],check=True)
 print('MO predicted paths match registers, flags, stack, memory, budget and last PC')

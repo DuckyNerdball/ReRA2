@@ -71,7 +71,7 @@ def verify(game):
     if extra:
         if game=='omega':
             fast += (src/'extension.cpp').read_text()+'\n'
-        original += ''.join(f'void ref_{k:x}(X86 *c) {b}\n' for k,b in bodies.items())
+        original += ''.join(f'void ref_{k:x}(X86 *c) {b}\n' for k,b in bodies.items() if k not in blocks)
         for head,group in extra.items():
             digest = LOOP_DIGESTS[head]
             entry = f'void fn_{head:08x}(X86 *RECOMP_CTX c) {bodies[head]}\n'
@@ -79,7 +79,7 @@ def verify(game):
             assert generated!=entry
             fast += generated
         paths.update(extra)
-        assert blocks.keys().isdisjoint(bodies)
+        assert all(blocks[k]==bodies[k] for k in blocks.keys() & bodies.keys())
         blocks.update(bodies)
     loops = {}
     hints = RA2_LOOPS if terrain else YURI_LOOPS
@@ -167,6 +167,15 @@ def verify(game):
     }else if(head==0x7c5f00){
       a.fpu_cw=seed==1?0x37f:0xf7f;a.fpu_tag=0xfffc;a.st[0]=-5.75;
       wr32(0x822d80,0xf7f);wr32(sp,0x20500);wr32(sp+4,seed==2?-1:1);
+    }else if(head==0x6f3270){
+      const unsigned methods[]={0x41c200,0x741490,0x459ee0,0x51faf0,0x123456};
+      wr32(actor,house);wr32(house+0x88,methods[seed%5]);
+      wr32(actor+0x520,125);wr32(actor+0x6c4,256);wr32(actor+0x6c0,384);
+      a.r[1]=actor;wr32(sp,0x20500);
+    }else if(head==0x6f8c10){
+      a.r[1]=actor;wr32(sp,0x20500);wr32(actor+0x21c,house);
+      wr32(0x8871e0,0x180000);wr8(0x181581,seed==4);
+      wr8(house+0x1ec,seed==1);wr8(house+0x1ed,seed==2);wr32(0xa8b238,seed==3);
     }else if(head==0x70e140 || head==0x70e17e || head==0x31217d5){
       wr32(actor,house);wr32(house+0x84,0x6f3270);
       wr32(house+0x88,seed==1?0x123456:seed==2?0x51faf0:0x41c200);
@@ -207,12 +216,31 @@ def verify(game):
         wr8(actor+i,seed%2 && i%9==2?0:2);wr8(house+i,i%3);
         wr16(sprite+2*i,i%5?30:0);wr16(cell+2*i,65535-i);
       }
-    }else if(head==0x6a74f2 || head==0x6a76d4 || head==0x6a8477){
-      const auto coord=sp+(head==0x6a8477?0x60:0x10);
+    }else if(head==0x411370){
+      a.r[1]=actor;wr32(actor,house);wr32(actor+4,19);wr32(actor+0x10,2);wr32(actor+0x14,cell);
+      wr32(house+0x70,seed==1?0x123456:0x4113b0);
+      wr32(house+0x74,seed==2?0x123456:0x4113c0);
+      wr32(house+0x7c,seed==3?0x123456:0x4112c0);
+      wr32(sp,0x20500);wr32(sp+4,seed);wr32(sp+8,5);
+    }else if(head==0x6a29d0){
+      a.r[1]=actor;a.fpu_cw=seed==3?0x37f:0xf7f;a.fpu_tag=0xffff;
+      wr32(0x7d8964,0xf7f);wr32(sp,0x20500);wr32(sp+4,sprite);wr32(sp+8,cell);
+      wr32(sprite,seed*128);wr32(sprite+4,512);wr32(sprite+8,seed*4);
+      wr32(0xabe568,1920);wr32(0xabe56c,1080);
+    }else if(head==0x6a862a || head==0x6a862c){
+      wr32(sp+0x1c,40);wr32(sp+0x20,39);wr32(sp+0x10,seed==1?0:5);
+      wr32(0x8324e0+0xf0,seed==2?100:64);wr32(0x8324e0+0xf4,100);
+      wr32(0x8324e0+0x138,0x180000);wr8(cell+0x11b,seed%3);
+      for(int y=39;y<=40;y++)for(int x=40;x<=41;x++)wr32(0x180000+4*(512*y+x),cell);
+    }else if(head==0x6a74f2 || head==0x6a76d4 || head==0x6a8477 ||
+             head==0x6a74ee || head==0x6a76d0 || head==0x6a8473){
+      const bool projection=head==0x6a8477 || head==0x6a8473;
+      const auto coord=sp+(projection?0x60:0x10);
+      a.r[0]=a.r[1]=a.r[7]=16;
       wr16(coord,seed==2?-6:40);wr16(coord+2,40);
       a.r[6]=actor;a.fpu_cw=seed==3?0x37f:0xf7f;a.fpu_tag=0xffff;
       wr32(0x7d8964,0xf7f);
-      wr32(sp+(head==0x6a8477?0x10:head==0x6a74f2?0x24:0x18),16);
+      wr32(sp+(projection?0x10:(head==0x6a74f2 || head==0x6a74ee)?0x24:0x18),16);
       wr32(0x8324e0+0xf0,seed==5?100:64);wr32(0x8324e0+0xf4,100);
       wr32(0x8324e0+0x138,0x180000);
       wr32(0xabe568,1920);wr32(0xabe56c,1080);
@@ -372,7 +400,7 @@ def verify(game):
     wr32(0xabdc74,0);
     for(unsigned i=0;i<executed;i++){
       if(i+1==executed)assert(b.eip==moLast);
-      if(head==0x6a8477){
+      if(head==0x6a8477 || head==0x6a8473){
         frame|=b.eip==0x52b755;
         missing|=b.eip==0x52b761;
         alternate|=b.eip==0x52b730 && seed==9 && i+1==executed && a.eip==0x123456;
@@ -384,8 +412,18 @@ def verify(game):
     assert(!memcmp(memory+0xa52f08,after,sizeof(after)));
     assert(outside==rd32(0xabdc74));
   }
-  if(head==0x6a8477)assert(frame && missing && alternate);
+  if(head==0x6a8477 || head==0x6a8473)assert(frame && missing && alternate);
   if(head==0x7c5f00)assert(longest==2);
+  else if(head==0x6f3270)assert(longest==2);
+  else if(head==0x6f8c10)assert(longest>=7);
+  else if(head==0x411370)assert(longest==7);
+  else if(head==0x6a29d0)assert(longest==8);
+  // Alternate entries initialize the counter only once. Their backedges
+  // branch to the original loop, which has its own budget assertion.
+  else if(head==0x6a74ee || head==0x6a76d0)assert(longest==14);
+  else if(head==0x6a8473)assert(longest==37);
+  else if(head==0x6a862a)assert(longest==18);
+  else if(head==0x6a862c)assert(longest==54);
   else if(head==0x70e140)assert(longest>=11);
   else if(head==0x437e23)assert(longest>=8);
   else if(head==0x43545c)assert(longest==7);

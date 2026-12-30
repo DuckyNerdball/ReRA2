@@ -970,6 +970,12 @@ OMEGA_REGIONS = (
 REGION_AT = {region[0]: region for region in OMEGA_REGIONS}
 # Attached animations and free objects use different virtual getters.
 ATTACHED_POSITION = (0x41be00,0x422be0,0x422c39,0x5f65a0,0x422c45,0x41be0e)
+# A 16-bit pixel read locks a memory surface, queries its pitch and
+# bytes per pixel, reads one sample and unlocks. Keep both calls to the
+# format getter. It can change after any guest write, including a PUSH.
+YURI_LOCK = (0x4115f0,0x411630,0x411604,0x411640,0x411540,0x411648,0x411612)
+RA2_LOCK = (0x411370,0x4113b0,0x411384,0x4113c0,0x4112c0,0x4113c8,0x411392)
+READ_PIXEL = (0x7bae60,*YURI_LOCK,0x7bae79,0x7bae7f,0x411630,0x7bae86,0x7bae8b,0x411570,0x7bae95)
 OMEGA_PATHS = (
     (0x7077c0,0x65aac0,*REGION_AT[0x5f5230],0x65aad4,0x65aae0,0x65aafa,0x65ab05,0x7077d8,0x7077e2,
      0x4734b0,0x4734b9,0x4734f6,*REGION_AT[0x7077ee],0x707a9a,0x41c010,0x707aa4,
@@ -984,6 +990,8 @@ OMEGA_PATHS = (
     (0x422bc0,0x5f6bd0,*ATTACHED_POSITION,0x5f6be6,*ATTACHED_POSITION,0x5f6bf7,0x422bc8),
     ATTACHED_POSITION[1:-1],
     REGION_AT[0x5f5230],
+    YURI_LOCK, READ_PIXEL,
+    (0x7569f6,0x756a04,*READ_PIXEL,0x756a47,*READ_PIXEL,0x756a62),
 )
 
 
@@ -1026,7 +1034,7 @@ YURI_MOVEMENT_DIGEST = '3c7866c0395a17462f2a7eaebd7521b2470580996b0812a949c09fbe
 
 
 # Only these passes operate on the entire CPU, including the x87 stack.
-FULL_CONTEXT = {0x6a8477,0x7c5f00,0x70e140}
+FULL_CONTEXT = {0x6f3270,0x6a29d0,0x6a8473,0x6a8477,0x7c5f00,0x70e140}
 
 
 def path_bodies(src, parts, targets, candidates=OMEGA_PATHS):
@@ -1221,11 +1229,17 @@ BUILDING_SCAN = (0x6a9fac,*OBJECT_TYPES,0x6a9fbc,0x6a9fc5,0x6a9fcf,0x6a9fdc,
 # The projection pass also runs the guest x87 conversion and rounding.
 MAP_BOUNDS = (0x54aab0,0x54aaca,0x54aad4,0x54aada,0x54aae7)
 MAP_CELL = (0x548070,0x548084,0x54808b,0x5480a5)
+PROJECT_TILE = (0x6a29d0,0x6a2a6e,0x77f110,0x77f12b,0x6a2a87,0x6a2ac4,0x6a2adc,0x6a2aeb)
+# After projection the renderer checks three adjacent cells. Fold only
+# the normal in-bounds and border cases. Special tiles keep their exits.
+TILE_NEIGHBORS = (*MAP_BOUNDS,0x6a865f,0x6a8667,*MAP_CELL,0x6a8680,0x6a869c,0x6a86a1,
+                  0x6a86a3,0x6a86a7,0x6a86b2,0x6a86b8,0x6a870d,0x6a8713,0x6a8717,
+                  0x6a8733,0x6a8786,0x6a885b)
 RA2_TILES = (
     (0x6a74f2,*MAP_BOUNDS,0x6a7501,0x6a7509,*MAP_CELL,0x6a7518,0x6a7646),
     (0x6a76d4,*MAP_BOUNDS,0x6a76e3,0x6a76eb,*MAP_CELL,0x6a76fa,0x6a77e4),
     (0x6a8477,*MAP_BOUNDS,0x6a8486,0x6a848e,0x434820,0x6a84d6,
-     0x6a29d0,0x6a2a6e,0x77f110,0x77f12b,0x6a2a87,0x6a2ac4,0x6a2adc,0x6a2aeb,
+     *PROJECT_TILE,
      0x6a84fb,*MAP_CELL,0x6a851b,0x4755d0,0x4755e0,
      # Multi-frame tiles query the sprite through the +0x9c virtual slot.
      # Preserve the null, missing frame and alternate method exits.
@@ -1235,8 +1249,13 @@ RA2_TILES = (
     (0x48bee1,0x48bee8,0x48bef1,0x48bef2,0x48bef6,0x48bf17,0x48bf1a,0x48bf2c,0x48bf2f),
     (0x48a6e3,0x48a6ea,0x48a6f3,0x48a6f4,0x48a6f8,0x48a711,0x48a71a),
 )
+# Other entries also store the starting coordinate or loop counter
+# immediately before the same call. Always use their own first block.
+TILE_STARTS = {0x6a74ee:0x6a74f2,0x6a76d0:0x6a76d4,0x6a8473:0x6a8477}
 RA2_DRAW_ROWS = (
-    *RA2_TILES,
+    *RA2_TILES, RA2_LOCK, PROJECT_TILE,
+    *((pc,*row[1:]) for row in RA2_TILES for pc,dest in TILE_STARTS.items() if row[0]==dest),
+    (0x6a862a,*TILE_NEIGHBORS), (0x6a862c,*TILE_NEIGHBORS),
     (0x48bf3d,0x48bf4c,0x48bf7c,0x48bf8e,0x48bfdc,0x48bfec,0x48bfef,0x48bffa,0x48bffd,0x48c008,0x48c00b),
     (0x48a71e,0x48a725,0x48a743,0x48a755,0x48a77b,0x48a780,0x48a783,0x48a78e,0x48a791),
     (0x52d2c4,0x52d2db,0x52d324),
@@ -1245,6 +1264,13 @@ TERRAIN_SCAN = (0x6a9e5a,*OBJECT_TYPES,0x6a9e6a,0x6a9e73,0x5d4f10,0x6a9e7a,0x6a9
                 0x6a9ea4,0x6e4910,0x5d27b0,0x6e4900,0x5d27b8,0x41c300,0x6e4942,0x6e494c,
                 *TERRAIN_BOUNDS,0x6a9ebf,0x6a9edc,0x6a9eea,0x6a9ef4,0x6a9f33)
 RA2_DRAW_DIGESTS = {
+    0x411370: 'ade284dde464e562e9d5b23d06467aa7dc320148c396ec890d49603ba071a75f',
+    0x6a29d0: '54423d9bbec2053a8e987b71159837b342a0495e9f7b3c35109999389caa31a7',
+    0x6a74ee: 'd20173087649a1ee4e0049933fa0d85eb4ba7415559199bd79770e1bfe94a8fb',
+    0x6a76d0: '27317eab09f3808a863797163028a277095ce1a5e21588ac0db1519b102d5065',
+    0x6a8473: '9a4398df4f41459862dc6f16aa81dfdc9fd3dd382030c192187b2d2e5410f0b7',
+    0x6a862a: '1a0b482474baf43d4e42d18a4037dc9c164e9f39473e49bce3321f8ad6b0772b',
+    0x6a862c: '090dfb1e62e058604f071d45df625efc7aa57f4c4b542d4f133d02530709c6ac',
     0x6a74f2: 'fb417f4ec957777be432c5b299e28d1e3117dfc9a6432c3357023626d46dcf18',
     0x6a76d4: 'c1e44f387202209b1f451617e7819c3f3b654afb44f627cb68f956b3e31c579d',
     0x6a8477: 'c9f87cfda1357b0679ca962e689c7a037c434640c041dc8f2d413298672affb8',
@@ -1283,6 +1309,11 @@ OMEGA_DETACH = (0x4d9978,0x4d998a,0x4d99aa,0x3148280,0x31482b4,0x31482bd,0x31482
                 0x20520,0x4d99d3,0x4d99f1,0x4d9a01,0x4d9a0f,0x4d9ac9,0x4d9b35,
                 0x4d9b43,0x4d9b97,0x4d9beb)
 YURI_ROWS = (
+    # Type queries jump through the vtable a second time. Follow only
+    # these exact methods. Unexpected jumps keep their original EIP.
+    (0x6f3270,0x459ee0,0x41c200,0x741490,0x51faf0),
+    # Occupied cells and early exits also reach this query independently.
+    (0x6f8c10,0x50b730,0x50b73f,0x50b743,0x50b74d,0x50b750,0x50b752,0x6f8c23,0x6f8c2b,0x6f8de3),
     (0x4ec083,0x4ec087),
     (0x66154d,0x661551),
     (0x4914d5,0x4914e0,0x4914f1),
@@ -1336,6 +1367,8 @@ def extension_loops(src, parts, targets):
 
 # A common entry can still have different translated successors.
 LOOP_DIGESTS = {
+    0x6f3270: '7d4ef336b337d1bd0983da5e3873c051510ebb4add34caeafd86644145dbdfaf',
+    0x6f8c10: '77f37997fdcd0f48bc87734a3515cf3594084046d3ab6506b8b617c6370ea3ef',
     0x4ec083: '0c66e1ee12a6a4c10a85f2fc5a41efa1763916ac02dae1d0a8209c410067b868',
     0x66154d: '33258f78d89e969eb4b171379ab640940b85ac6c4feb2665744e09f92dd7dde6',
     0x4914d5: '3598f9c7e63629e8958fe4e0c7522a4ec6b3be49808880d5df51ae16561fd803',
@@ -1359,6 +1392,7 @@ LOOP_DIGESTS = {
 # Virtual calls and returns may have more than one common target. A
 # prediction is only used if its destination occurs later in this region.
 FORWARD_EXITS = {
+    0x50b74d: (0x6f8c23,), 0x50b750: (0x6f8c23,),
     0x52b755: (0x475602,),
     0x6e494c: (0x6a9ebf,), 0x6e4aa6: (0x6a9ebf,),
     0x31217d5: (0x51faf0,0x741490), 0x741490: (0x31217df,0x70e189),
@@ -1861,16 +1895,13 @@ def building_miss(src, parts, targets):
 extern "C" uint32_t guestCapacity();
 void fn_00707ca4(X86*);
 template<bool building>
-static inline unsigned reference_miss(X86 *c) {
+static inline unsigned reference_cost(uint32_t sp,uint32_t obj,uint32_t target) {
     // MO allocates objects above the core header's default 256 MiB.
     const uint32_t capacity=guestCapacity();
-    const uint32_t sp=c->r[4], obj=c->r[1];
-    if(sp<108 || sp>capacity-12 || !rd8(sp+8))return 0;
     // A temporary stack write must never be observed through any pointer.
     auto separate=[sp,capacity](uint32_t a,uint32_t len){
         return a>=0x10000 && a<=capacity-len && (a>=sp+12 || a+len<=sp-108);
     };
-    const uint32_t target=rd32(sp+4);
     if(!separate(obj,0x680) || !separate(target,0x119) ||
        !separate(0xa8e7ac,4) || rd32(0xa8e7ac))return 0;
     auto slot=[&](uint32_t a,uint32_t off,uint32_t pc){
@@ -1905,6 +1936,15 @@ static inline unsigned reference_miss(X86 *c) {
     if(kind==0x426580)for(unsigned i=0;i<8;i++)if(ref(0x5c8+4*i))return 0;
     if(building)for(unsigned i=0;i<3;i++)if(ref(0x5ec+4*i))return 0;
 
+    return building ? (kind==0x426580 ? @FULL@ : @OTHER@) : @BASE@ - (count ? 0 : 2);
+}
+template<bool building>
+static inline unsigned reference_miss(X86 *c) {
+    const uint32_t sp=c->r[4], obj=c->r[1];
+    if(sp<108 || sp>guestCapacity()-12 || !rd8(sp+8))return 0;
+    const uint32_t target=rd32(sp+4);
+    const unsigned cost=reference_cost<building>(sp,obj,target);
+    if(!cost)return 0;
     // CMP 0,0 supplies both the final flags and the second hook snapshot.
     c->eflags_cf=c->eflags_of=c->eflags_sf=c->eflags_af=0;
     c->eflags_zf=c->eflags_pf=1;
@@ -1925,8 +1965,7 @@ static inline unsigned reference_miss(X86 *c) {
         c->r[0]=0xffffffffu; c->r[1]=obj+0x470; c->r[2]=0;
         c->r[4]=sp-32; c->eip=0x707ca4;
         fn_00707ca4(c);
-        // An empty vector skips the one comparison and increment.
-        return @BASE@ - (count ? 0 : 2);
+        return cost;
     }
     wr32(sp-4,c->r[3]); wr32(sp-8,c->r[5]); wr32(sp-12,c->r[6]); wr32(sp-16,c->r[7]);
     wr32(sp-20,sp+8); wr32(sp-24,0x44ea92); wr32(sp-28,obj);
@@ -1937,11 +1976,53 @@ static inline unsigned reference_miss(X86 *c) {
     wr32(sp-104,sp-96); wr32(sp-108,0x20520);
     c->r[0]=c->r[2]=0; c->r[1]=obj+0x66c;
     c->eip=rd32(sp); c->r[4]=sp+12;
-    return kind==0x426580 ? @FULL@ : @OTHER@;
+    return cost;
 }
 static inline unsigned building_miss(X86 *c) { return reference_miss<true>(c); }
 static inline unsigned base_miss(X86 *c) { return reference_miss<false>(c); }
 """.replace('@BASE@',str(len(BASE_MISS))).replace('@FULL@',str(len(BUILDING_MISS))).replace('@OTHER@',str(len(BUILDING_OTHER)))
+
+
+# A building pass can visit hundreds of objects for the same removed
+# target. Only the last miss leaves visible scratch words. Reserve that
+# iteration in full, including its real CALL, both hooks and the index CMP.
+DETACH_LOOP = (0x725a2e,0x725a3d)
+DETACH_LOOP_DIGEST = 'e5e22ca0caa36943995e9b89d90e715e8233964fc5f7b1abcb34a97fe9b35ae8'
+
+
+def detach_loop(text, targets):
+    digest = sha256()
+    for pc in DETACH_LOOP:
+        if pc not in targets or pc+0x5000000 in targets:
+            return ''
+        start = text.find(f'void fn_{pc:08x}(')
+        if start<0:
+            return ''
+        digest.update(text[start:text.index('\n}',start)+2].encode())
+    if digest.hexdigest()!=DETACH_LOOP_DIGEST:
+        return ''
+    return """
+static inline unsigned detach_prefix(X86 *c,unsigned available){
+    const uint32_t capacity=guestCapacity(),top=c->r[4],start=c->r[3];
+    if(available<@SHORT@+@FULL@ || top<120 || top>capacity || !uint8_t(c->r[7]) ||
+       (top>0xb0f5bc && top-120<0xb0f5cc))return 0;
+    const uint32_t count=rd32(0xb0f5c8),list=rd32(0xb0f5bc);
+    if(count>0x100000 || start>=count || list<0x10000 || list>capacity-4*count ||
+       (list<top && list+4*count>top-120))return 0;
+    unsigned used=0,resume=start,charge=0;
+    for(unsigned i=start;i<count && available-used>=@FULL@;i++){
+        const auto obj=rd32(list+4*i);
+        const auto cost=reference_cost<true>(top-12,obj,c->r[6]);
+        // reference_cost has checked the object and its vtable through +0xc4.
+        if(!cost || rd32(rd32(obj)+0x28)!=0x44e8f0)break;
+        resume=i;
+        charge=used;
+        used+=cost+2;
+    }
+    c->r[3]=resume;
+    return charge;
+}
+""".replace('@SHORT@',str(len(BUILDING_OTHER)+2)).replace('@FULL@',str(len(BUILDING_MISS)+2))
 
 
 def chain_hooks(text, targets, bindings):
@@ -2370,6 +2451,12 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 unit = replace_once(unit, marker, score + marker +
                     f'\n    if(moBudget>={limit}) if(auto n=weapon_score(c)) {{'
                     ' moBudget-=n-1; moLast=0x6f3a78; return; }')
+            if bindings and miss and DETACH_LOOP[0] in pcs:
+                prefix = detach_loop(text, chains)
+                if prefix:
+                    marker = 'void fn_00725a2e(X86 *RECOMP_CTX c) {'
+                    unit = replace_once(unit, marker, miss + prefix + marker +
+                        '\n    moBudget-=detach_prefix(c,moBudget+1);')
             if bindings and miss and BASE_MISS[0] in pcs:
                 marker = 'void fn_007077c0(X86 *RECOMP_CTX c) {'
                 charge = len(BASE_MISS)-1
