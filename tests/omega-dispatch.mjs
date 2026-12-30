@@ -59,3 +59,36 @@ for(const [slot,expected] of [[2,0x46],[3,0x86],[1,0x02]]){
   assert.equal(memory.getUint32(end-36,true),expected)
 }
 console.log('MO thread flags and Ares EFLAGS snapshots OK')
+
+// Interrupt each path of the eligibility check at every block, including
+// the common return reached by testing either of two object bytes.
+const entry=0x50b730,ret=0x50b752
+for(const [global,bytes,result,path] of [
+  [0x123400,0x0302,0x123402,[entry,ret]],
+  [0,0x0002,1,[entry,0x50b73f,0x50b750]],
+  [0,0x0300,1,[entry,0x50b73f,0x50b743,0x50b750]],
+  [0,0,0,[entry,0x50b73f,0x50b743,0x50b74d]]
+]){
+  put(0xa8b238,global)
+  put(0x1ec,bytes)
+  for(const remaining of [0,1,2,3,4,5,8192]){
+    const prefix=8192-remaining,end=top-0x100000
+    x.spawnThread(4,5,prefix?ret:entry,0,end-0x10000,end)
+    x.selectThread(4)
+    if(prefix){
+      x.enterGuest(ret,prefix)
+      for(let p=x.stack();p<end-12;p+=4)put(p,ret)
+      put(end-12,entry)
+    }
+    if(remaining<=path.length){
+      assert.equal(x.run(0),0x20504)
+      assert.equal(x.last(),remaining?path[remaining-1]:ret)
+      assert.equal(x.stack(),remaining===path.length?end-4:end-8)
+    }
+    assert.equal(x.run(0),0x20500)
+    assert.equal(x.last(),path.at(-1))
+    assert.equal(x.stack(),end-4)
+    assert.equal(x.retval(),result)
+  }
+}
+console.log('MO eligibility branches, shared return and partial slices OK')

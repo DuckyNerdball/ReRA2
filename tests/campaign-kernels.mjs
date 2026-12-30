@@ -116,6 +116,13 @@ function tiles(x,mem,put){
   new Uint32Array(mem.buffer,mem.byteOffset+grid,262144).fill(cell)
   put(0xabe568,1920);put(0xabe56c,1080);put(0x7d8964,0x37f)
   put(0xa40cd4,0x310000);put(0x310000,0x320000)
+  if(game==='frames'){
+    put(0x320000+0x2c0,3)
+    put(0x320000,0x330000);put(0x330000+0x9c,0x5293d0)
+    put(0x320000+0xa4,0x340000)
+    put(0x340000,2);put(0x340004,3)
+    put(cell+0x11a,13);put(0x340014,0x350000);put(0x350024,4)
+  }
   return ()=>{
     x.spawnThread(1,2,entry,0,top-65536,top)
     x.selectThread(1)
@@ -123,7 +130,10 @@ function tiles(x,mem,put){
     new Uint32Array(mem.buffer,mem.byteOffset+sp,64).fill(0)
     put(sp+0x60,56+378*65536);put(sp+0x10,360)
     const pc=x.run(0),left=mem.getUint32(sp+0x10,true)
-    if(pc!==0x20504||left>=100||!left)throw Error(pc.toString(16)+' '+x.last().toString(16)+' '+left)
+    // The multi-frame case must take the virtual lookup and consume
+    // more blocks per tile, even when both modules use the same compiler.
+    if(pc!==0x20504 || left!==(game==='frames'?130:64) || x.last()!==(game==='frames'?0x5480a5:0x77f12b))
+      throw Error(pc.toString(16)+' '+x.last().toString(16)+' '+left)
     return [left,x.last(),x.stack(),mem.getUint32(sp+0x60,true)].join(' ')
   }
 }
@@ -150,17 +160,20 @@ function types(x,mem,put){
   }
 }
 
-// Each leaf call tests three status bytes then returns zero. Take the same
-// four guest blocks 2048 times, including the final slice boundary.
+// Test three status bytes or a global and two eligibility bytes.
+// Take four guest blocks 2048 times, including the final slice boundary.
 function statusBytes(x,mem,put){
-  const entry=0x4010a0,words=2048
-  for(const p of [0,0x28,0x50])put(p,0xfd)
+  const eligible=game==='eligibility',words=2048
+  const entry=eligible?0x50b730:0x4010a0,last=eligible?0x50b74d:0x4010b2
+  if(eligible){
+    put(0xa8b238,0);put(0x1ec,0)
+  }else for(const p of [0,0x28,0x50])put(p,0xfd)
   new Uint32Array(mem.buffer,mem.byteOffset+top-8-words*4,words).fill(entry)
   return ()=>{
     x.spawnThread(1,2,entry,0,top-65536,top)
     x.selectThread(1)
     x.enterGuest(entry,words)
-    if(x.run(0)!==0x20504||x.last()!==0x4010b2||x.stack()!==top-8||x.retval()!==0)
+    if(x.run(0)!==0x20504||x.last()!==last||x.stack()!==top-8||x.retval()!==0)
       throw Error('Unexpected status check exit')
     return x.last()
   }
@@ -189,6 +202,8 @@ function triples(x,mem,put){
 }
 
 const scenarios={
+  eligibility:{prepare:statusBytes,runs:256,label:'eligibility slices'},
+  frames:{prepare:tiles,runs:256,label:'multi-frame tile slices'},
   triples:{prepare:triples,runs:256,label:'coordinate comparison slices'},
   status:{prepare:statusBytes,runs:256,label:'status test slices'},
   tiles:{prepare:tiles,runs:256,label:'tile projection slices'},

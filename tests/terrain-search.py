@@ -21,6 +21,7 @@ uint8_t *g_mem=memory;
 uint32_t g_watch_len,g_watch_base,g_dirty_count,recomp_frame_watch;
 unsigned moBudget,moLast;
 void recomp_backedge_poll(){}
+void recomp_div_error(X86*,uint32_t){__builtin_trap();}
 RecompDirty g_dirty[RECOMP_DIRTY_SLOTS];
 void recomp_watch_hit(uint32_t,uint32_t,uint64_t){__builtin_trap();}
 #define recomp_return(c) ((void)0)
@@ -104,6 +105,7 @@ def verify(game):
     code = fast+original+'int main(){ for(unsigned head:{'+','.join(str(k)+'u' for k in paths)+'}){'
     code += r"""
   unsigned longest=0;
+  bool frame=false,missing=false,alternate=false;
   for(unsigned seed=0;seed<20;seed++) for(unsigned budget=0;budget<=300;budget++){
     constexpr unsigned sp=2048, actor=4096, house=6144, sprite=8192, cell=12288;
     memset(memory,0,16384);
@@ -215,7 +217,11 @@ def verify(game):
       wr32(0xabe568,1920);wr32(0xabe56c,1080);
       wr32(0xa40cd4,house);wr32(house,sprite);
       wr32(cell+0x44,seed==6?0:-1);wr32(cell+0x38,seed==7?0xffff:0);
-      wr8(sprite+0x2b1,seed==8);wr32(sprite+0x2c0,seed==9?3:0);
+      wr8(sprite+0x2b1,seed==8);wr32(sprite+0x2c0,seed>=9?3:0);
+      wr32(sprite,actor);wr32(actor+0x9c,seed==9?0x123456:0x5293d0);
+      wr32(sprite+0xa4,seed>=12?10000:0);wr8(sprite+0x2c4,seed==11);
+      wr32(10000,2);wr32(10004,3);wr8(cell+0x11a,13);
+      wr32(10000+0x14,seed==12?0:11000);wr32(11000+0x24,seed&4);
       for(unsigned i=0;i<16;i++)wr32(0x180000+4*((40-i)*512+40+i),seed==1?0:cell);
     }else if(head==0x43545c){
       wr32(0x839c6c,house);wr32(house+28,seed==2?0:50000);
@@ -311,6 +317,11 @@ def verify(game):
     wr32(0xabdc74,0);
     for(unsigned i=0;i<executed;i++){
       if(i+1==executed)assert(b.eip==moLast);
+      if(head==0x6a8477){
+        frame|=b.eip==0x52b755;
+        missing|=b.eip==0x52b761;
+        alternate|=b.eip==0x52b730 && seed==9 && i+1==executed && a.eip==0x123456;
+      }
       switch(b.eip){@REF@ default:assert(false);}
     }
     assert(!memcmp(&a,&b,sizeof(a)));
@@ -318,6 +329,7 @@ def verify(game):
     assert(!memcmp(memory+0xa52f08,after,sizeof(after)));
     assert(outside==rd32(0xabdc74));
   }
+  if(head==0x6a8477)assert(frame && missing && alternate);
   if(head==0x7c5f00)assert(longest==2);
   else if(head==0x70e140)assert(longest>=11);
   else if(head==0x437e23)assert(longest>=8);
