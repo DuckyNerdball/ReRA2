@@ -5,7 +5,7 @@ import {prepareEngine,keyMap} from './options.mjs'
 import {surfaceUpdates,simdSurface} from './rgb565.mjs'
 import {menuDecoder,campaignPlayer} from './bink.mjs'
 import {bindMedia} from './media.mjs'
-import {launcherWait} from './threads.mjs'
+import {launcherWait,ra2FrameWait} from './threads.mjs'
 import {startup} from './startup.mjs'
 import {viewport} from './primary.mjs'
 
@@ -498,21 +498,24 @@ async function execute({parent,child},session,files,signal) {
             shortGame:!!host.mem[rules+42],redeploy:!!host.mem[rules+(meta.game==='ra2'?168:232)],
             crates:!!host.mem[rules+41],superWeapons:!!host.mem[rules+43]}}:{}),
           ...(camera?{camera:[host.get(camera+176)|0,host.get(camera+180)|0]}:{}),
-          ...(session.match && meta.game==='yuri'?{gameSpeed:host.get(0xa8eb60),aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
+          gameSpeed:host.get(meta.game==='ra2'?0xa40b18:0xa8eb60),
+          ...(session.match && meta.game==='yuri'?{aiCount:host.get(0xa8b238+60),players:session.match.players}:{}),
           counts:vectors.map(v=>host.get(v+16)),width:dirty[2],height:dirty[3]})
       }
     }
     // Give input and painting an opportunity within a 120 Hz refresh period.
     // This budget only affects host task boundaries, never guest time or steps.
     const sync=!meta.launcher && session.sync
-    const fastImports=!meta.launcher && meta.game==='yuri' && !sync
+    const fastImports=!meta.launcher && !sync && (meta.game==='yuri' || meta.game==='ra2')
     if(sync)x.enablePeerFeedback?.()
-    // Yuri and Omega share the import table used by the optional batch helper.
+    const [inc,dec,enter,leave,badRead,setRect]=meta.game==='ra2'
+      ? [0x79a1bc,0x79a1c0,0x79a1dc,0x79a1e0,0x79a158,0x79a4a8]
+      : [0x7e11c8,0x7e11cc,0x7e11e8,0x7e11ec,0x7e115c,0x7e14b4]
     const batch=fastImports && x.runBatch && x.batchCount && host.runBatch &&
-      meta.imports[0x21160]==='DDS!24' && meta.imports[0x7e11c8]==='kernel32.dll!InterlockedIncrement' &&
-      meta.imports[0x7e11cc]==='kernel32.dll!InterlockedDecrement' &&
-      meta.imports[0x7e11e8]==='kernel32.dll!EnterCriticalSection' && meta.imports[0x7e11ec]==='kernel32.dll!LeaveCriticalSection' &&
-      meta.imports[0x7e115c]==='kernel32.dll!IsBadReadPtr' && meta.imports[0x7e14b4]==='user32.dll!SetRect'
+      meta.imports[0x21160]==='DDS!24' && meta.imports[inc]==='kernel32.dll!InterlockedIncrement' &&
+      meta.imports[dec]==='kernel32.dll!InterlockedDecrement' &&
+      meta.imports[enter]==='kernel32.dll!EnterCriticalSection' && meta.imports[leave]==='kernel32.dll!LeaveCriticalSection' &&
+      meta.imports[badRead]==='kernel32.dll!IsBadReadPtr' && meta.imports[setRect]==='user32.dll!SetRect'
     const stats=!meta.launcher && session.timings
     // A busy battlefield can run for seconds without sleeping. Boosted
     // scheduler.yield() continuations then starve paint and input even when
@@ -520,6 +523,9 @@ async function execute({parent,child},session,files,signal) {
     const resumeNormal=globalThis.scheduler?.postTask
       ? ()=>globalThis.scheduler.postTask(()=>{})
       : yieldTask
+    const frameWait=fastImports && meta.game==='ra2' && !session.match && !session.drawRequest &&
+      host.dd.isPrimary && ra2FrameWait(host,x,session)
+    let measuredTick=0
     const budgetMs=4
     let deadline=performance.now()+budgetMs
     for (;;) {
@@ -542,7 +548,22 @@ async function execute({parent,child},session,files,signal) {
         session.mapArt=/(?:^|[\\/])load(?:md)?\.mix$/i.test(host.str(host.arg(0)))
         if(session.mapArt && !sync)session.progress?.stage('map')
       }
-      if (stats) stats.wasmMs+=performance.now()-begin
+      if (stats) {
+        const time=performance.now()
+        stats.wasmMs+=time-begin
+        // The game can advance several steps without changing a single
+        // primary pixel. Record both clocks independently in diagnostics.
+        const tick=host.get(address)
+        if(tick!==measuredTick && tick>0 && tick<100000000){
+          measuredTick=tick
+          session.step?.({tick,time,wasmMs:stats.wasmMs,yieldMs:stats.yieldMs})
+        }
+      }
+      const until=frameWait && frameWait(name)
+      if(until){
+        await host.pool.hold(until)
+        continue
+      }
       if(pc===0x20504 && stats)session.drawSlice?.()
       if(sync) {
         const step=sync.poll(host,x,name,session.delay)
@@ -600,6 +621,7 @@ export async function run({id,config,audioContext,module,engine,files,container,
     if (!files.base.has(name)) files.base.set(name,new Blob([new Uint8Array(10)]))
   }
   if (['#measure','#redraw'].includes(location.hash)) {
+    session.step=detail=>container.dispatchEvent(new CustomEvent('simulation-step',{detail,bubbles:true}))
     session.report=detail=>container.dispatchEvent(new CustomEvent('primary-update',{detail,bubbles:true}))
   }
   if(location.hash==='#redraw' && config.drawProbe && !sync){

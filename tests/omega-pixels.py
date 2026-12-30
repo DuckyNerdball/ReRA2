@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import OMEGA_PIXEL_LOOPS, OMEGA_PIXEL_PCS, OMEGA_PIXEL_DIGEST
-from hot_blocks import chained_targets, omega_blocks, pixel_cases
+from hot_blocks import chained_targets, omega_blocks, pixel_function
 
-kit = root/'build/standalone-src'
+kit = root/'generated'
 src = kit/'src/omega/main'
 parts = json.loads((src/'manifest.json').read_text())
 assert omega_blocks(parts).issuperset(OMEGA_PIXEL_PCS)
@@ -43,9 +43,12 @@ code += 'void one(X86 &cpu) { switch(cpu.eip){\n'
 for pc in sorted(bodies):
     code += f'case {pc}: hot_{pc:08x}(&cpu);break;\n'
 code += 'default:assert(false);}}\n'
+helpers = [pixel_function(loop,edges) for loop in OMEGA_PIXEL_LOOPS]
+for function, _ in helpers:
+    code += function+'\n'
 code += 'int run(X86 &cpu, int i, unsigned &previous) {for(;i<8192;++i){switch(cpu.eip){\n'
-for loop in OMEGA_PIXEL_LOOPS:
-    code += f'case {loop[0]}:\n'+'\n'.join(pixel_cases(loop,edges,True))+'\n'
+for loop, (_, case) in zip(OMEGA_PIXEL_LOOPS,helpers):
+    code += f'case {loop[0]}:\n{case}\n'
     for pc in loop[1:]:
         code += f'case {pc}:\n'
     code += 'previous=cpu.eip;one(cpu);break;\n'
@@ -97,6 +100,6 @@ int main(){
 with TemporaryDirectory() as tmp:
     f = Path(tmp)/'pixels.cpp'
     f.write_text('#include <initializer_list>\n'+code)
-    subprocess.run(['c++','-std=c++20','-O2','-I',kit/'core/vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
+    subprocess.run(['c++','-std=c++20','-O2','-I',root/'core/vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
     subprocess.run([f.with_suffix('')],check=True)
 print('Omega pixel loops match single-block CPU, memory, last PC and budgets')

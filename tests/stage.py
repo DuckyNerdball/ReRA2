@@ -110,9 +110,11 @@ with TemporaryDirectory() as d:
 # Packed Bink spans have archive-relative offsets. An embedded signature is
 # not another file, and truncation must not produce a playable index entry.
 import struct
-from campaign_clips import movies
+from campaign_clips import movies, is_radar
 header=b'BIKi'+struct.pack('<10I',56,1,8,1,140,110,15,1,0,0)
 clip=header+b'BIKi'+bytes(16)
+assert is_radar(clip)
+assert not is_radar(clip[:20]+struct.pack('<II',800,600)+clip[28:])
 assert [(p,len(b)) for p,b in movies(b'pad'+clip+clip)]==[(3,64),(67,64)]
 try:
     list(movies(clip[:-1]))

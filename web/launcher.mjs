@@ -1,6 +1,6 @@
 import {hotkeys,virtualKey,modifier,upgrade} from './hotkeys.mjs'
 import {mountMods,modProfile} from './mods.mjs'
-import {Files, key, preferences, sessionFiles} from './files.mjs'
+import {Files, key, preferences, sessionFiles, retainSpeech} from './files.mjs'
 import {Saves} from './saves.mjs'
 import {rangeMounts,warmCampaign} from './ranges.mjs'
 
@@ -94,9 +94,15 @@ export class Installations {
       let file
       try { file = await handle.getFile() }
       catch { throw Error('无法读取 '+item.path+'，请重新选择安装目录') }
-      const hash = await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+      const bytes=await file.arrayBuffer()
+      const hash = await crypto.subtle.digest('SHA-256',bytes)
       const digest = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
       if (digest !== item.digest) throw Error('版本不匹配 '+item.path)
+      // Reuse the bytes already read for verification. Cold random reads
+      // from the speech MIX otherwise block the simulation during dialogue.
+      const speech=(id==='ra2' && item.path==='language.mix') || (id==='yuri' && item.path==='langmd.mix')
+      if (speech && !(globalThis.navigator?.deviceMemory<8))
+        retainSpeech(file,bytes)
       if (!objects.has(digest)) objects.set(digest,file)
       entries.push([item.path,objects.get(digest)])
       progress?.complete(item.path)

@@ -69,7 +69,7 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
         raise ValueError('missing Ares license')
     if omega:
         flags.append('-DRECOMP_OMEGA=1')
-    if fast_yuri:
+    if fast_yuri or fast_army:
         flags.extend(['-mtail-call', '-DRECOMP_OMEGA_CHAINS=1'])
     if fast_yuri and (fast_ra2 or not static_arena):
         raise ValueError("Yuri hot dispatch requires its own static arena build")
@@ -82,7 +82,9 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     if render_probe:
         flags.append('-DRECOMP_RENDER_PROBE')
         exports = exports + ['redraw']
-    if fast_yuri and bulk:
+    if fast_army and bulk:
+        flags.append('-DRECOMP_RA2_BATCH=1')
+    if (fast_yuri or fast_army) and bulk:
         exports = exports + ['runBatch','batchCount']
     parts = json.loads((src/'manifest.json').read_bytes())
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
@@ -112,12 +114,15 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
             chains = None
             if fast_yuri:
                 hot = omega_blocks(parts)
-                # Only chain addresses whose dispatcher entry is the unmodified
-                # translated function. Keep menu/registration hooks on dispatch.
-                chains = set(pcs) - hot - dispatch_hooks().keys()
             if fast_army:
                 hot = hot | army_blocks(parts)
-            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,chains=chains,path_queries=path_queries,scans=scans,audio=audio,pixels=pixels,lookahead=lookahead)
+            if fast_yuri or fast_army:
+                # specialize also adds inline cases for audio, pixels and
+                # movement. Exclude the final set there, before linking edges.
+                chains = set(pcs) - dispatch_hooks().keys()
+            specialize(src,parts,main.read_text(),core/'vendor/recomp-kit/runtime',Path(tmp),hot,
+                       chains=chains,yuri=fast_yuri,path_queries=path_queries,scans=scans,
+                       audio=audio,pixels=pixels,lookahead=lookahead)
             src = Path(tmp)
         if profile_edges:
             if not fast_army:

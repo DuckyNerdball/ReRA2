@@ -121,6 +121,9 @@ def army_blocks(parts):
 # Each list is in forward execution order, with only the loop head as
 # a backedge. Unexpected exits and smaller budgets use normal dispatch.
 RA2_PIXEL_LOOPS = (
+    (0x4888c9,0x4888d9,0x4888e7,0x488912,0x488925,0x488928,0x488935,0x488938),
+    (0x719ed9,0x719ee3,0x719f06),
+    (0x798cb9,0x798cc0,0x798cd3,0x798cfe),
     (0x4744dc,0x4744e9,0x4744ec),
     (0x4861e7,0x4861ea,0x4861f4),
     (0x48b184,0x48b197,0x48b1bb,0x48b1d6,0x48b20a,0x48b20e,0x48b211,
@@ -773,21 +776,15 @@ OMEGA_PALETTE = """
 """
 
 
-def pixel_cases(loop, outgoing, pixels=False):
+def pixel_body(loop, outgoing, state, last):
     # Reserve a conservative upper bound once per pixel. Keep all original
     # block bodies, including guest arithmetic flags, reads and stores.
     head = loop[0]
-    lines = [f'if (i <= {8192-len(loop)}) {{']
-    state = 'local' if pixels else 'cpu'
-    if pixels:
-        # Reviewed blocks use only integer registers, EIP and arithmetic flags.
-        lines.extend(['X86 local;', 'constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
-                      '__builtin_memcpy(&local,&cpu,bytes);'])
-    lines.append('do {')
+    lines = ['do {']
     for pos, pc in enumerate(loop):
         if pos:
             lines.append(f'P{pc}:')
-        lines.append(f'hot_{pc:08x}(&{state}); ++i; previous={pc};')
+        lines.append(f'hot_{pc:08x}(&{state}); ++i; {last}={pc};')
         for target in sorted(outgoing[pc]):
             if target == head:
                 lines.append(f'if({state}.eip=={target}) continue;')
@@ -796,9 +793,29 @@ def pixel_cases(loop, outgoing, pixels=False):
         lines.append('break;')
     # The outer for loop increments i after continue.
     lines.append(f'}} while(i <= {8192-len(loop)});')
-    if pixels:
-        lines.append('__builtin_memcpy(&cpu,&local,bytes);')
-    return lines + ['--i; continue;', '}']
+    return lines
+
+
+def pixel_cases(loop, outgoing):
+    return [f'if (i <= {8192-len(loop)}) {{', *pixel_body(loop, outgoing, 'cpu', 'previous'),
+            '--i; continue;', '}']
+
+
+def pixel_function(loop, outgoing):
+    # Keep each audited integer loop out of the large dispatch function.
+    # Save its registers, flags and the last PC before returning to run().
+    name = f'pixels_{loop[0]:08x}'
+    body = '\n'.join(pixel_body(loop, outgoing, 'local', 'last'))
+    function = f"""static __attribute__((noinline)) int {name}(X86 &state, int i, unsigned &last) {{
+X86 local;
+constexpr auto bytes=__builtin_offsetof(X86,eflags_df);
+__builtin_memcpy(&local,&state,bytes);
+{body}
+__builtin_memcpy(&state,&local,bytes);
+return i-1;
+}}"""
+    case = f'if (i <= {8192-len(loop)}) {{ i={name}(cpu,i,previous); continue; }}'
+    return function, case
 
 
 # The common terrain lookup and sprite bounds paths have short, predictable
@@ -904,10 +921,15 @@ YURI_MOVEMENT = (
 YURI_MOVEMENT_DIGEST = '3c7866c0395a17462f2a7eaebd7521b2470580996b0812a949c09fbe61bd939e'
 
 
+# Only these passes operate on the entire CPU, including the x87 stack.
+FULL_CONTEXT = {0x6a8477,0x7c5f00,0x70e140}
+
+
 def path_bodies(src, parts, targets, candidates=OMEGA_PATHS):
     # Exclude hook sites, including private aliases, and custom dispatch.
     paths = [p for p in candidates if all(pc in targets and pc+0x5000000 not in targets for pc in p)]
     wanted = {pc for path in paths for pc in path}
+    integer = {pc for path in paths if path[0] not in FULL_CONTEXT for pc in path}
     bodies = {}
     for name, pcs in parts.items():
         selected = wanted.intersection(pcs)
@@ -918,11 +940,68 @@ def path_bodies(src, parts, targets, candidates=OMEGA_PATHS):
             pos = text.index(f'void fn_{pc:08x}(')
             body = text[text.index('{',pos):text.index('\n}',pos)+2]
             # Only integer state through PF and AF is local to the path.
-            if set(re.findall(r'c->(\w+)',body)) - {'r','eip','eflags_cf','eflags_zf',
+            if pc in integer and set(re.findall(r'c->(\w+)',body)) - {'r','eip','eflags_cf','eflags_zf',
                                                       'eflags_sf','eflags_of','eflags_pf','eflags_af'}:
                 raise ValueError(f'non-integer state in path at {pc:#x}')
             bodies[pc] = body
     return {p[0]:p for p in paths}, bodies
+
+
+# A search visits opposite sides of a square in pairs. Predict the two
+# complete inner loops for vacant cells. Each call, spill, return, bounds
+# check and owner test still uses its translated body.
+def search_pair(first, second, advance):
+    def visit(row):
+        start, valid, query, miss, check, owner, finish = row
+        return (start, *OMEGA_CALLS[0], valid, query,
+                0x6f8960, *OMEGA_CALLS[1], 0x6f8989,0x6f89bf,0x6f89cb,0x6f89d1,0x6f8a0f,0x6f8b4d,
+                miss,check,owner,0x6f8c10,0x50b730,0x50b73f,0x50b743,0x50b74d,0x50b750,0x50b752,
+                0x6f8c23,0x6f8c2b,0x6f8de3,finish)
+    return (*visit(first), *visit(second), advance)
+
+
+SEARCH_PAIRS = (
+    search_pair((0x6f93de,0x6f9413,0x6f941b,0x6f9445,0x6f9563,0x6f956b,0x6f9577),
+                (0x6f958f,0x6f95c4,0x6f95cc,0x6f95f2,0x6f9710,0x6f9718,0x6f9724),0x6f973c),
+    search_pair((0x6f976d,0x6f979e,0x6f97a6,0x6f97d3,0x6f98f5,0x6f98fd,0x6f9909),
+                (0x6f9921,0x6f9952,0x6f995a,0x6f9987,0x6f9aa9,0x6f9ab1,0x6f9abd),0x6f9ad5),
+)
+SEARCH_DIGEST = '162299702c0457f58e250b8f988167b83a76a2a0250fda746ef32f290eb1a014'
+
+
+def search_loops(text, pcs, paths, bodies):
+    # Each step has its own expected successor, even when the two sides
+    # share a callee. Only skip forward to a verified direct branch target.
+    helpers = set()
+    for head in sorted(set(pcs).intersection(paths)):
+        path = paths[head]
+        helpers.update(path)
+        lines = [f'if (moBudget >= {len(path)-1}) {{',
+                 'X86 local; constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
+                 '__builtin_memcpy(&local,c,bytes);',
+                 'unsigned remaining=moBudget+1, last;',
+                 'do {']
+        for i,pc in enumerate(path):
+            lines.append(f'point_{i}: search_{pc:x}(&local); --remaining; last={pc}u;')
+            if i+1<len(path):
+                targets = chained_targets(bodies[pc],pc,False)
+                if pc in (0x50b74d,0x50b750):
+                    targets.add(0x6f8c23)  # shared return from the two early exits
+                for dest in sorted(targets):
+                    if dest!=path[i+1] and dest in path[i+2:]:
+                        lines.append(f'if(local.eip=={dest}u) goto point_{path.index(dest,i+2)};')
+                lines.append(f'if(local.eip!={path[i+1]}u) break;')
+        lines += [f'}} while(remaining>={len(path)} && local.eip=={head}u);',
+                  'moBudget=remaining; moLast=last;',
+                  '__builtin_memcpy(c,&local,bytes); return; }']
+        marker = f'void fn_{head:08x}(X86 *RECOMP_CTX c) {{'
+        text = replace_once(text, marker, marker+'\n'+'\n'.join(lines)+'\n')
+    if helpers:
+        steps = ''.join(f'static inline __attribute__((always_inline)) void search_{pc:x}(X86 *c) {bodies[pc]}\n'
+                        for pc in sorted(helpers))
+        pos = text.index('\n',text.index('#define recomp_shim_call'))+1
+        text = text[:pos]+steps+text[pos:]
+    return text
 
 
 def add_paths(text, pcs, paths, bodies):
@@ -952,6 +1031,265 @@ def add_paths(text, pcs, paths, bodies):
         pos = text.index('\n',text.index('#define recomp_shim_call'))+1
         text = text[:pos]+steps+text[pos:]
     return text
+
+
+# SOV01T tests each terrain object against every damaged rectangle.
+# The two final bounds blocks return to the intersection test. Place
+# callees in execution order so a single iteration has a bounded cost.
+TERRAIN_BOUNDS = (0x6e497c,0x6e498d,0x6e4994,0x6e49ad,0x6e49c6,0x6e49d1,0x6e49dc,0x6e49ff,
+                  0x6e4a18,0x6e4a30,0x6e4a38,0x6e4a3c,0x6e4a40,0x6e4a50,0x6e4a5a,0x6e4a5e,
+                  0x6e4a64,0x6e4a74,0x6e4a82,0x6e4a90,0x6e4a96,0x6e4a9c,0x6e4aa6,0x6e4aae)
+
+# Shared virtual type getters. The terrain and building passes scan the
+# same mixed vector in opposite directions and skip most entries.
+OBJECT_TYPES = (0x6e4b00,0x453c40,0x423ec0,0x70a2d0,0x509800,0x60d010)
+BUILDING_SCAN = (0x6a9fac,*OBJECT_TYPES,0x6a9fbc,0x6a9fc5,0x6a9fcf,0x6a9fdc,
+                 0x450dd0,0x453c70,0x450de8,0x450e20,0x450e28,0x450e30,0x450e38,
+                 0x450e40,0x450ee3,0x6a9ff7,0x6aa014,0x6aa022,0x6aa02c,0x6aa06b)
+# Three diagonal tile passes call the same map bounds and cell helpers.
+# The projection pass also runs the guest x87 conversion and rounding.
+MAP_BOUNDS = (0x54aab0,0x54aaca,0x54aad4,0x54aada,0x54aae7)
+MAP_CELL = (0x548070,0x548084,0x54808b,0x5480a5)
+RA2_TILES = (
+    (0x6a74f2,*MAP_BOUNDS,0x6a7501,0x6a7509,*MAP_CELL,0x6a7518,0x6a7646),
+    (0x6a76d4,*MAP_BOUNDS,0x6a76e3,0x6a76eb,*MAP_CELL,0x6a76fa,0x6a77e4),
+    (0x6a8477,*MAP_BOUNDS,0x6a8486,0x6a848e,0x434820,0x6a84d6,
+     0x6a29d0,0x6a2a6e,0x77f110,0x77f12b,0x6a2a87,0x6a2ac4,0x6a2adc,0x6a2aeb,
+     0x6a84fb,*MAP_CELL,0x6a851b,0x4755d0,0x4755e0,0x475614,0x47566e,0x6a8522),
+    (0x43545c,0x435483,0x435495,0x43549d,0x4354ad,0x4354c9,0x4354db,0x4354f4,0x43541d),
+    (0x48bee1,0x48bee8,0x48bef1,0x48bef2,0x48bef6,0x48bf17,0x48bf1a,0x48bf2c,0x48bf2f),
+    (0x48a6e3,0x48a6ea,0x48a6f3,0x48a6f4,0x48a6f8,0x48a711,0x48a71a),
+)
+RA2_DRAW_ROWS = (
+    *RA2_TILES,
+    (0x48bf3d,0x48bf4c,0x48bf7c,0x48bf8e,0x48bfdc,0x48bfec,0x48bfef,0x48bffa,0x48bffd,0x48c008,0x48c00b),
+    (0x48a71e,0x48a725,0x48a743,0x48a755,0x48a77b,0x48a780,0x48a783,0x48a78e,0x48a791),
+    (0x52d2c4,0x52d2db,0x52d324),
+)
+TERRAIN_SCAN = (0x6a9e5a,*OBJECT_TYPES,0x6a9e6a,0x6a9e73,0x5d4f10,0x6a9e7a,0x6a9e82,0x6a9e96,
+                0x6a9ea4,0x6e4910,0x5d27b0,0x6e4900,0x5d27b8,0x41c300,0x6e4942,0x6e494c,
+                *TERRAIN_BOUNDS,0x6a9ebf,0x6a9edc,0x6a9eea,0x6a9ef4,0x6a9f33)
+RA2_DRAW_DIGESTS = {
+    0x6a74f2: 'fb417f4ec957777be432c5b299e28d1e3117dfc9a6432c3357023626d46dcf18',
+    0x6a76d4: 'c1e44f387202209b1f451617e7819c3f3b654afb44f627cb68f956b3e31c579d',
+    0x6a8477: '8fe82eb2ca15521eba71d5c8aef8d9de68273728c67abcf8cee1cbb8dc2f247b',
+    0x43545c: '20aacdc41d91a9d734e58127602344237e51bf6fafc1337b424e4268b93396e0',
+    0x48bee1: 'd225a6b8f8febbbc3dc0f5649b92d36b62173cac299751485af24112b4a3e9f7',
+    0x48a6e3: '4dc6a7166a13be4eceb41ef7c8bc2259b0a6bb791bb3f2f334278a7c7fcb0d75',
+    0x6a9e5a: 'e8c083f98db4192848b7716cf36a24b8e71fe44f931575ec2d48740ad94ae954',
+    0x6a9fac: '746bf8047ec6275041fd7f5a37e396992771a9c0f7c3626647c4fed3829d54cb',
+    0x48bf3d: '3653aa85944cf6a132695d39a6106b68cbbf71d263e5648772547b519e643490',
+    0x48a71e: 'bb2bce109fdf174b0a5d84e3f4e566a2a15ac8142111947b67a20111aa43a2b2',
+    0x52d2c4: '6fb4974cf0c76bc9a3b9494a77d87c7e4996e224bbbf39328b91cbed621d7daf',
+}
+
+
+# Ares calls two virtual getters for each candidate. Superweapon timers
+# take a different path through an Ares callback, including the register
+# snapshot on the guest stack. Retain both actual callback transitions.
+OMEGA_TYPES = (0x31217d5,0x41c200,0x741490,0x51faf0,0x31217df,0x41cfd0,0x465db0,0x524d60,
+               0x748180,0x31217e6,0x312180f)
+OMEGA_COUNTS = (0x3121840,0x31218e2)
+OMEGA_TIMERS = (0x4f8e34,0x6cbca0,0x6cbcaf,0x6cbcb3,0x6cbcd4,0x6cbcde,0x3135870,
+                0x313587a,0x3135890,0x3135895,0x20520,0x6cbce3,0x6cbcfe,
+                0x6cbd09,0x6cbd21,0x6cbe9d,0x4f8e4f,0x4f8e7b)
+
+OMEGA_BRIDGE_DIGEST = '8993b90fcf2278cd176ca9707dd63dae0572092ce5793af8f69b2ebee7d19b36'
+
+
+# Keep the x87 status test and the selected weapon lookup together. A
+# return between the two would also unwind the chain of guest callers.
+WEAPON_LOOKUP = (0x70e140,0x70e14d,0x70e154,0x750010,0x75001f,0x750025,0x70e15f,
+                 0x70e17e,0x6f3270,0x459ee0,0x41c200,0x741490,0x51faf0,0x70e189,0x7177c0)
+YURI_WEAPON = (*WEAPON_LOOKUP,0x70e190)
+OMEGA_WEAPON = (0x70e17e,0x6f3270,0x459ee0,0x41c200,0x741490,0x51faf0,0x70e189,
+                0x7177c0,0x3142510,0x314253b,0x20520,0x57177c0,0x70e190)
+OMEGA_DETACH = (0x4d9978,0x4d998a,0x4d99aa,0x3148280,0x31482b4,0x31482bd,0x31482cb,
+                0x20520,0x4d99d3,0x4d99f1,0x4d9a01,0x4d9a0f,0x4d9ac9,0x4d9b35,
+                0x4d9b43,0x4d9b97,0x4d9beb)
+YURI_ROWS = (
+    (0x4ec083,0x4ec087),
+    (0x66154d,0x661551),
+    (0x4914d5,0x4914e0,0x4914f1),
+    (0x495120,0x495130,0x49513e,0x495181,0x495194,0x495197,0x4951a4,0x4951a7),
+    (0x437e23,0x437e4e,0x437e60,0x437e63,0x437e72,0x437e82,0x437e9e,0x437eae,
+     0x437ec4,0x437ec7,0x437d9d,0x437de9),
+    (0x7c5f00,0x7c5f1b,0x7c5f26),
+    YURI_WEAPON,
+    (0x725947,0x425150,0x5f5230,0x5f524f,0x5f5257,0x5f5268,0x5f527a,0x425164,
+     0x4251a3,0x4251b1,0x4251c9,0x4251e1,0x725957),
+    (0x496880,0x496888,0x4968a6,0x4968bd,0x4968ce,0x4968d2,0x4968dc,0x4968df),
+    (0x5ffc98,0x5ffdb0),
+    (0x451b5e,0x451b62),
+)
+
+
+def extension_loops(src, parts, targets):
+    # Keep the ordinary caller chain through virtual drawing and detach
+    # calls in MO. Its extensions take different exits from vanilla YR.
+    rows = YURI_ROWS
+    if 'extension.cpp' in parts:
+        rows = tuple(row for row in rows if row[0] not in (0x437e23,0x725947,0x70e140,0x7c5f00))
+    paths, steps = path_bodies(src, parts, targets, rows)
+    if 'extension.cpp' not in parts or 0x20520 not in targets:
+        return paths, steps
+    bridge = (src/'extension.cpp').read_bytes()
+    if sha256(bridge).hexdigest() != OMEGA_BRIDGE_DIGEST:
+        return paths, steps
+    types, getters = path_bodies(src, parts, targets, (OMEGA_TYPES,OMEGA_COUNTS))
+    paths.update(types)
+    steps.update(getters)
+    # Retain the original callback and its normal return helper. Each
+    # alternate callback exit resumes at the actual PC in the snapshot.
+    for group,site,index in ((OMEGA_TIMERS,0x6cbcde,1014),(OMEGA_WEAPON,0x7177c0,1225),
+                             (OMEGA_DETACH,0x4d99aa,424)):
+        entry = f'{{ omegaEnter(c,{index}); }}'
+        if site not in targets:
+            continue
+        owner, = (name for name,pcs in parts.items() if site in pcs)
+        if f'void fn_{site:08x}(X86 *c) {entry}' not in (src/owner).read_text().splitlines():
+            continue
+        plain = tuple(pc for pc in group if pc not in (site,0x20520))
+        _, bodies = path_bodies(src, parts, targets, (plain,))
+        if bodies:
+            paths[group[0]] = group
+            steps.update(bodies)
+            steps[site] = entry
+            steps[0x20520] = '{ fn_00020520(c); }'
+    return paths, steps
+
+
+# A common entry can still have different translated successors.
+LOOP_DIGESTS = {
+    0x4ec083: '0c66e1ee12a6a4c10a85f2fc5a41efa1763916ac02dae1d0a8209c410067b868',
+    0x66154d: '33258f78d89e969eb4b171379ab640940b85ac6c4feb2665744e09f92dd7dde6',
+    0x4914d5: '3598f9c7e63629e8958fe4e0c7522a4ec6b3be49808880d5df51ae16561fd803',
+    0x495120: 'c276931f3ac905d316790045317485bb682d3b25220dcf3d38395991d85e0072',
+    0x437e23: 'e227911d87bb195330f016697fddd06c472da4b8fb5c73a220f1b8d3f8b622f3',
+    0x7c5f00: '8cefab4b35995485074f2f28098afecf47b2f837b4f6493b147fb900772d1d47',
+    0x725947: 'fbd9cbccd507b31675273821da197c2132bfcb56c2c5bd960898305d1946a97d',
+    0x31217d5: 'aa1343472e7223073d0d36594848d24ab328f22d3b8fdb0d19e6460b1c7e58c6',
+    0x3121840: '51c585b1f5ef4926d97bb1cccb825431475e7db9380a44871c3ab6edbf76eed0',
+    0x496880: 'e29869abd4311938227cb639a51463a3c9b2c3de120b38132fe6e7c267f0756b',
+    0x5ffc98: '4ae21dcd43191774ddc2a8cbd61206b03f544891b4d55dad5e7c2bbc7f6e4919',
+    0x451b5e: '0357f17c67ceb1f14c259bf2eb800a8915da6030a0f29e19e602aeeff1bad145',
+    0x4f8e34: '806fba72174707f75fd46a7ad9270314aabf5872851d1e67833c685ae78042f8',
+    0x4d9978: 'e818ec688b57e16760d5b3139f017f12dff9dc7c0cb1caee98d588274812b8c9',
+    0x70e17e: '81b11c5046bcaafe6777e8cb6a22648d9312de35c71cd1e5bfb99897b162d630',
+    0x70e140: '4d2988c033f64165888d8040db92dfc12773f9e41651051e2aac95ae8e9f8742',
+}
+
+
+# Predictions in addition to direct branches and the next listed block.
+# Virtual calls and returns may have more than one common target. A
+# prediction is only used if its destination occurs later in this region.
+FORWARD_EXITS = {
+    0x6e494c: (0x6a9ebf,), 0x6e4aa6: (0x6a9ebf,),
+    0x31217d5: (0x51faf0,0x741490), 0x741490: (0x31217df,0x70e189),
+    0x31217df: (0x465db0,0x524d60,0x748180), 0x41cfd0: (0x31217e6,),
+    0x465db0: (0x31217e6,), 0x524d60: (0x31217e6,), 0x75001f: (0x70e15f,),
+    0x41c200: (0x31217df,0x70e189),
+    0x3135890: (0x20520,), 0x20520: (0x6cbcfe,),
+    0x6f3270: (0x41c200,0x741490,0x51faf0), 0x459ee0: (0x70e189,),
+}
+
+
+
+# Frequent loop entries in SOV01T and WITHERSHINS. Only the entry is a
+# profile hint. Reconstruct the actual loop from each game's own blocks.
+RA2_LOOPS = {
+    0x41e3fc,0x41f123,0x42a095,0x453337,0x4744d9,0x4873b0,0x489df0,0x4e73a8,
+    0x4f4e28,0x52cf63,0x52da69,0x52da7f,0x53e138,0x781f3c,0x785d30,0x787a5d,
+}
+YURI_LOOPS = {
+    0x404298,0x40bba3,0x424b8b,0x42a07a,0x42a242,0x451fd0,0x45219d,0x4734d7,
+    0x491756,0x493e43,0x4973ee,0x497956,0x498592,0x49878c,0x498982,0x49919d,
+    0x4dddab,0x4ea023,0x4fa307,0x4fbc69,0x502d45,0x549529,0x54953f,0x556bcc,
+    0x5b44a9,0x5b44d5,0x5fdd5a,0x63ec33,0x65c82e,0x6b7cae,0x6da569,0x704907,
+    0x710824,0x71089f,0x7ba7af,0x7ca436,0x7cdaa0,0x7cf7cd,0x3114750,0x31281a0,
+    0x3150030,
+}
+
+
+def local_loops(text, pcs, targets, heads):
+    """Find short single-entry loops, without calls or internal backedges."""
+    heads = heads.intersection(pcs, targets)
+    if not heads:
+        return {}
+    # Whole blocks, with their original returns. A hook or an unsupported
+    # successor ends the trace, even when its PC is inside the address span.
+    bodies = {int(m[1],16):m[2] for m in re.finditer(
+        r'void fn_([0-9a-f]{8})\(X86 \*RECOMP_CTX c\) (\{.*?\n\})',text,re.S)}
+    loops = {}
+    for head in sorted(heads):
+        # Walk forward, then keep only nodes that lead back to this head.
+        pending, edges = [head], {}
+        while pending:
+            pc = pending.pop()
+            if pc in edges or pc not in targets or pc+0x5000000 in targets:
+                continue
+            body = bodies.get(pc,'')
+            if 'recomp_call(' in body or 'recomp_shim_call(' in body:
+                continue
+            edges[pc] = chained_targets(body,pc,False)
+            pending.extend(t for t in edges[pc] if pc<t<=head+512)
+        cycle = set()
+        for pc in sorted(edges,reverse=True):
+            if head in edges[pc] or edges[pc] & cycle:
+                cycle.add(pc)
+        if head in cycle and 2<=len(cycle)<=16:
+            loops[head] = {pc:bodies[pc] for pc in sorted(cycle)}
+    return loops
+
+
+def forward_region(text, pcs, bodies, digest=None):
+    if digest is not None and (not set(pcs) <= bodies.keys() or
+            sha256(''.join(bodies[p] for p in pcs).encode()).hexdigest()!=digest):
+        return text
+    # Only fuse a later entry if the actual PC matches, including virtual
+    # calls and returns. Unexpected exits resume with the complete state
+    # of the last executed block. Only the outer loop may branch back.
+    steps = []
+    lines = ['X86 local; constexpr auto bytes=__builtin_offsetof(X86,eflags_df);',
+             '__builtin_memcpy(&local,c,bytes); local.backedge_count=c->backedge_count;', 'unsigned used=0;', 'do {']
+    head = pcs[0]
+    if digest is None or head in FULL_CONTEXT:
+        # Use the complete context for discovered loops and x87 operations.
+        # The restrict-qualified pointer keeps guest memory disjoint.
+        lines[:2] = ['X86 &local=*c;']
+    if 0x20520 in pcs:
+        # The extension bridge also reads and restores DF and miscellaneous flags.
+        if head not in FULL_CONTEXT:
+            lines[0] = 'X86 local; constexpr auto bytes=__builtin_offsetof(X86,st);'
+        steps.append('void omegaEnter(X86*,unsigned); void fn_00020520(X86*);')
+    for i,pc in enumerate(pcs):
+        steps.append(f'static inline __attribute__((always_inline)) void part_{head:x}_{pc:x}(X86 *c) {bodies[pc]}')
+        lines.append(f'forward_{pc:x}: part_{head:x}_{pc:x}(&local); ++used;')
+        dests = chained_targets(bodies[pc],pc,False)
+        if pc in (0x6a9e5a,0x6a9fac):
+            dests.update(OBJECT_TYPES)
+        elif pc in OBJECT_TYPES:
+            dests.add(0x6a9e6a if head==0x6a9e5a else 0x6a9fbc)
+        elif i+1<len(pcs):
+            dests.add(pcs[i+1])
+        dests.update(FORWARD_EXITS.get(pc, ()))
+        for dest in sorted(dests):
+            if dest in pcs[i+1:]:
+                lines.append(f'if(local.eip=={dest}u) goto forward_{dest:x};')
+        lines.append(f'moLast={pc}u;')
+        if head in dests:
+            lines.append(f'if(local.eip=={head}u) continue;')
+        lines.append('break;')
+    lines += [f'}} while(moBudget+1-used>={len(pcs)});',
+              'c->backedge_count=local.backedge_count; __builtin_memcpy(c,&local,bytes); moBudget-=used-1; return;']
+    if digest is None or head in FULL_CONTEXT:
+        lines[-1]='moBudget-=used-1; return;'
+    marker = f'void fn_{pcs[0]:08x}(X86 *RECOMP_CTX c) {{'
+    return replace_once(text, marker, '\n'.join(steps)+'\n'+marker+
+                        f'\n    if (moBudget >= {len(pcs)-1}) {{\n'+'\n'.join(lines)+'\n    }')
+
+
+REFERENCE_SCAN_DIGEST = '5e96656f05098d45c89292a603e648882a644ca9f55881b57b9204bb979e0960'
 
 
 def fuse_regions(text, pcs, targets):
@@ -1005,6 +1343,20 @@ def fuse_regions(text, pcs, targets):
                 fast.append(f'fast_{pc:x}: ' + re.sub(jump,advance,block))
             block = re.sub(jump,branch,block)
             parts.append(f'local_{pc:x}: {block} return;')
+        # Detaching an object checks eight consecutive references. Each
+        # comparison and its taken or untaken store cost two blocks. Keep
+        # the final pair (or partial pair) for the original flags and EIP.
+        if region[0] == 0x707acd:
+            raw = ''.join(text[text.index(f'void fn_{pc:08x}('):end+1]
+                          for _, end, pc in spans[:3])
+            if sha256(raw.encode()).hexdigest() == REFERENCE_SCAN_DIGEST:
+                parts.insert(0, '''
+    while (moBudget >= 2 && c->r[1] > 1 && c->r[1] <= 8) {
+        if (rd32(c->r[0]) == c->r[5]) wr32(c->r[0],c->r[3]);
+        c->r[0]+=4;
+        --c->r[1];
+        moBudget-=2;
+    }''')
         code = '\n'.join(parts)
         if region[0] == 0x7579f0:
             # Keep voxel coordinates, flags and budget local through the nested
@@ -1050,6 +1402,7 @@ BUILDING_MISS = ((0x44e8f0,) + OMEGA_PATHS[0] +
 # Other target types skip the check of the eight type-specific slots.
 BUILDING_OTHER = (BUILDING_MISS[:BUILDING_MISS.index(0x426580)] +
                   (0x46b550,0x41021d,0x44ea15) + BUILDING_MISS[BUILDING_MISS.index(0x44ea52):])
+BASE_MISS = BUILDING_MISS[1:BUILDING_MISS.index(0x44e904)]
 BUILDING_DIGEST = '875ced308e4d59de3275ed832a0e797355817d32a9b141f203d9c24f023803a7'
 
 
@@ -1075,7 +1428,9 @@ def building_miss(src, parts, targets):
         return ''
     return """
 extern "C" uint32_t guestCapacity();
-static inline unsigned building_miss(X86 *c) {
+void fn_00707ca4(X86*);
+template<bool building>
+static inline unsigned reference_miss(X86 *c) {
     // MO allocates objects above the core header's default 256 MiB.
     const uint32_t capacity=guestCapacity();
     const uint32_t sp=c->r[4], obj=c->r[1];
@@ -1091,28 +1446,33 @@ static inline unsigned building_miss(X86 *c) {
         return separate(a,off+4) && rd32(a+off)==pc;
     };
     // Verify virtual targets, object type and vector lengths before committing.
-    const uint32_t members=rd32(obj+0xe4), type=rd32(obj+0x520);
-    if(rd32(obj+0xe8)!=1 || !separate(members,4) || rd32(members)==target ||
-       !separate(type,0x16ae) || rd8(type+0x16ad) ||
-       !slot(rd32(obj),0xc4,0x41c010) || !slot(rd32(obj+0x470),0x10,0x4e0550) ||
-       !slot(rd32(obj+0x66c),0x10,0x45a610) || !slot(rd32(target+4),0xc,0x410210) ||
-       !separate(rd32(target),0x30))return 0;
-    const auto kind=rd32(rd32(target)+0x2c);
-    if(kind!=0x426580 && kind!=0x46b550)return 0;
-    if(kind==0x426580 && rd8(target+0x118))return 0;
+    const uint32_t members=rd32(obj+0xe4), count=rd32(obj+0xe8);
+    if(count>1 || (count && (!separate(members,4) || rd32(members)==target)) ||
+       !slot(rd32(obj),0xc4,0x41c010) || !slot(rd32(obj+0x470),0x10,0x4e0550))return 0;
+    uint32_t kind=0;
+    if constexpr(building){
+        const auto type=rd32(obj+0x520);
+        if(!count || !separate(type,0x16ae) || rd8(type+0x16ad) ||
+           !slot(rd32(obj+0x66c),0x10,0x45a610) || !slot(rd32(target+4),0xc,0x410210) ||
+           !separate(rd32(target),0x30) || rd32(obj+0x67c))return 0;
+        kind=rd32(rd32(target)+0x2c);
+        if(kind!=0x426580 && kind!=0x46b550)return 0;
+        if(kind==0x426580 && rd8(target+0x118))return 0;
+    }
     if(rd32(obj+0x118) || rd8(obj+0x1d8) || rd32(obj+0x274) ||
        rd32(obj+0x294) || rd32(obj+0x2bc) || rd32(obj+0x2d0) || rd32(obj+0x468) ||
-       rd32(obj+0x480) || rd32(obj+0x67c))return 0;
+       rd32(obj+0x480))return 0;
     auto ref=[=](unsigned i){return rd32(obj+i)==target;};
     if(ref(0x34)||ref(0x30)||ref(0x88)||ref(0x2d4)||ref(0x2e0)||ref(0x2cc)||
        ref(0x278)||ref(0x428)||ref(0x2e4)||ref(0x1cc)||ref(0x11c)||ref(0x1d0)||
        ref(0x1d4)||ref(0x2c8)||ref(0x130)||ref(0x2b4)||ref(0x2b8)||ref(0x21c)||
        ref(0x324)||ref(0x500)||ref(0x218)||ref(0x2c0)||ref(0x2a8)||ref(0x2ac)||
-       ref(0x2b0)||ref(0x434)||ref(0x12c)||ref(0x540)||ref(0x548)||ref(0x524)||
-       ref(0x600)||ref(0x614)||ref(0x57c)||ref(0x520))return 0;
+       ref(0x2b0)||ref(0x434)||ref(0x12c))return 0;
+    if(building && (ref(0x540)||ref(0x548)||ref(0x524)||
+       ref(0x600)||ref(0x614)||ref(0x57c)||ref(0x520)))return 0;
     for(unsigned i=0;i<8;i++)if(ref(0x304+4*i))return 0;
     if(kind==0x426580)for(unsigned i=0;i<8;i++)if(ref(0x5c8+4*i))return 0;
-    for(unsigned i=0;i<3;i++)if(ref(0x5ec+4*i))return 0;
+    if(building)for(unsigned i=0;i<3;i++)if(ref(0x5ec+4*i))return 0;
 
     // CMP 0,0 supplies both the final flags and the second hook snapshot.
     c->eflags_cf=c->eflags_of=c->eflags_sf=c->eflags_af=0;
@@ -1122,6 +1482,21 @@ static inline unsigned building_miss(X86 *c) {
     // Preserve popped stack words, including the second hook frame partly
     // overwritten by the final vector calls. The local gap stays untouched.
     wr32(sp+8,target);
+    if constexpr(!building){
+        // At 707ca4 the final ADD ESP still has to produce its flags.
+        // Use the original epilogue with the exact saved words and registers.
+        wr8(sp+4,1);
+        wr32(sp-20,c->r[3]); wr32(sp-24,c->r[5]); wr32(sp-28,c->r[6]); wr32(sp-32,c->r[7]);
+        wr32(sp-36,sp+8); wr32(sp-40,0x707c7e); wr32(sp-44,obj+0x470); wr32(sp-48,0);
+        wr32(sp-52,sp-32); wr32(sp-56,target); wr32(sp-60,obj); wr32(sp-64,rd32(obj+0x1d0));
+        wr32(sp-68,flags); wr32(sp-72,0x707b19); wr32(sp-76,1174);
+        wr32(sp-80,sp-72); wr32(sp-84,0x20520);
+        c->r[0]=0xffffffffu; c->r[1]=obj+0x470; c->r[2]=0;
+        c->r[4]=sp-32; c->eip=0x707ca4;
+        fn_00707ca4(c);
+        // An empty vector skips the one comparison and increment.
+        return @BASE@ - (count ? 0 : 2);
+    }
     wr32(sp-4,c->r[3]); wr32(sp-8,c->r[5]); wr32(sp-12,c->r[6]); wr32(sp-16,c->r[7]);
     wr32(sp-20,sp+8); wr32(sp-24,0x44ea92); wr32(sp-28,obj);
     wr32(sp-44,c->r[3]); wr32(sp-48,target); wr32(sp-52,obj); wr32(sp-56,c->r[7]);
@@ -1133,7 +1508,9 @@ static inline unsigned building_miss(X86 *c) {
     c->eip=rd32(sp); c->r[4]=sp+12;
     return kind==0x426580 ? @FULL@ : @OTHER@;
 }
-""".replace('@FULL@',str(len(BUILDING_MISS))).replace('@OTHER@',str(len(BUILDING_OTHER)))
+static inline unsigned building_miss(X86 *c) { return reference_miss<true>(c); }
+static inline unsigned base_miss(X86 *c) { return reference_miss<false>(c); }
+""".replace('@BASE@',str(len(BASE_MISS))).replace('@FULL@',str(len(BUILDING_MISS))).replace('@OTHER@',str(len(BUILDING_OTHER)))
 
 
 def chain_hooks(text, targets, bindings):
@@ -1221,7 +1598,166 @@ def chain_transfers(text, targets, calls=()):
     return replace_once(body, '#include "x86.h"', '#include "x86.h"\n' + prototypes)
 
 
-def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False, lookahead=False, chains=None):
+# Entries selected from SOV01T redraws and WITHERSHINS object updates.
+RA2_BRANCHES = {
+    0x41b390,0x41e3e0,0x41fe42,0x41feb6,0x434fb4,0x435166,0x4351cf,0x449e82,
+    0x4742ff,0x474eb0,0x475022,0x475100,0x475131,0x475452,0x485dcf,0x489d90,
+    0x48a6c0,0x49eea0,0x49f229,0x49f2e6,0x49fc70,0x4aacac,0x4aae40,0x4b8c90,
+    0x4e5540,0x52b698,0x52b738,0x52c230,0x52c4fa,0x52c746,0x559daa,0x55a660,
+    0x59479c,0x5dc050,0x630ff9,0x632028,0x6320e8,0x63241d,0x63cc80,0x63ccfb,
+    0x63cd63,0x6a2970,0x6a8680,0x6a885b,0x6a9579,0x6a97be,0x6aa1d2,0x6c7735,
+    0x6c7abc,0x6c7be9,0x6c7e51,0x6d81ea,0x6d8ce0,0x6e39ca,0x6e3a36,0x6e44c3,
+    0x6e4519,0x707a40,0x719eb8,0x775190,0x775293,0x787e98,
+}
+OMEGA_BRANCHES = {
+    0x406060,0x4060f0,0x406130,0x406170,0x41bf40,0x421bc6,0x423b23,0x4243ae,
+    0x426630,0x433d46,0x433f9b,0x434426,0x434840,0x43b178,0x43fb31,0x43fc6b,
+    0x43fe31,0x43fec8,0x43ffb4,0x452630,0x4526f0,0x4527d0,0x4555f0,0x455c38,
+    0x457020,0x47b3a0,0x47c520,0x487e00,0x490ebf,0x496820,0x49801a,0x4a51d0,
+    0x4afb80,0x4afc33,0x4b066c,0x4b0828,0x4baf40,0x4be6d9,0x4be930,0x4bea07,
+    0x4bea53,0x4c93d0,0x4c9480,0x4da63b,0x4da806,0x4da87a,0x4da9c1,0x4daafa,
+    0x4dadf5,0x4daed6,0x4f9a50,0x4f9aa0,0x502d30,0x50b6f0,0x5212af,0x521b60,
+    0x55a9f0,0x565730,0x568388,0x56c61f,0x56d230,0x56d33f,0x578460,0x5b306c,
+    0x5f3e9c,0x5f4bf1,0x5f5850,0x6b7c60,0x6d2234,0x6d8f39,0x6d90b5,0x6d917e,
+    0x6d9196,0x6d9726,0x6d9a7f,0x6d9ba2,0x6d9d38,0x6d9e1a,0x6e53a0,0x6f8a9c,
+    0x6f8b95,0x6fa14b,0x6fa2da,0x6fa472,0x6fa5cb,0x6fa65a,0x6fa7a2,0x6fa7b9,
+    0x6fa8b5,0x6fa94c,0x6faa6f,0x6faaf6,0x6fabbf,0x6fac62,0x70920d,0x70b570,
+    0x70b921,0x70bbe1,0x70d9d3,0x70da5a,0x70dba4,0x73631d,0x7365f7,0x744270,
+    0x7446f3,0x750d40,0x75880e,0x75aec0,0x7bae79,0x7bae86,0x7bbf23,0x7c8bde,
+    0x7cacf8,0x3105386,0x3109f55,0x31140b0,0x3143a51,0x3143b04,0x3144ec2,0x31453b0,
+    0x3146af0,0x31478e0,0x3149405,0x314b338,0x314b52b,0x314b64b,0x314b760,0x314b820,
+    0x3158e00,0x31772b0,
+}
+
+
+# Only plain, forward, direct jumps can form the interior of a region.
+# Calls and indirect exits run exactly as before at its boundary.
+_LINEAR_JUMP = re.compile(r'c->eip = 0x[0-9a-f]+u; recomp_jump\(c, 0x([0-9a-f]+)u\); return;')
+
+
+def branch_regions(text, pcs, targets, hints):
+    """Grow a forward-only subgraph from each frequently taken entry."""
+    heads = hints.intersection(pcs,targets)
+    if not heads:
+        return {}
+    blocks = {}
+    for m in re.finditer(r'void fn_([0-9a-f]{8})\(X86 \*RECOMP_CTX c\) (\{.*?\n\})',text,re.S):
+        pc, body = int(m[1],16),m[2]
+        if pc not in targets or pc+0x5000000 in targets or len(body)>3200:
+            continue
+        if any(t in body for t in ('moBudget','moLast','setjmp','omegaEnter','goto ')):
+            continue
+        # A non-jump block can only be the final block. At a call we have
+        # to commit the current PC before following the ordinary call chain.
+        # Discard the incoming EIP only if there is no read before the
+        # first transfer. An exit with its own call must set EIP first.
+        first = re.search(r'c->eip|recomp_(?:jump|call|shim_call)\(', body)
+        if not first or (first[0]=='c->eip' and not body.startswith('c->eip = ',first.start())):
+            continue
+        residue = _LINEAR_JUMP.sub('',body)
+        plain = (_LINEAR_JUMP.match(body.splitlines()[-2].strip()) and
+                 not any(t in residue for t in ('return;', 'c->eip', 'recomp_jump(',
+                                                 'recomp_call(', 'recomp_shim_call(')))
+        exits = set()
+        if plain:
+            for jump in _LINEAR_JUMP.finditer(body):
+                # Replacing a jump with several statements needs a full
+                # statement block, including for a conditional side exit.
+                prefix = body[body.rfind('\n',0,jump.start())+1:jump.start()].strip()
+                if prefix and not prefix.endswith('{'):
+                    exits.clear()
+                    break
+                exits.add(int(jump[1],16))
+        blocks[pc] = body, exits
+    groups = {}
+    for head in sorted(heads):
+        pending = [head]
+        group = {}
+        while pending and len(group)<12:
+            pc = min(pending)
+            pending.remove(pc)
+            if pc in group or pc not in blocks:
+                continue
+            body, exits = blocks[pc]
+            group[pc] = body, exits
+            pending.extend(k for k in exits if pc<k<=head+256)
+        if len(group)>1:
+            groups[head] = group
+    return groups
+
+
+def widen_branches(text, groups):
+    for head,group in groups.items():
+        # All paths are strictly increasing. With enough budget, even
+        # visiting every node cannot cross the scheduler's next boundary.
+        lines = [f'if(moBudget>={len(group)-1}u) {{', 'unsigned extra=0;']
+        for pc,(body,exits) in group.items():
+            commit = f'moBudget-=extra; moLast={pc}u; '
+            if pc!=head:
+                lines.append(f'edge_{pc:x}:')
+            if exits:
+                def follow(m):
+                    dest = int(m[1],16)
+                    if pc < dest and dest in group:
+                        return f'++extra; goto edge_{dest:x};'
+                    return commit+m[0]
+                lines.append(_LINEAR_JUMP.sub(follow,body))
+            else:
+                lines.append(commit+body)
+            lines.append('return;')
+        lines.append('}')
+        marker=f'void fn_{head:08x}(X86 *RECOMP_CTX c) {{'
+        text=replace_once(text,marker,marker+'\n    '+'\n    '.join(lines))
+    return text
+
+
+def deferred_flags(text):
+    """Keep sign in bit 31 and parity in the low byte of one result.
+
+    Sign extension preserves all eight parity bits. A raw 1 represents
+    cleared SF and PF. For instructions restoring explicit flags, synthesize
+    an equivalent result. ZF stays independent (e.g. BSF and SAHF).
+    """
+    if 'eflags_sf' not in text and 'eflags_pf' not in text:
+        return text
+    for bit, cast in ((31,''),(15,'(int16_t)'),(7,'(int8_t)')):
+        for r in ('r_', 'r'):
+            text = text.replace(
+                f'c->eflags_sf = ({r} >> {bit}) & 1u;\n        c->eflags_pf = parity8({r});',
+                f'c->eflags_sp = {cast}{r};')
+            text = text.replace(
+                f'c->eflags_sf = ({r} >> {bit}) & 1u;\n    c->eflags_pf = parity8({r});',
+                f'c->eflags_sp = {cast}{r};')
+    # Pair explicit writes, so a future instruction changing just SF or
+    # PF cannot accidentally clobber the other. Reject unrecognized writes.
+    text = text.replace(
+        'c->eflags_sf=n<16;\n        c->eflags_zf=m<16; c->eflags_af=c->eflags_pf=0;',
+        'c->eflags_sp=(uint32_t(n<16)<<31)|1u;\n        c->eflags_zf=m<16; c->eflags_af=0;')
+    text = text.replace(
+        'c->eflags_sf=c->eflags_af=0;\n    c->eflags_zf=c->eflags_pf=1;',
+        'c->eflags_sp=c->eflags_af=0;\n    c->eflags_zf=1;')
+    if re.search(r'eflags_[sp]f\s*=(?!=)',text):
+        raise ValueError('unrecognized sign or parity assignment')
+    return text.replace('c->eflags_sf','(c->eflags_sp >> 31)').replace('c->eflags_pf','parity8(c->eflags_sp)')
+
+
+def deferred_header(header):
+    header = replace_once(header,'eflags_sf, eflags_of, eflags_pf,','eflags_sp, eflags_of,')
+    header = header.replace('c->eflags_sf = (uint32_t)(r >> (BITS - 1)) & 1u;', 'c->eflags_sp = (int##BITS##_t)r;')
+    header = header.replace('c->eflags_pf = parity8((uint32_t)r);','')
+    for reg in ('v','ah'):
+        header = replace_once(header, f'c->eflags_pf = ({reg} >> 2) & 1u;',
+                              f'c->eflags_sp = (uint32_t({reg} & 128u)<<24) | ((~{reg} >> 2) & 1u);')
+        header = replace_once(header, f'c->eflags_sf = ({reg} >> 7) & 1u;', '')
+    # COMIS and FCOMI clear SF and set PF only for unordered comparisons.
+    header = replace_once(header,'c->eflags_sf = 0;', 'c->eflags_sp = 0;')
+    header = replace_once(header,'c->eflags_sf = c->eflags_af = 0;', 'c->eflags_sp = c->eflags_af = 0;')
+    header = header.replace('c->eflags_zf = c->eflags_pf = c->eflags_cf = 1;', 'c->eflags_zf = c->eflags_cf = 1;')
+    header = header.replace('c->eflags_pf = 0;', 'c->eflags_sp = 1;')
+    return deferred_flags(header)
+
+
+def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=False, audio=False, pixels=False, lookahead=False, chains=None, yuri=False):
     # No dirty range or store watch is armed in the browser runtime. Make that
     # invariant visible to each translation unit without changing the core kit.
     header = (kit/'x86.h').read_text()
@@ -1237,6 +1773,9 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     v ^= v >> 2;
     v ^= v >> 1;
     return (~v) & 1u;''', '    return !__builtin_parity(v & 255u);')
+    if chains is not None:
+        header = deferred_header(header)
+        main = replace_once(main,'    *active = {};','    *active = {};\n    cpu.eflags_sp = 1;')
     (work/'x86.h').write_text(header)
     main = replace_once(main, 'recomp_frame_watch, g_dirty_count, g_watch_len, g_watch_base',
                         'recomp_frame_watch, g_watch_base')
@@ -1250,14 +1789,16 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if not AUDIO_PCS.issubset(set().union(*parts.values())):
             raise ValueError('incomplete RA2 audio loop')
         hot = hot | AUDIO_PCS
-    omega_audio = chains is not None and hot.issuperset(OMEGA_AUDIO_PCS)
+    # MO and Yuri share a block layout. RA2 only shares the chaining
+    # implementation, never their address-based specializations.
+    omega_audio = yuri and hot.issuperset(OMEGA_AUDIO_PCS)
     audio_pcs = OMEGA_AUDIO_PCS if omega_audio else AUDIO_PCS
-    calls = tuple(t for t in OMEGA_CALLS if chains is not None and hot.issuperset(t))
+    calls = tuple(t for t in OMEGA_CALLS if yuri and hot.issuperset(t))
     pixel_loops = PIXEL_LOOPS
-    if chains is not None and hot.issuperset(OMEGA_PIXEL_PCS):
+    if yuri and hot.issuperset(OMEGA_PIXEL_PCS):
         pixel_loops += OMEGA_PIXEL_LOOPS
     loops = pixel_loops
-    if chains is not None:
+    if yuri:
         loops += ((0x47f226,0x47f233,0x47f236), (0x4e0563,0x4e0567))
     if hot.issuperset(HOT | ARMY_HOT):
         available = set().union(*parts.values())
@@ -1266,14 +1807,22 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         hot = hot.union(*rows)
     cost = cost_blocks(parts) if path_queries and hot.issuperset(HOT | ARMY_HOT) else set()
     hot = hot | cost
+    if chains is not None:
+        # Inline cases and hooks have no ordinary function-table entry.
+        # A direct call must return to run() to enter these cases too.
+        chains = chains - hot
     use_region = path_queries and hot.issuperset(NEIGHBOR)
     traces = ARMY_TRACES
     if path_queries:
         # A partial translation can still use the shorter linear trace.
         traces = ARMY_TRACES[1:] + (PATH_TRACES[:1] if use_region else PATH_TRACES)
     guarded = {}
-    if chains is not None:
+    paths, bodies = {}, {}
+    if yuri:
         paths, bodies = path_bodies(src, parts, chains)
+        search, cells = path_bodies(src, parts, chains | (hot & YURI_HOT), SEARCH_PAIRS)
+        if sha256(''.join(cells[pc] for pc in sorted(cells)).encode()).hexdigest()!=SEARCH_DIGEST:
+            search = {}
         if 'extension.cpp' not in parts:
             # The cell lookup is already in the hot dispatcher. Its original
             # blocks are safe to inline here, but never replace their entries.
@@ -1284,9 +1833,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 bodies.update(steps)
     bindings = []
     miss = ''
-    if chains is not None and 'extension.cpp' in parts:
+    if yuri and 'extension.cpp' in parts:
         miss = building_miss(src, parts, chains)
         bindings = [int(n) for n in re.findall(r'^\{\d+,(\d+)\},', (src/'extension.cpp').read_text(), re.M)]
+    regions = {}
+    digests = RA2_DRAW_DIGESTS
+    if yuri and chains is not None:
+        regions, region_steps = extension_loops(src, parts, chains | (hot & set(OMEGA_TIMERS)))
+        digests = LOOP_DIGESTS
+    elif chains is not None and not yuri:
+        regions, region_steps = path_bodies(src, parts, chains | (hot & set((*OBJECT_TYPES,*MAP_CELL,*MAP_BOUNDS,0x77f110,0x77f12b))),
+                                       (TERRAIN_SCAN, BUILDING_SCAN, *RA2_DRAW_ROWS))
     for name, pcs in parts.items():
         text = (src/name).read_text()
         # The Ares callback bridge has no translated blocks or jump macros.
@@ -1294,19 +1851,38 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             (work/name).write_text(text)
             continue
         unit = replace_once(text,'#include <setjmp.h>', '\n'.join(helpers))
-        if chains is not None:
+        if yuri:
             unit = fuse_regions(unit, pcs, chains)
             if bindings:
                 unit = chain_hooks(unit, chains, bindings)
+        if chains is not None:
+            if not yuri or bindings:
+                seeds = OMEGA_BRANCHES if bindings else RA2_BRANCHES
+                groups = branch_regions(unit, pcs, chains, seeds)
+                unit = widen_branches(unit, groups)
             unit = chain_transfers(unit, chains, calls)
-            unit = add_paths(unit, pcs, paths, bodies)
+            if paths:
+                unit = add_paths(unit, pcs, paths, bodies)
+            if yuri and search:
+                unit = search_loops(unit, pcs, search, cells)
+            for head in sorted(regions.keys() & set(pcs)):
+                unit = forward_region(unit, regions[head], region_steps, digests[head])
+            discovered = local_loops(text, pcs, chains, YURI_LOOPS if yuri else RA2_LOOPS)
+            for loop in discovered.values():
+                unit = forward_region(unit, tuple(loop), loop)
+            if bindings and miss and BASE_MISS[0] in pcs:
+                marker = 'void fn_007077c0(X86 *RECOMP_CTX c) {'
+                charge = len(BASE_MISS)-1
+                unit = replace_once(unit, marker, miss + marker +
+                    f'\n    if(moBudget>={charge}) if(auto n=base_miss(c)) {{'
+                    ' moBudget-=n-1; moLast=0x707ca4; return; }')
             if bindings and miss and BUILDING_MISS[0] in pcs:
                 marker = 'void fn_0044e8f0(X86 *RECOMP_CTX c) {'
                 charge = len(BUILDING_MISS)-1
                 unit = replace_once(unit, marker, miss + marker +
                     f'\n    if(moBudget>={charge}) if(auto n=building_miss(c)) {{'
                     ' moBudget-=n-1; moLast=0x44eb02; return; }')
-        (work/name).write_text(unit)
+        (work/name).write_text(deferred_flags(unit) if chains is not None else unit)
         for pc in sorted(hot.intersection(pcs)):
             signature = f'void fn_{pc:08x}('
             start = text.index(signature)
@@ -1343,10 +1919,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         if sha256(source.encode()).hexdigest() != PIXEL_DIGEST:
             raise ValueError('changed Yuri pixel loops')
     if not hot:
-        (work/'main.cpp').write_text(main)
+        (work/'main.cpp').write_text(deferred_flags(main) if chains is not None else main)
         return
-    cases = ['\n'.join(pixel_cases(case, outgoing, pixels and case in pixel_loops)) if isinstance(case, tuple) else case for case in cases]
-    if chains is not None:
+    for index, loop in enumerate(cases):
+        if not isinstance(loop, tuple):
+            continue
+        if pixels and loop in pixel_loops:
+            function, cases[index] = pixel_function(loop, outgoing)
+            functions.append(function)
+        else:
+            cases[index] = '\n'.join(pixel_cases(loop, outgoing))
+    if yuri:
         if pixels and 0x4912da in hot:
             head = 0x4912da
             cases.insert(cases.index(f'case {head}: L{head}:')+1, OMEGA_PALETTE)
@@ -1377,7 +1960,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             cases.insert(index, f'if(i<={8192-budget}) {{uint32_t last; int n=path_check(&cpu,last); if(n) {{previous=last; i+=n-1; continue;}}}}')
             continue
         cases.insert(index, f'if(i<={8192-budget} && {emit.__name__}(&cpu)) {{previous={last}; i+={budget-1}; continue;}}')
-    if chains is not None and hot.issuperset(OMEGA_DIAGONAL):
+    if yuri and hot.issuperset(OMEGA_DIAGONAL):
         function, case = repeat_trace(OMEGA_DIAGONAL)
         functions.append(function)
         head = OMEGA_DIAGONAL[0]
@@ -1431,6 +2014,17 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                             'unsigned __attribute__((address_space(1))) moBudget,moLast,moDepth;')
         main = replace_once(main, 'static Entry direct[0x400000];', 'auto &direct=omegaIndex;')
         main = replace_once(main, '#define cpu ', 'void (*omegaIndex[0x400000])(X86*);\n#define cpu ')
+        if bindings:
+            main = replace_once(main, """            direct[offset](&cpu);
+            FINISH_BLOCK();""", """            auto next=direct[offset];
+            for (;;) {
+                next(&cpu);
+                const auto target=cpu.eip-0x400000u;
+                if (!moBudget || target>=0x400000u || !(next=direct[target])) break;
+                --moBudget;
+                moLast=cpu.eip;
+            }
+            FINISH_BLOCK();""")
         # Reuse the main image index to bypass the sparse switch for ordinary
         # returns and indirect calls. Only inline entries need the switch.
         # Imports, Ares PCs and holes still reach the original checked lookup.
@@ -1451,4 +2045,4 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
 '''
             main = replace_once(main, anchor, shortcut + anchor)
     main = replace_once(main, anchor, '        switch(pc){\n'+'\n'.join(cases)+'\n        }\n'+anchor)
-    (work/'main.cpp').write_text(main)
+    (work/'main.cpp').write_text(deferred_flags(main) if chains is not None else main)

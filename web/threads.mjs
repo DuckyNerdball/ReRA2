@@ -54,6 +54,15 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     if (!force && !current.poll && current.exit===undefined && ++current.ticks<32) return
     return rotate()
   }
+  function waitUntil(until) {
+    current.until=until
+    current.poll=()=>now()>=until
+  }
+  // Unlike Sleep, leave the import pending on the original guest stack.
+  function hold(until) {
+    waitUntil(until)
+    return rotate()
+  }
   async function rotate() {
     const at=threads.indexOf(current)
     for (;;) {
@@ -154,9 +163,7 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
       return reply(Number(old),1)
     }
     case 'Sleep': {
-      const until=now()+arg(0)
-      current.until=until
-      current.poll=()=>now()>=until
+      waitUntil(now()+arg(0))
       return reply(0,1)
     }
     case 'WaitForSingleObject': return wait([lookup(arg(0))],false,arg(1),2)
@@ -226,7 +233,7 @@ export function scheduler(x,{arg,get,put,mem,alloc,mutexes,session,str}) {
     if (!--event.refs && event.label) session.named.delete(event.label)
     return events.delete(h)
   }
-  return {dispatch,schedule,close,handles,lookup,get current(){return current},threads}
+  return {dispatch,schedule,hold,close,handles,lookup,get current(){return current},threads}
 }
 
 // A child can only signal an event or mutex shared by object identity.
@@ -240,4 +247,31 @@ export function launcherWait(threads,deadline){
     for (const obj of t.poll.objects) objects.add(obj)
   }
   return objects
+}
+
+
+// Retail RA2 starts the frame timer before drawing, then waits after
+// incrementing the simulation counter. Move spare time to just before the
+// main blit so the next expensive step doesn't inherit the previous wait.
+// Keep the guest timer and its final Sleep checks authoritative.
+export function ra2FrameWait(host,x,session) {
+  let paints=-1
+  return name=>{
+    if (host.pool.current.slot!==0) return
+    if (name==='winmm.dll!timeGetTime') {
+      const sp=x.stack(), pc=host.get(sp)
+      if (pc===0x69a436 && host.get(sp+4)===0x53fff3) paints=0
+      if (pc===0x540616) paints=-1
+      return
+    }
+    if (paints<0 || (name!=='DDS!32' && name!=='DDS!5' && name!=='DDS!7') ||
+        !host.dd.isPrimary(host.arg(0)) || ++paints!==2) return
+    paints=-1 // Never stall the same import twice when this thread resumes.
+    if (host.get(0xa3d298)!==0 || host.get(0xa40b18)!==2 || host.get(0x839998)!==2 ||
+        !session.inBattle() || session.dialogOpen || document.hidden) return
+    // Speed 4 uses two 16 ms units. Leave 4 ms for the blit and frame tail.
+    const until=(host.get(0x839990)+2)*16-4
+    const remaining=until-session.now()
+    if (remaining>0 && remaining<=32) return until
+  }
 }

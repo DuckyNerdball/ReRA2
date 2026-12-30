@@ -106,7 +106,7 @@ with TemporaryDirectory() as tmp:
             raise AssertionError('unreviewed blocks passed the guard')
         with patch('hot_blocks.PIXEL_DIGEST', digest):
             specialize(root,{'part.cpp':list(HOT)},main,root,work,pixels=True)
-        assert '__builtin_memcpy(&cpu,&local,bytes)' in (work/'main.cpp').read_text()
+        assert '__builtin_memcpy(&state,&local,bytes)' in (work/'main.cpp').read_text()
         subprocess.run(['c++','-std=c++17','-O2',work/'main.cpp','-o',work/'test'],check=True)
         subprocess.run([work/'test'],check=True)
     # Exercise a predicted virtual receiver, a direct return path and an

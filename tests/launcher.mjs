@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {localStore} from '../tools/local-store.mjs'
 import {rangeIndex} from '../tools/range-index.mjs'
-import {preferences} from '../web/files.mjs'
+import {Files,preferences} from '../web/files.mjs'
 import {Installations,runtimeOptions,validate,defaults,launch} from '../web/launcher.mjs'
 
 const tmp = await mkdtemp(join(tmpdir(),'launcher-'))
@@ -54,6 +54,24 @@ try {
     const mounted=folders.mount('ra2',signal,optional)
     if (data==='clip') assert.equal(await (await mounted)[0][1].text(),'clip')
     else await assert.rejects(mounted,/版本不匹配/)
+  }
+  // Use the already verified local snapshot at runtime, including large
+  // speech reads and the last partial block. An override is a distinct file.
+  for(const [id,path] of [['ra2','language.mix'],['yuri','langmd.mix']]){
+    const speech=[[path,new Blob([new Uint8Array(9000).fill(73)])]]
+    const archive=new Installations({[id]:{required:(await rangeIndex(speech)).mounts}})
+    await archive.select(id,dir(speech))
+    const fs=new Files(id,await archive.mount(id,signal),store)
+    const reader=await fs.open(path), out=new Uint8Array(8192)
+    assert.equal(reader.readCached(out,0,8192).length,8192)
+    assert(out.every(v=>v===73))
+    out.fill(0)
+    reader.seek(8000)
+    assert.equal(reader.readCached(out,0,8192).length,1000)
+    assert.equal(out[0],73)
+    assert.equal(reader.tell(),9000)
+    fs.base.set(path,new Blob(['changed']))
+    assert.equal((await fs.open(path)).readCached(out,0,3),undefined)
   }
   const controller = new AbortController()
   const oldFetch = globalThis.fetch

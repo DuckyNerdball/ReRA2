@@ -161,17 +161,28 @@ export function menuDecoder(path,signal) {
 
 // Play local conversions at the guest's BinkOpen, without entering its
 // uncompiled video drawing routines. Only full-screen clips block execution.
-export function campaignPlayer({size,clips},container,signal,settings) {
+export function campaignPlayer({size,clips,radar=[]},container,signal,settings) {
+  const overlays=new Set(radar)
   const canvas=container.querySelector('canvas')
   let active
   return async file=>{
     // Offsets are archive-relative. The two RA2 discs have distinct sizes.
     const bytes=await file.size(), offset=file.tell()
-    const path=clips[bytes+':'+offset] ?? (bytes===size ? clips[offset] : undefined)
+    const key=bytes+':'+offset
+    const path=clips[key] ?? (bytes===size ? clips[offset] : undefined)
     if(!path)return
     const url=new URL(path,document.baseURI)
     if(url.origin!==location.origin)return
+    signal.throwIfAborted()
     active?.()
+    // New campaign indexes classify radar clips from the Bink header.
+    // Legacy indexes must still wait for metadata to identify a briefing.
+    const overlay=overlays.has(key)
+    const playback=play(url,overlay)
+    if(!overlay)return playback
+    playback.catch(e=>{if(!signal.aborted)console.warn('Campaign video skipped',e)})
+  }
+  async function play(url,overlay){
     const video=document.createElement('video')
     video.playsInline=true
     video.volume=settings.effects/100
@@ -181,6 +192,7 @@ export function campaignPlayer({size,clips},container,signal,settings) {
     const done=new Promise(r=>{resolve=r})
     const observer=new ResizeObserver(place)
     const close=active=()=>{
+      if(events.signal.aborted)return
       events.abort()
       observer.disconnect()
       video.pause()
@@ -195,7 +207,6 @@ export function campaignPlayer({size,clips},container,signal,settings) {
       Object.assign(video.style,{width:140*r.width/canvas.width+'px',height:110*r.height/canvas.height+'px',
         left:r.right-150*r.width/canvas.width+'px',top:r.top+26*r.height/canvas.height+'px'})
     }
-    signal.throwIfAborted()
     signal.addEventListener('abort',close,opts)
     document.addEventListener('visibilitychange',()=>{
       // Keep in-game clips playing when switching apps. Resume on return
@@ -206,9 +217,11 @@ export function campaignPlayer({size,clips},container,signal,settings) {
     video.addEventListener('error',close,opts)
     container.addEventListener('settings',e=>{video.volume=e.detail.effects/100},opts)
     try {
-      const response=await fetch(url,{signal})
+      const response=await fetch(url,{signal:events.signal})
       if(!response.ok)throw Error('Missing campaign clip')
-      const src=URL.createObjectURL(new Blob([await response.arrayBuffer()],{type:'video/mp4'}))
+      const data=await response.arrayBuffer()
+      if(events.signal.aborted)return
+      const src=URL.createObjectURL(new Blob([data],{type:'video/mp4'}))
       events.signal.addEventListener('abort',()=>URL.revokeObjectURL(src),{once:true})
       video.src=src
       const timer=setTimeout(close,10000)
@@ -218,6 +231,7 @@ export function campaignPlayer({size,clips},container,signal,settings) {
       clearTimeout(timer)
       if(events.signal.aborted)return
       const radar=video.videoWidth===140 && video.videoHeight===110
+      if(overlay && !radar)throw Error('Unexpected radar clip size')
       video.dataset.clip=radar?'radar':'briefing'
       video.style.cssText='position:fixed;z-index:4;background:black;inset:0;width:100%;height:100%;object-fit:contain'
       if(radar){

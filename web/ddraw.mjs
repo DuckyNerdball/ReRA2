@@ -216,5 +216,5 @@ export function directDraw({x,mem,get,put,arg,alloc,imports,session,resize}) {
     }
     return reply(hr,n)
   }
-  return {create,device,surface,surfaces,clipper}
+  return {create,device,surface,surfaces,clipper,isPrimary:id=>primary!==0 && id===primary}
 }

@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
 from hot_blocks import RA2_PIXEL_LOOPS, chained_targets, pixel_cases
 
-src = root/'build/standalone-src/src/ra2/main'
+src = root/'generated/src/ra2/main'
 edges = {}
 for name, pcs in json.loads((src/'manifest.json').read_text()).items():
     selected = set(pcs).intersection(sum(RA2_PIXEL_LOOPS, ()))

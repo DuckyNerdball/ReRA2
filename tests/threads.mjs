@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {scheduler,launcherWait} from '../web/threads.mjs'
+import {scheduler,launcherWait,ra2FrameWait} from '../web/threads.mjs'
 
 let reads=0, clock=0, args=[], selected=0, heap=1024
 const mem=new Uint8Array(65536)
@@ -23,6 +23,10 @@ function call(name,...values) {
   pool.dispatch(name)
   return returns[selected]?.[0]
 }
+await pool.hold(8)
+assert.equal(clock,8)
+assert.equal(returns.length,0)
+const start=clock
 const tls=call('TlsAlloc')
 call('TlsSetValue',tls,88)
 const event=call('CreateEventA',0,0,0,0)
@@ -54,7 +58,7 @@ assert.deepEqual(returns[1],[0,2])
 assert.equal(call('TlsGetValue',tls),77)
 call('WaitForSingleObject',event,4)
 await pool.schedule()
-assert.equal(clock,4)
+assert.equal(clock-start,4)
 assert.deepEqual(returns[1],[258,2])
 call('ExitThread',39)
 await pool.schedule()
@@ -115,3 +119,51 @@ await launcher.cpu.schedule()
 assert.equal(wakes,1)
 assert.equal(game.cpu.lookup(other).signaled,false)
 console.log('Shared launcher event and private handle collision OK')
+
+// The RA2 main thread should yield at most once in the measured frame.
+// Do not count offscreen work or a worker's blit.
+{
+  const values=new Map([[0,0x69a436],[4,0x53fff3],[0x839990,10],[0x839998,2],[0xa40b18,2],[0xa3d298,0]])
+  const session={now:()=>170,inBattle:()=>true}
+  const current={slot:0}
+  let surface=1
+  const host={get:p=>values.get(p),arg:()=>surface,pool:{current},dd:{isPrimary:id=>id===1}}
+  const pace=ra2FrameWait(host,{stack:()=>0},session)
+  globalThis.document={hidden:false}
+  const arm=()=>pace('winmm.dll!timeGetTime')
+  const draw=()=>pace('DDS!32')
+  assert.equal(draw(),undefined)
+  arm()
+  current.slot=1
+  assert.equal(draw(),undefined)
+  current.slot=0
+  surface=2
+  assert.equal(draw(),undefined)
+  surface=1
+  assert.equal(pace('DDS!7'),undefined)
+  assert.equal(draw(),188)
+  assert.equal(draw(),undefined)
+  arm()
+  draw()
+  values.set(0,0x540616)
+  arm()
+  assert.equal(draw(),undefined)
+  values.set(0,0x69a436)
+  for (const [key,value] of [[4,0],[0x839990,8],[0x839990,12],[0x839998,1],[0xa40b18,3],[0xa3d298,1]]) {
+    const saved=values.get(key)
+    values.set(key,value)
+    arm()
+    draw()
+    assert.equal(draw(),undefined)
+    values.set(key,saved)
+  }
+  for (const [object,key,value] of [[session,'inBattle',()=>false],[session,'dialogOpen',true],[document,'hidden',true]]) {
+    const saved=object[key]
+    object[key]=value
+    arm()
+    draw()
+    assert.equal(draw(),undefined)
+    object[key]=saved
+  }
+  delete globalThis.document
+}

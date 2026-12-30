@@ -30,6 +30,10 @@ def movies(data):
         yield start, memoryview(data)[start:end]
 
 
+def is_radar(movie):
+    return struct.unpack_from('<II', movie, 20) == (140, 110)
+
+
 def convert(movie, root, tmp):
     dest = Path('campaign-media') / (sha256(movie).hexdigest()+'.bin')
     if not (root/dest).exists():
@@ -52,6 +56,7 @@ def prepare(mount, root):
     specs = json.loads((ROOT/f'private/{game}.json').read_bytes())['files']
     archive = dict(blockSize=config['menu']['blockSize'],objects={},mounts=[])
     clips = {}
+    radar = []
     with TemporaryDirectory(dir=root.parent) as tmp, open(mount['image'],'rb') as src:
         for name in ARCHIVES[game]:
             digest, size = specs[name]['sha256'], specs[name]['bytes']
@@ -70,11 +75,13 @@ def prepare(mount, root):
                     if key in clips:
                         raise ValueError(f'ambiguous Bink offset {key}')
                     clips[key] = convert(movie,root,Path(tmp))
+                    if is_radar(movie):
+                        radar.append(key)
                     count += 1
                 if not count:
                     raise ValueError(f'no movies in {name}')
                 print(name,count,flush=True)
-    config['briefingMedia'] = dict(clips=clips,archive=archive)
+    config['briefingMedia'] = dict(clips=clips,archive=archive,radar=radar)
     write(path,config)
     refresh_offline(root)
 

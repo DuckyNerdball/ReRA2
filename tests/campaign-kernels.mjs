@@ -1,0 +1,220 @@
+// node tests/campaign-kernels.mjs omega old/omega.wasm new/omega.wasm
+// Synthetic guests compare the same amount of simulation work, without
+// rendering, sleep, sound, map files or disk I/O.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+function prepare(path){
+  const module=new WebAssembly.Module(readFileSync(path))
+  const imports={}
+  for(const {module:mod,name} of WebAssembly.Module.imports(module))
+    (imports[mod]??={})[name]=()=>{throw Error(name)}
+  const x=new WebAssembly.Instance(module,imports).exports
+  x._initialize?.()
+  const base=x.initGuest(0,320)
+  const mem=new DataView(x.memory.buffer,base)
+  const put=(p,v)=>mem.setUint32(p,v,true)
+  return scenarios[game].prepare(x,mem,put)
+}
+
+const top=0xf00000
+
+// Start inside the search with ESI=0. The guest receiver is at offset 0.
+// Stay within the map and traverse opposite empty edges for a full slice.
+function search(x,mem,put){
+  const sp=top-256,grid=0x100000,cell=0x300000
+  put(0x21c,0x400000)
+  put(0x8871e0,0x410000)
+  put(0x87f7e8+0xf4,245);put(0x87f7e8+0xf8,245);put(0x87f7e8+0x13c,grid)
+  new Uint32Array(mem.buffer,mem.byteOffset+grid,262144).fill(cell)
+  return ()=>{
+    x.spawnThread(1,2,0x6f93de,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(0x6f93de,62)
+    new Uint32Array(mem.buffer,mem.byteOffset+sp,64).fill(0)
+    put(sp+0x40,-100); put(sp+0x24,100); put(sp+0x54,-100)
+    put(sp+0x62,-100);put(sp+0x58,240+240*65536);put(sp+0x3c,-1)
+    const pc=x.run(0)
+    const index=mem.getInt32(sp+0x40,true)
+    if(pc!==0x20504||index<0||index>=100)throw Error(pc.toString(16)+' '+x.last().toString(16)+' '+index)
+    return index+' '+x.last()
+  }
+}
+
+// Test 746 offscreen references for each invalidated rectangle. Use the
+// original virtual slots and return through the caller's ordinary epilogue.
+function terrain(x,mem,put){
+  const actor=0x100000,vt=0x101000,type=0x102000,vector=0x103000
+  const camera=0x104000,house=0x105000,sprite=0x106000,rect=0x107000
+  put(0x8525ac,vector);put(0x83996c,camera);put(0x8525b8,746)
+  for(let j=0;j<746;j++)put(vector+4*j,actor)
+  put(actor,vt);put(vt+0x2c,0x6e4b00);put(vt+0x44,0x5d4f10);put(vt+0x124,0x6e4910);put(vt+0x84,0x6e4900)
+  mem.setUint8(actor+0x7d,1)
+  put(actor+0xb0,house);put(house,type);put(type+0x9c,0x41c300);put(house+0xa4,sprite)
+  put(actor+0xc0,900);put(actor+0xc4,50)
+  put(sprite+2,13+30*65536);put(sprite+6,2)
+  for(let i=0;i<2;i++)put(sprite+12+i*24,14+7*65536)
+  put(rect+8,100);put(rect+12,100)
+  // Interleave offscreen buildings with terrain. The established first
+  // pass scans backwards. The following building pass scans forwards.
+  const entry=game==='mixed'?0x6a9f60:0x6a9e10
+  if(game==='mixed'){
+    const building=0x110000,methods=0x112000
+    put(building,methods)
+    put(methods+0x2c,0x453c40)
+    put(methods+0x124,0x450dd0)
+    put(methods+0xa8,0x453c70)
+    put(building+0x88,128)
+    put(building+0x8c,128)
+    put(building+0x50c,900)
+    put(building+0x510,50)
+    put(building+0x514,20)
+    put(building+0x518,20)
+    for(let j=0;j<746;j+=5)put(vector+4*j,building)
+  }
+  const args=[0x20500,0,rect,rect]
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,2)
+    for(let i=0;i<4;i++)put(x.stack()+i*4,args[i])
+    let n=0,pc
+    while((pc=x.run(0))===0x20504)n++
+    if(pc!==0x20500||x.stack()!==top||n<(game==='mixed'?0:2))throw Error(pc.toString(16)+' '+x.stack()+' '+n)
+    return n
+  }
+}
+
+// Traverse a vector of infantry while discarding an unrelated object.
+// The guest epilogue at 725a97 restores registers and returns to the
+// actual iteration head. Check a whole scheduler slice with all hooks.
+function detach(x,mem,put){
+  const actor=0x100000,vt=0x101000,refs=0x102000,target=0x103000,vector=0x104000
+  put(actor,vt)
+  put(vt+0x28,0x51aa10)
+  put(vt+0xc4,0x41c010)
+  put(actor+0x470,refs)
+  put(refs+0x10,0x4e0550)
+  put(0xb0f61c,vector)
+  put(0xb0f628,256)
+  for(let i=0;i<256;i++)put(vector+4*i,actor)
+  const args=[1,target,0,0,0,0x725ac3]
+  return ()=>{
+    x.spawnThread(1,2,0x725a97,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(0x725a97,args.length-2)
+    for(let i=0;i<args.length;i++)put(x.stack()+i*4,args[i])
+    if(x.run(0)!==0x20504)throw Error('Unexpected detach exit')
+    return x.last()+' '+x.stack()+' '+x.retval()
+  }
+}
+
+// A long diagonal of ordinary tiles. Follow the x87 projection and the
+// visibility checks, then compare the interruption within the next tile.
+function tiles(x,mem,put){
+  const entry=0x6a8477,sp=top-256,grid=0x100000,cell=0x300000
+  put(0x8324e0+0xf0,400);put(0x8324e0+0xf4,160);put(0x8324e0+0x138,grid)
+  new Uint32Array(mem.buffer,mem.byteOffset+grid,262144).fill(cell)
+  put(0xabe568,1920);put(0xabe56c,1080);put(0x7d8964,0x37f)
+  put(0xa40cd4,0x310000);put(0x310000,0x320000)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,62)
+    new Uint32Array(mem.buffer,mem.byteOffset+sp,64).fill(0)
+    put(sp+0x60,56+378*65536);put(sp+0x10,360)
+    const pc=x.run(0),left=mem.getUint32(sp+0x10,true)
+    if(pc!==0x20504||left>=100||!left)throw Error(pc.toString(16)+' '+x.last().toString(16)+' '+left)
+    return [left,x.last(),x.stack(),mem.getUint32(sp+0x60,true)].join(' ')
+  }
+}
+
+// Alternate between distinct implementations of the same virtual getters.
+// The entry expects ESI to point to a vector and EBX to be its end. Place
+// the vector at guest address zero and interrupt before it wraps around.
+function types(x,mem,put){
+  const entry=0x31217d5,actor=0x110000,vt=0x120000,type=0x130000,methods=0x140000
+  for(let i=0;i<2048;i++)put(i*4,actor+0x1000*(i%2))
+  for(let i=0;i<2;i++){
+    put(actor+i*0x1000,vt+i*0x100)
+    put(vt+i*0x100+0x88,i?0x741490:0x41c200)
+    put(actor+i*0x1000+0x6c4,type+i*0x1000)
+    put(type+i*0x1000,methods+i*0x100)
+    put(methods+i*0x100+0x40,i?0x465db0:0x748180)
+  }
+  put(0x31c1ad4,0x150000)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    if(x.run(0)!==0x20504)throw Error('Unexpected type scan exit')
+    return [x.last(),x.stack(),x.retval()].join(' ')
+  }
+}
+
+// Each leaf call tests three status bytes then returns zero. Take the same
+// four guest blocks 2048 times, including the final slice boundary.
+function statusBytes(x,mem,put){
+  const entry=0x4010a0,words=2048
+  for(const p of [0,0x28,0x50])put(p,0xfd)
+  new Uint32Array(mem.buffer,mem.byteOffset+top-8-words*4,words).fill(entry)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,words)
+    if(x.run(0)!==0x20504||x.last()!==0x4010b2||x.stack()!==top-8||x.retval()!==0)
+      throw Error('Unexpected status check exit')
+    return x.last()
+  }
+}
+
+// Compare two coordinate triples with the global defaults. After 1170
+// equal cases (7 blocks each), only two blocks remain for the next one.
+function triples(x,mem,put){
+  const entry=0x4afb80,actor=0x120000,frames=new Uint32Array(1171*2)
+  for(let i=0;i<frames.length;i+=2){frames[i]=entry;frames[i+1]=actor}
+  for(let i=0;i<3;i++){
+    put(0x8a0790+4*i,0x80000000+i)
+    put(actor+0x30+4*i,0x80000000+i)
+    put(actor+0x3c+4*i,0x80000000+i)
+  }
+  const stack=new Uint32Array(mem.buffer,mem.byteOffset+top-8-frames.byteLength,frames.length)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,frames.length)
+    stack.set(frames)
+    if(x.run(0)!==0x20504||x.last()!==0x4afb96||x.stack()!==top-36||x.retval()!==actor)
+      throw Error('Coordinate comparison exited at '+x.last().toString(16))
+    return x.last()
+  }
+}
+
+const scenarios={
+  triples:{prepare:triples,runs:256,label:'coordinate comparison slices'},
+  status:{prepare:statusBytes,runs:256,label:'status test slices'},
+  tiles:{prepare:tiles,runs:256,label:'tile projection slices'},
+  types:{prepare:types,runs:256,label:'type scan slices'},
+  ra2:{prepare:terrain,runs:256,label:'rectangles'},
+  mixed:{prepare:terrain,runs:256,label:'building passes'},
+  omega:{prepare:search,runs:1024,label:'search slices'},
+  yuri:{prepare:search,runs:1024,label:'search slices'},
+  detach:{prepare:detach,runs:512,label:'detach slices'}
+}
+const game=process.argv[2]
+assert(Object.hasOwn(scenarios,game))
+const {runs,label}=scenarios[game]
+const hosts=process.argv.slice(3).map(prepare)
+assert.equal(hosts.length,2)
+const times=hosts.map(()=>[])
+assert.equal(hosts[0](),hosts[1]())
+for(let round=0;round<14;round++){
+  for(let j=0;j<2;j++){
+    const i=j^(round&1),run=hosts[i]
+    const start=performance.now()
+    for(let line=0;line<runs;line++)run()
+    if(round>=4)times[i].push(performance.now()-start)
+  }
+}
+console.log(game,'median ms for',runs,label,...times.map(t=>{
+  t.sort((a,b)=>a-b)
+  return ((t[4]+t[5])/2).toFixed(3)
+}))

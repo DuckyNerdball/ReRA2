@@ -247,6 +247,15 @@ uint32_t run(uint32_t millis) {
 // Collapse only synchronous stdcall round trips. Stop at the next scheduler
 // boundary, unknown API, or invalid argument, leaving the guest stack intact.
 uint32_t ddPixels(uint32_t);
+// Slots in the two audited Win32 import tables. The host also checks the
+// names before enabling a batch, including the shared DirectDraw slot.
+#ifdef RECOMP_RA2_BATCH
+static constexpr uint32_t inc=0x79a1bc, dec=0x79a1c0, enterLock=0x79a1dc, leaveLock=0x79a1e0,
+                          badRead=0x79a158, setRect=0x79a4a8;
+#else
+static constexpr uint32_t inc=0x7e11c8, dec=0x7e11cc, enterLock=0x7e11e8, leaveLock=0x7e11ec,
+                          badRead=0x7e115c, setRect=0x7e14b4;
+#endif
 static uint32_t batched;
 uint32_t batchCount() { return batched; }
 uint32_t runBatch(uint32_t millis, uint32_t limit) {
@@ -259,21 +268,21 @@ uint32_t runBatch(uint32_t millis, uint32_t limit) {
             if (!ddPixels(rd32(stack()+4))) return pc;
             reply(0,1);
             break;
-        case 0x7e11c8: case 0x7e11cc: { // InterlockedIncrement/Decrement
+        case inc: case dec: { // InterlockedIncrement/Decrement
             auto p=rd32(stack()+4);
             if (p>guestCapacity-4) return pc;
-            auto v=rd32(p)+(pc==0x7e11c8?1u:~0u);
+            auto v=rd32(p)+(pc==inc?1u:~0u);
             wr32(p,v);
             reply(v,1);
             break;
         }
-        case 0x7e11e8: case 0x7e11ec: { // Enter/LeaveCriticalSection
+        case enterLock: case leaveLock: { // Enter/LeaveCriticalSection
             // Match threads.mjs lock(). The JS scheduler handles contention
             // and errors on the original stack, without a partial update.
             const auto p=rd32(stack()+4);
             if (p<0x10000 || p>guestCapacity-24) return pc;
             const auto n=rd32(p+8);
-            const bool enter=pc==0x7e11e8;
+            const bool enter=pc==enterLock;
             if ((n && rd32(p+12)!=active->thread_id) ||
                 (!n && !enter) || (enter && n==0xffffffffu)) return pc;
             const auto depth=enter ? n+1 : n-1;
@@ -283,12 +292,12 @@ uint32_t runBatch(uint32_t millis, uint32_t limit) {
             reply(0,1);
             break;
         }
-        case 0x7e115c: { // IsBadReadPtr
+        case badRead: { // IsBadReadPtr
             const auto addr=rd32(stack()+4), size=rd32(stack()+8);
             reply(size && (addr<65536 || uint64_t(addr)+size>guestCapacity),2);
             break;
         }
-        case 0x7e14b4: { // SetRect, including overlapping arguments
+        case setRect: { // SetRect, including overlapping arguments
             auto p=rd32(stack()+4);
             if (p>guestCapacity-16) return pc;
             uint32_t rect[4];

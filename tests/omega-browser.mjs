@@ -4,7 +4,8 @@ import {runChrome} from './rtc-chrome.mjs'
 export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=30,speed=4){
   const q=s=>document.querySelector(s)
   let clicked, first, last, boundary
-  const windows=[], intervals=[], stalls=[]
+  const windows=[], intervals=[], stalls=[], recent=[]
+  let worst30=null, overSecond=0, measured30=0
   let tick=0,updates=0,failure,firstTick
   document.addEventListener('gameexit',()=>{failure='Game exited before reaching test threshold'},true)
   window.addEventListener('unhandledrejection',e=>{failure=String(e.reason)})
@@ -55,6 +56,16 @@ export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=3
           if(ms>50)stalls.push({tick,ms:Math.round(ms),wasm:Math.round(detail.wasmMs-last.wasmMs)})
         }
         last={...detail,time}
+        // Measure every complete 30-tick interval, including those that
+        // straddle a reporting boundary. Do not interpolate missing paints.
+        while(recent.length && tick-recent[0].tick>30)recent.shift()
+        if(recent.length && tick-recent[0].tick===30){
+          const ms=time-recent[0].time
+          measured30++
+          if(ms>1000)overSecond++
+          if(!worst30 || ms>worst30.ms)worst30={tick,ms}
+        }
+        recent.push({tick,time})
         first??=last
         boundary??=first
         if(tick-boundary.tick>=30){
@@ -121,6 +132,8 @@ export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=3
          sample.players.some((p,i)=>p.country!==countries[i] || p.position!==i || (i && p.ai!==1)))throw Error('Unexpected match '+JSON.stringify(sample))
     }
   }
+  if(mode==='campaign' && mission==='AWITHER' && speed===4 &&
+      (first.gameSpeed!==2 || last.gameSpeed!==2))throw Error('Unexpected WITHERSHINS game speed')
   const elapsed=last.time-first.time
   const requests=performance.getEntriesByType('resource').filter(r=>r.startTime>=clicked && r.startTime<=first.time)
   const stages={}
@@ -135,10 +148,16 @@ export async function play(mode,mission='AREDDAWN',sampleMs=0,resolution,steps=3
   intervals.sort((a,b)=>a-b)
   const percentile=p=>intervals[Math.floor((intervals.length-1)*p)]
   const pacing={p50:percentile(.5),p95:percentile(.95),p99:percentile(.99),max:intervals.at(-1),
-    over50:stalls.length,stalls,windows}
+    over50:stalls.length,stalls,windows,worst30,measured30,overSecond}
   return {mode,speed,size,pacing,map:choice.text,firstTick,tick:last.tick,modules,loadMs:Math.round(first.time-clicked),stages,
     elapsed,tps:(last.tick-firstTick)*1000/elapsed,first,last}
 }
+// A gap in observation cannot establish that every interval met its deadline.
+export function sustained30({firstTick,tick,pacing}){
+  const expected=tick-firstTick-29
+  return expected>0 && pacing.measured30===expected && pacing.overSecond===0
+}
+
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const mode=process.argv[2]??'skirmish'
   const cases=mode==='suite'
@@ -146,6 +165,11 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
     : [[mode,process.argv[3]??'AREDDAWN']]
   for(const [kind,id] of cases){
     const expression='('+play+')('+JSON.stringify(kind)+','+JSON.stringify(id)+','+Number(process.env.SAMPLE_MS??0)+','+JSON.stringify(process.env.RESOLUTION)+','+Number(process.env.STEPS??30)+','+Number(process.env.SPEED??4)+')'
-    console.log(JSON.stringify(await runChrome(expression,'http://127.0.0.1:'+(process.env.PORT??8940)+'/#measure',360000)))
+    const result=await runChrome(expression,'http://127.0.0.1:'+(process.env.PORT??8940)+'/#measure',360000)
+    console.log(JSON.stringify(result))
+    if(process.env.REQUIRE_30==='1' && !sustained30(result)){
+      console.error(result.map,'did not demonstrate 30 steps per second across all rolling windows')
+      process.exitCode=1
+    }
   }
 }

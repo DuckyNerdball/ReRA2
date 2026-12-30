@@ -19,6 +19,14 @@ export function key(path, root = 'C:/Game', pattern = false) {
   return parts.join('/')
 }
 
+// Keep a verified local speech archive only while its File snapshot is
+// mounted. Key by identity so mods and replacement files never share bytes.
+const speech=new WeakMap()
+export function retainSpeech(file,buffer){
+  if(buffer.byteLength===file.size && file.size<=96*1024*1024)
+    speech.set(file,new Uint8Array(buffer))
+}
+
 export class Files {
   constructor(game, entries, store, root) {
     if (!['ra2','yuri','mo'].includes(game)) throw Error('unknown profile')
@@ -77,7 +85,7 @@ export class Files {
     const initial = await current()
     if (!initial) throw Error('file missing')
     const stable = !/\.(ini|sav)$/.test(k)
-    let start=0,cache=new Uint8Array(0)
+    let start=0,cache=speech.get(initial) ?? new Uint8Array(0)
     let pos = 0
     function check(n) {
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('offset')
@@ -88,11 +96,13 @@ export class Files {
       // destination, never into our immutable read-ahead buffer.
       readCached(target, offset, count) {
         check(count)
-        if (!stable || pos<start || Math.min(pos+count,initial.size)>start+cache.length) return
-        const bytes=cache.subarray(pos-start,pos-start+count)
-        target.set(bytes,offset)
-        pos+=bytes.length
-        return target.subarray(offset,offset+bytes.length)
+        if (!stable) return
+        const n=Math.max(0,Math.min(count,initial.size-pos))
+        if (n && pos>=start && pos+n<=start+cache.length)
+          target.set(cache.subarray(pos-start,pos-start+n),offset)
+        else if (n && !initial.copyCached?.(pos,target,offset,n)) return
+        pos+=n
+        return target.subarray(offset,offset+n)
       },
       tell() { return pos },
       seek(n) { check(n); pos = n },

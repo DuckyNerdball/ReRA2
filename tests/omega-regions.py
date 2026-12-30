@@ -9,8 +9,9 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'tools'))
 from hot_blocks import OMEGA_REGIONS, fuse_regions
 
-kit = Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/standalone-src'
+kit = Path(sys.argv[1]) if len(sys.argv)>1 else root/'generated'
 src = kit/'src/omega/main'
+core = root/'core' if kit == root/'generated' else kit/'core'
 parts = json.loads((src/'manifest.json').read_bytes())
 code = r"""
 #include <cassert>
@@ -39,6 +40,10 @@ for region in OMEGA_REGIONS:
         assert fuse_regions(source,region,targets | {pc+0x5000000})==source
     fused=fuse_regions(source,region,targets)
     assert 'goto local_' in fused
+    if region[0] == 0x707acd:
+        assert 'moBudget-=2' in fused
+        changed = source.replace('CMP dword', 'unreviewed CMP dword')
+        assert 'moBudget-=2' not in fuse_regions(changed,region,targets)
     code+=source+fused.replace('void fn_', 'void opt_')
     entries = region if region[0] == 0x7579f0 else region[:1]
     for entry in entries:
@@ -65,6 +70,11 @@ code+=r"""
     wr32(2048+0x304+4*seed,1024);
     wr8(2048,8); wr8(2049,3); wr8(2050,9); wr8(2051,4);
     wr8(0xb41181,37);
+    if(pc==0x707acd){
+        a.r[0]=4096; a.r[1]=seed==5?9:seed==4?1:8;
+        a.r[3]=0x1234;
+        for(unsigned j=0;j<9;j++)wr32(4096+4*j,(j&seed)?17:a.r[5]);
+    }
     if(pc==0x7579f0){
         // Two rows, two layers, one empty span and both depth outcomes.
         wr32(256,3000); wr32(256+8,2048); wr32(256+0x10,1); wr32(256+0x14,2);
@@ -126,6 +136,6 @@ code+=r"""
 with TemporaryDirectory() as tmp:
     f=Path(tmp)/'regions.cpp'
     f.write_text(code)
-    subprocess.run(['c++','-std=c++20','-O2','-I',kit/'core/vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
+    subprocess.run(['c++','-std=c++20','-O2','-I',core/'vendor/recomp-kit/runtime',f,'-o',f.with_suffix('')],check=True)
     subprocess.run([f.with_suffix('')],check=True)
 print('Omega regions match single-block execution across slice boundaries')

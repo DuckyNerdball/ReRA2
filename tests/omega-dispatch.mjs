@@ -1,0 +1,61 @@
+// Enter alternating ordinary and inline return blocks in a synthetic
+// guest stack. Include a return to the host exactly on the slice boundary.
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+const module=new WebAssembly.Module(readFileSync(process.argv[2]??'build/engines/omega.wasm'))
+const x=new WebAssembly.Instance(module).exports
+x._initialize()
+const base=x.initGuest(0,320)
+const memory=new DataView(x.memory.buffer,base)
+const top=x.stack()
+const put=(p,n)=>memory.setUint32(p,n,true)
+for(const n of [1,2,3,8191,8192,8193,16384,16391]){
+  const entries=[],offsets=[0]
+  for(let i=0;i<n;i++){
+    // The last two RET instructions also update EAX.
+    const [pc,words]=i%71===7?[0x5657d5,2]:i%3===0?[0x5f527a,3]:
+      i%3===1?[0x459ec0,1]:[0x7cdad0,1]
+    entries.push(pc)
+    offsets.push(offsets.at(-1)+4*words)
+  }
+  x.enterGuest(entries[0],offsets.at(-1)/4)
+  const sp=x.stack()
+  assert.equal(sp+offsets.at(-1),top)
+  for(let i=0;i<n;i++)put(sp+offsets[i],entries[i+1]??0x20500)
+  for(let end=8192;end<=n;end+=8192){
+    assert.equal(x.run(0),0x20504)
+    assert.equal(x.stack(),sp+offsets[end])
+    assert.equal(x.last(),entries[end-1])
+  }
+  assert.equal(x.run(0),0x20500)
+  assert.equal(x.stack(),top)
+  assert.equal(x.last(),entries.at(-1))
+}
+console.log('MO ordinary returns, inline dispatcher and 8192-block boundaries OK')
+
+// Let three guest threads produce distinct flags, then suspend each one.
+// MOV/RET leaves every flag alone. At the exact boundary the real Ares
+// trampoline will have saved EFLAGS, without running its handler yet.
+const hook=0x7177c0,leaf=0x4010b5
+for(const [slot,entry] of [[1,leaf],[2,0x4010b2],[3,0x4015f2]]){
+  const end=top-slot*0x20000
+  x.spawnThread(slot,slot+1,entry,0,end-0x10000,end)
+  x.selectThread(slot)
+  // OR EAX,-1 also pops ESI before RET. Put a dummy word above the
+  // initial return address supplied by spawnThread.
+  if(slot===3)x.enterGuest(entry,1)
+  assert.equal(x.run(0),0x20500)
+}
+for(const [slot,expected] of [[2,0x46],[3,0x86],[1,0x02]]){
+  x.selectThread(slot)
+  const end=x.stack()
+  x.enterGuest(leaf,8191)
+  for(let p=x.stack();p<end-4;p+=4)put(p,leaf)
+  put(end-4,hook)
+  assert.equal(x.run(0),0x20504)
+  assert.equal(x.last(),hook)
+  assert.equal(x.stack(),end-52)
+  assert.equal(memory.getUint32(end-40,true),hook)
+  assert.equal(memory.getUint32(end-36,true),expected)
+}
+console.log('MO thread flags and Ares EFLAGS snapshots OK')
