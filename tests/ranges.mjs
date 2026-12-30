@@ -173,7 +173,15 @@ async function hints() {
   assert.equal(extra.length,0)
   await warmYR('sov04dmd.map')
   assert.deepEqual(extra,[[11,12],[177,178],[181,183],[283,285]])
+  const {omegaWorkingSet}=await import('../web/omega-runtime.mjs')
+  const {ranges}=omegaWorkingSet(langmd.blockSize)
+  await warmYR('AWITHER')
+  const blocks=extra.slice(4).flatMap(([a,b])=>Array.from({length:b-a},(_,i)=>a+i))
+  assert.deepEqual(blocks,[15,19,25,145,149,155,156,161,162,166,172,179,180,238])
+  assert(ranges.reduce((n,row)=>n+row[2],blocks.length*langmd.blockSize)<=64*1024*1024)
+  extra.length=4
   langmd.mounts[0].digest=digest
+  await warmYR('AWITHER')
   await warmYR('sov04dmd.map')
   assert.equal(extra.length,4)
 

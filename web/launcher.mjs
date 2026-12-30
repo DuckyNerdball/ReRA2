@@ -100,7 +100,8 @@ export class Installations {
       if (digest !== item.digest) throw Error('版本不匹配 '+item.path)
       // Reuse the bytes already read for verification. Cold random reads
       // from the speech MIX otherwise block the simulation during dialogue.
-      const speech=(id==='ra2' && item.path==='language.mix') || (id==='yuri' && item.path==='langmd.mix')
+      const speech=(id==='ra2' && item.path==='language.mix') ||
+        ((id==='yuri' || id==='mental-omega') && item.path==='langmd.mix')
       if (speech && !(globalThis.navigator?.deviceMemory<8))
         retainSpeech(file,bytes)
       if (!objects.has(digest)) objects.set(digest,file)
@@ -139,7 +140,7 @@ export async function launch({id,index,store,installations,signal,run,options,co
   if(omega && !prefetch && !installations && campaign?.kind==='new' && !navigator.connection?.saveData &&
       !(navigator.deviceMemory<8)){
     import('./omega-runtime.mjs').then(({omegaWorkingSet})=>
-      warmCampaign(config.menu,resources,omegaWorkingSet(config.menu.blockSize),signal)
+      warmCampaign(config.menu,resources,{...omegaWorkingSet(config.menu.blockSize),mission:campaign.mission},signal)
     ).catch(()=>{}) // Demand reads still validate every block.
   }
   if (prefetch) {

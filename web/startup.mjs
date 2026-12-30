@@ -919,12 +919,28 @@ export function startup(x, {base,entry,imports,launcher,server,executable}, imag
     if(session.foreground || localPlayer)return dispatch(name)
     if(name==='host!slice')return pool.slice()
     if((name==='DDS!25'||name==='DDS!32') && dd.offscreenLock(name==='DDS!25'?25:32))return pool.schedule()
-    if(name==='user32.dll!SetRect'){
-      ui.invoke('SetRect')
-      return pool.schedule()
+    // Keep the original live clocks and input state. A wait installs a
+    // poll on the thread, so schedule still rotates even before tick 32.
+    switch(name){
+    case 'user32.dll!SetRect':
+    case 'user32.dll!GetAsyncKeyState':
+      ui.invoke(name.slice(11))
+      break
+    case 'winmm.dll!timeGetTime':
+    case 'kernel32.dll!GetTickCount':
+      x.reply(Math.floor(now()),0)
+      break
+    case 'DSB!4': case 'DSB!9':
+      ds.buffer(name==='DSB!4'?4:9,pool.current)
+      break
+    case 'kernel32.dll!WaitForSingleObject':
+    case 'kernel32.dll!ReleaseMutex':
+      pool.dispatch(name.slice(13))
+      break
+    default:
+      if(!immediate(name))return dispatch(name)
     }
-    if(immediate(name))return pool.schedule()
-    return dispatch(name)
+    return pool.schedule()
   }
   // Leave the 32nd import to the ordinary path so the scheduler can
   // rotate threads. A slice or a blocking import can end a batch early.

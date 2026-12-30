@@ -153,3 +153,55 @@ hr=0
 assert.equal(host.invokeFast('DDS!32'),undefined)
 assert.equal(host.dd.surfaces.get(address).locked,false)
 console.log('Slice scheduling, batch limits, performance counter and surface locks OK')
+
+// Polling uses the live clock, key state and audio cursor. A wait must
+// still switch to the other thread and resume with the original reply.
+function args(...values){
+  values.forEach((n,i)=>host.put(x.stack()+4+4*i,n))
+}
+await host.invokeFast(slice)
+for(const api of ['winmm.dll!timeGetTime','kernel32.dll!GetTickCount']){
+  clock+=3
+  assert.equal(host.invokeFast(api),undefined)
+  assert.deepEqual(replies.at(-1),[Math.floor(clock),0])
+}
+session.keys=new Set([65])
+args(65)
+assert.equal(host.invokeFast('user32.dll!GetAsyncKeyState'),undefined)
+assert.deepEqual(replies.at(-1),[0x8000,1])
+session.keys.clear()
+assert.equal(host.invokeFast('user32.dll!GetAsyncKeyState'),undefined)
+assert.deepEqual(replies.at(-1),[0,1])
+
+args(0,address,0)
+await host.invoke('dsound.dll!#1')
+const device=host.get(address)
+host.put(address+8,16384)
+host.put(address+16,0)
+args(device,address,address+32,0)
+await host.invoke('DS!3')
+const buffer=host.get(address+32)
+args(buffer,0,0,1)
+await host.invoke('DSB!12')
+clock+=10
+args(buffer,address+40,address+44)
+assert.equal(host.invokeFast('DSB!4'),undefined)
+assert.equal(host.get(address+40),880)
+assert.equal(host.get(address+44),1760)
+assert.equal(host.invokeFast('DSB!9'),undefined)
+assert.equal(host.get(address+40),5)
+
+args(0,0,0)
+await host.invoke('kernel32.dll!CreateMutexA')
+const mutex=replies.at(-1)[0],caller=host.pool.current
+args(mutex,0)
+const waiting=host.invokeFast('kernel32.dll!WaitForSingleObject')
+assert.ok(waiting instanceof Promise)
+await waiting
+assert.notEqual(host.pool.current,caller)
+await host.invokeFast(slice)
+assert.equal(host.pool.current,caller)
+assert.deepEqual(replies.at(-1),[0,2])
+assert.equal(host.invokeFast('kernel32.dll!ReleaseMutex'),undefined)
+assert.deepEqual(replies.at(-1),[1,1])
+console.log('Clock, key, sound polling and mutex scheduling OK')

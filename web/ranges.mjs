@@ -155,6 +155,12 @@ const speechHints=[
     digest:'870c3bcc596e8690c55077a4c651f88d0dbc35f2a786c6c4891df8ffdb9ce192',
     runs:[[2,3],[4,6],[39,40],[77,80],[81,82],[87,88],[92,94],[103,104],
           [108,109],[118,119],[120,121],[123,125],[129,131],[133,136],[139,140],[142,143]]},
+  // WITHERSHINS uses the same retail speech archive. These 14 blocks
+  // fill the remaining 3.5 MiB of the 64 MiB MO launch budget.
+  {mission:'AWITHER', size:84643142,
+    digest:'a7962ebad4bc7bfdadeb9e8800cdb5d159972f04c755865624029fae67e44789',
+    runs:[[15,16],[19,20],[25,26],[145,146],[149,150],[155,157],[161,163],
+          [166,167],[172,173],[179,181],[238,239]]},
   {mission:'sov04dmd.map', size:84643142,
     digest:'a7962ebad4bc7bfdadeb9e8800cdb5d159972f04c755865624029fae67e44789',
     runs:[[11,12],[177,178],[181,183],[283,285]]}

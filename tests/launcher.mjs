@@ -57,11 +57,11 @@ try {
   }
   // Use the already verified local snapshot at runtime, including large
   // speech reads and the last partial block. An override is a distinct file.
-  for(const [id,path] of [['ra2','language.mix'],['yuri','langmd.mix']]){
+  for(const [id,path] of [['ra2','language.mix'],['yuri','langmd.mix'],['mental-omega','langmd.mix']]){
     const speech=[[path,new Blob([new Uint8Array(9000).fill(73)])]]
     const archive=new Installations({[id]:{required:(await rangeIndex(speech)).mounts}})
     await archive.select(id,dir(speech))
-    const fs=new Files(id,await archive.mount(id,signal),store)
+    const fs=new Files(id==='mental-omega'?'mo':id,await archive.mount(id,signal),store)
     const reader=await fs.open(path), out=new Uint8Array(8192)
     assert.equal(reader.readCached(out,0,8192).length,8192)
     assert(out.every(v=>v===73))
