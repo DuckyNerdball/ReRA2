@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'tools'))
-from hot_blocks import MIXED_BLOCKS, mixed_detach
+from hot_blocks import LINK_BLOCKS, MIXED_BLOCKS, mixed_detach
 from hot_blocks import BUILDING_MISS, BUILDING_OTHER, BASE_MISS, DETACH_LOOP, building_miss, detach_loop
 
 kit = Path(sys.argv[1]) if len(sys.argv)>1 else root/'generated'
@@ -16,6 +16,7 @@ parts = json.loads((src/'manifest.json').read_bytes())
 targets = set().union(*parts.values())
 shortcut = building_miss(src,parts,targets)
 assert shortcut
+assert not building_miss(src,parts,targets-{0x6b7cae})
 assert not building_miss(src,parts,targets-{0x315d300})
 assert not building_miss(src,parts,targets|{0x544e8f0})
 # An extension revision must disable the shortcut even if all PCs survive.
@@ -53,7 +54,7 @@ assert mixed and not mixed_detach(src,parts,targets-{0x4d9960})
 assert not mixed_detach(src,parts,targets|{0x5725947})
 code += (src/'extension.cpp').read_text() + shortcut + prefix + mixed
 for name,pcs in parts.items():
-    selected = set(BUILDING_MISS+BUILDING_OTHER+DETACH_LOOP+MIXED_BLOCKS).intersection(pcs) - {0x20520}
+    selected = set(BUILDING_MISS+BUILDING_OTHER+LINK_BLOCKS+DETACH_LOOP+MIXED_BLOCKS).intersection(pcs) - {0x20520}
     if not selected:
         continue
     text = (src/name).read_text()
@@ -69,7 +70,7 @@ void mixed_iteration(X86 *x,unsigned &blocks){
         assert(blocks<8192);
         switch(x->eip){
 """ + ''.join(f'case {pc}:fn_{pc:08x}(x);break;\n'
-              for pc in sorted(set(BUILDING_MISS+BUILDING_OTHER+MIXED_BLOCKS))) + """
+              for pc in sorted(set(BUILDING_MISS+BUILDING_OTHER+LINK_BLOCKS+MIXED_BLOCKS))) + """
         default:printf("unexpected %x\\n",x->eip);assert(false);
         }
     }while(x->eip!=0x725947 && x->eip!=0x725961);
@@ -125,8 +126,8 @@ void test_mixed(){
             };
             unsigned obj=rd32(list+4*(start.r[5]+1));
             reject(obj+0x34,target);reject(obj,top-20);
-            // A change to another known method also ends the run.
-            wr32(0x17028,method==0x425150?0x51aa10:0x425150);
+            // An unknown virtual method still ends the run.
+            wr32(0x17028,0x12345678);
             wr32(0x170c4,0x41c010);
             reject(obj,0x17000);
             const auto third=rd32(list+4*(start.r[5]+2));
@@ -137,7 +138,14 @@ void test_mixed(){
             wr32(third,0x15000);
             reject(0xb0f724,top-4);reject(obj+0x88,target);
             if(method==0x425150)reject(obj+0x180,target);
-            else if(method==0x44e8f0)reject(obj+0x57c,target);
+            else if(method==0x44e8f0){
+                reject(obj+0x57c,target);
+                // A preceding mobile frame reaches below the building's
+                // own stack range. Its writes must not affect a later read.
+                wr32(0x35028,0x38000);wr32(0x35034,1);
+                wr32(0x38000,top-156);
+                reject(obj+0x2bc,0x35000);
+            }
             else{
                 reject(obj+0x694,1);reject(obj+0x5d4,target);reject(obj+0x598,1);
                 reject(obj+0xe8,2);reject(obj+0x5bc,1);
@@ -148,6 +156,55 @@ void test_mixed(){
                 wr32(obj+0xe8,count);
                 reject(obj+(method==0x51aa10?0x6c0:method==0x41b660?0x6cc:0x6c8),target);
             }
+        }
+    }
+    // Exhaust all orders of three wrappers. The fourth and fifth objects
+    // ensure that the deepest frame need not be the final one in the list.
+    const unsigned methods[]={0x425150,0x44e8f0,0x41b660,0x51aa10,0x7446e0};
+    for(unsigned order=0;order<125;order++){
+        unsigned digits=order;
+        X86 start={};
+        for(unsigned i=0;i<8;i++)start.r[i]=order*777+i;
+        x86_set_eflags(&start,0x202u^(order*0x113u));
+        start.eip=0x725947;start.r[4]=top;start.r[5]=0;
+        start.r[6]=target;start.r[7]=0x101;
+        wr32(0x15c2c,order%2?0x46b550:0x426580);
+        wr32(0x35028,0x38000);wr32(0x35034,1);
+        wr32(0x3603c,0x38000);wr32(0x36048,2);
+        wr32(0x38000,0x39000);wr32(0x38004,0x39004);
+        wr32(0x39000,target-1);wr32(0x39004,target+1);
+        unsigned costs[6]={},resume[6]={},deepest=0;
+        X86 ref=start;
+        for(unsigned i=0;i<5;i++){
+            const auto kind=i<3 ? digits%5 : 4-i;
+            digits/=5;
+            const auto obj=rd32(list+4*i),vt=0x31000+i*256;
+            wr32(obj,vt);wr32(vt+0x28,methods[kind]);wr32(vt+0xc4,0x41c010);
+            wr32(obj+0xe8,kind==1?1:i%2);
+            wr32(obj+0x1d0,0x432100+i);
+            wr32(obj+0x2bc,(order+i)%3==1?0x35000:0);
+            wr32(obj+0x2d0,(order+i)%3==2?0x36000:0);
+            costs[i+1]=costs[i];
+            mixed_iteration(&ref,costs[i+1]);
+            const unsigned depth=kind>2?2:kind;
+            resume[i+1]=depth>=deepest?i:resume[i];
+            if(depth>deepest)deepest=depth;
+        }
+        for(unsigned budget=0;budget<=costs[5]+1;budget++){
+            unsigned count=0;
+            while(count<5 && costs[count+1]<=budget)++count;
+            X86 a=start,b=start;
+            memset(memory+top-512,order+1,1024);
+            unsigned used=mixed_prefix(&a,budget);
+            assert(a.r[5]==resume[count] && used==costs[resume[count]]);
+            mixed_iteration(&a,used);
+            uint8_t result[1024];
+            memcpy(result,memory+top-512,1024);
+            memset(memory+top-512,order+1,1024);
+            unsigned expected=0;
+            for(unsigned i=0;i<=resume[count];i++)mixed_iteration(&b,expected);
+            assert(expected==used && !memcmp(&a,&b,sizeof(a)));
+            assert(!memcmp(result,memory+top-512,1024));
         }
     }
 }
@@ -212,23 +269,63 @@ int main(){
             reject(target+0x118,1);
         }
         if(!mode)reject(obj+0x5ec+4*(seed%3),target);
+        const unsigned left=0x41000,right=0x42000,items=0x43000;
+        const unsigned count=seed>=112?32:(seed>>4)%4;
+        for(unsigned j=0;j<32;j++){
+            wr32(items+4*j,0x44000+4*j);
+            wr32(0x44000+4*j,seed&8 ? target-4 : target+4);
+        }
+        if(seed&2){
+            wr32(obj+0x2bc,left);wr32(left+0x28,items);wr32(left+0x34,count);
+            reject(left+0x34,33);
+            if(count){reject(left+0x28,sp-4);reject(0x44000,target);}
+        }
+        if(seed&4){
+            wr32(obj+0x2d0,right);wr32(right+0x3c,items);wr32(right+0x48,count);
+            reject(right+0x24,target);reject(right+0x68,target);reject(right+0x6c,target);
+            reject(right+0x48,33);
+            if(count){reject(items,sp-64);reject(0x44000+4*(count-1),target);}
+        }
         memcpy(before,memory+sp-512,sizeof(before));
         X86 ref=c;
         auto n=mode?base_miss(&c):building_miss(&c);
         memcpy(after,memory+sp-512,sizeof(after));
         memcpy(memory+sp-512,before,sizeof(before));
+        unsigned executed=0;
+        // Keep checking the exact original sequence when neither list
+        // is present. Other paths depend on both dynamic list lengths.
 """
 empty=tuple(pc for pc in BASE_MISS if pc not in (0x65aae0,0x65aafa))
 for i,path in enumerate((BUILDING_MISS,BUILDING_OTHER,BASE_MISS,empty)):
-    when = f'!mode && seed%2=={i}' if i<2 else f'mode=={i-1}'
-    code += f'    if({when}){{ assert(n=={len(path)});\n'
-    code += ''.join(f'    assert(ref.eip=={pc}); fn_{pc:08x}(&ref);\n' for pc in path)
-    code += '    }\n'
+    code += f'        static const unsigned path{i}[]={{' + ','.join(map(str,path)) + '};\n'
 code += """
+        const unsigned *expected=mode ? (mode==1?path2:path3) : (seed%2?path1:path0);
+        if(!(seed&6)){
+            const auto bytes=mode ? (mode==1?sizeof(path2):sizeof(path3)) : (seed%2?sizeof(path1):sizeof(path0));
+            assert(n==bytes/sizeof(unsigned));
+        }
+        while(ref.eip!=0x725a3d){
+            assert(executed<n);
+            if(!(seed&6))assert(ref.eip==expected[executed]);
+            ++executed;
+            switch(ref.eip){
+""" + ''.join(f'case {pc}:fn_{pc:08x}(&ref);break;\n'
+              for pc in sorted(set(BUILDING_MISS+BUILDING_OTHER+LINK_BLOCKS))) + """
+            default:printf("unexpected %x\\n",ref.eip);assert(false);
+            }
+        }
+        assert(executed==n);
         for(unsigned i=0;i<1024;i++)if(memory[sp-512+i]!=after[i])
             printf("%d: %x expected %x\\n",int(i)-512,after[i],memory[sp-512+i]);
         assert(!memcmp(&ref,&c,sizeof(c)));
         assert(!memcmp(after,memory+sp-512,sizeof(after)));
+        memcpy(memory+sp-512,before,sizeof(before));
+        X86 probe={};
+        probe.r[1]=obj;probe.r[4]=sp;
+        const auto original=probe;
+        assert(!(mode?base_miss(&probe,n-1):building_miss(&probe,n-1)));
+        assert(!memcmp(&probe,&original,sizeof(probe)));
+        assert(!memcmp(before,memory+sp-512,sizeof(before)));
         if(mode)continue;
         // Compare a run of misses followed by a real reference or an
         // unknown method, with one full iteration retained for replay.
@@ -257,7 +354,8 @@ code += """
             X86 probe=start;
             const auto used=detach_prefix(&probe,budget);
             const auto max=stop-start.r[3]-1;
-            const auto byBudget=budget<124?0:(budget-124)/cost;
+            const unsigned reserve=cost>124?cost:124;
+            const auto byBudget=budget<reserve ? 0 : (budget-reserve)/cost;
             assert(used==cost*(max<byBudget?max:byBudget));
             assert(probe.r[3]==start.r[3]+used/cost);
         }

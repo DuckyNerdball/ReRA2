@@ -92,3 +92,32 @@ for(const [global,bytes,result,path] of [
   }
 }
 console.log('MO eligibility branches, shared return and partial slices OK')
+
+// Interrupt both redraw passes just before and after the virtual type
+// query. Include an unpredicted guest function with the same result.
+for(const [start,compare] of [[0x6d9816,0x6d982a],[0x6d981a,0x6d982a],
+                               [0x6d9968,0x6d997c],[0x6d996c,0x6d997c]]){
+  const saved=start===0x6d9816 || start===0x6d9968
+  const end=top-0x180000,sp=end-80,zero=0x4010b2
+  const list=0x300000,obj=0x310000,vt=0x320000
+  put(0x8a0394,list);put(0x8a03a0,1);put(list,obj);put(obj,vt)
+  memory.setUint8(obj+0x6e7,1);memory.setUint8(0xa8ed6b,0)
+  for(const [getter,kind] of [[0x459ec0,6],[0x426580,4],[0x746e20,1],[0x523340,15],[leaf,1]]){
+    put(vt+0x2c,getter)
+    for(let left=0;left<=3;left++){
+      const prefix=8192-left,base=sp+(saved?16:0)
+      x.spawnThread(5,6,zero,0,end-65536,end)
+      x.selectThread(5)
+      x.enterGuest(zero,prefix+(x.stack()-base)/4)
+      for(let p=x.stack();p<base-4;p+=4)put(p,zero)
+      put(base-4,start);put(sp+64,0x20500);put(sp+72,0)
+      assert.equal(x.run(0),0x20504)
+      assert.equal(x.last(),[zero,start,getter,compare][left])
+      assert.equal(x.stack(),[base,sp-4,sp,sp][left])
+      if(left>=2)assert.equal(x.retval(),kind)
+      assert.equal(x.run(0),0x20500)
+      assert.equal(x.stack(),end)
+    }
+  }
+}
+console.log('MO redraw type queries, virtual fallback and slice boundaries OK')

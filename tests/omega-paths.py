@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
-from hot_blocks import OMEGA_PATHS, add_paths, path_bodies
+from hot_blocks import BYTE_TAIL, OMEGA_PATHS, add_paths, path_bodies
 
 kit = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'generated'
 core = root/'core' if kit==root/'generated' else kit/'core'
@@ -16,6 +16,9 @@ parts = json.loads((src/'manifest.json').read_bytes())
 targets = set().union(*parts.values())
 paths, bodies = path_bodies(src, parts, targets)
 assert len(paths) == len(OMEGA_PATHS)
+_, byte_steps = path_bodies(src,parts,targets,(BYTE_TAIL,))
+assert set(byte_steps)==set(BYTE_TAIL)
+bodies.update(byte_steps)
 # Ignore paths that include a custom dispatch entry or an Ares override.
 interiors = {path[1] for path in paths.values()}
 assert not path_bodies(src, parts, targets - interiors)[0]
@@ -97,6 +100,10 @@ for(unsigned budget=0;budget<=127;++budget)for(unsigned seed=0;seed<16;seed++){
     assert(moBudget<=budget);
     if(seed==15 && budget==127)switch(pc){
 """ + '\n'.join(ends) + """
+    }
+    if(seed==1 && budget==127){
+        if(pc==0x7bae60)assert(moLast==0x7baea8 && a.r[0]==0x42);
+        if(pc==0x7569f6)assert(moLast==0x756a62);
     }
     const auto pair=rd32(0xb2ff78);
     wr32(0xb2ff78,0xabcddcba);

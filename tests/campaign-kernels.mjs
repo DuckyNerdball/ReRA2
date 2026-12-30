@@ -98,7 +98,8 @@ function detach(x,mem,put){
   put(0xb0f61c,vector)
   put(0xb0f628,256)
   for(let i=0;i<256;i++)put(vector+4*i,actor)
-  const buildings=game==='buildings'
+  const varied=game==='varied'
+  const buildings=game==='buildings' || varied
   if(buildings){
     put(0xb0f5bc,vector);put(0xb0f5c8,256);put(vt+0x28,0x44e8f0)
     put(actor+0xe4,0x105000);put(actor+0xe8,1);put(actor+0x520,0x106000)
@@ -106,10 +107,27 @@ function detach(x,mem,put){
     put(target+4,0x109000);put(0x10900c,0x410210)
     put(target,0x10a000);put(0x10a02c,0x426580)
   }
-  const mobile=game==='mobile'
+  const mobile=game==='mobile' || varied
   if(mobile){
     put(0xb0f724,vector)
     put(0xb0f730,256)
+  }
+  if(varied){
+    // Mix five virtual methods with both types of optional reference list.
+    // A nonempty list also tests carry in the saved callback flags.
+    const methods=[0x44e8f0,0x425150,0x7446e0,0x41b660,0x51aa10]
+    for(let i=0;i<methods.length;i++){
+      const obj=actor+i*0x20000,table=vt+i*0x20000
+      put(obj,table);put(table+0x28,methods[i]);put(table+0xc4,0x41c010)
+      put(obj+0x470,refs)
+      if(i===1)continue
+      const link=obj+0x10000
+      const offset=i%2?0x28:0x3c
+      put(obj+(i%2?0x2bc:0x2d0),link)
+      put(link+offset,link+128);put(link+offset+12,1)
+      put(link+128,link+132);put(link+132,target+i-1)
+    }
+    for(let i=0;i<256;i++)put(vector+4*i,actor+i%methods.length*0x20000)
   }
   const args=[1,target,0,0,0,mobile?0x725947:buildings?0x725a2e:0x725ac3]
   return ()=>{
@@ -118,6 +136,12 @@ function detach(x,mem,put){
     x.enterGuest(0x725a97,args.length-2)
     for(let i=0;i<args.length;i++)put(x.stack()+i*4,args[i])
     if(x.run(0)!==0x20504)throw Error('Unexpected detach exit')
+    if(varied){
+      // The mixed slice ends on the return from the mobile base class.
+      if(x.last()!==0x4d9978 || x.stack()!==top-60 || x.retval()!==-1)
+        throw Error('Unexpected mixed detach boundary')
+      return [x.last(),x.stack(),x.retval(),...new Uint32Array(mem.buffer,mem.byteOffset+top-192,48)].join(' ')
+    }
     // One entry block and 82 complete infantry misses leave 73 blocks
     // of the next iteration. Resume inside the base reference checks.
     if(mobile && (x.last()!==0x707bc0 || x.stack()!==top-104 || x.retval()!==0))
@@ -181,10 +205,10 @@ function neighbors(x,mem,put){
 // within the same guest stack as the original function.
 function samplePair(x,mem,put){
   const entry=0x725a97,surface=0x200000,vt=0x201000,pixels=0x202000
-  put(surface,vt);put(surface+4,4);put(surface+0x10,2);put(surface+0x14,pixels)
+  put(surface,vt);put(surface+4,4);put(surface+0x10,game==='byte'?1:2);put(surface+0x14,pixels)
   put(vt+0x28,0x7bae60);put(vt+0x5c,0x4115f0);put(vt+0x60,0x411570)
   put(vt+0x70,0x411630);put(vt+0x74,0x411640);put(vt+0x7c,0x411540)
-  put(pixels,0x1234)
+  put(pixels,game==='byte'?0x34:0x1234)
   return ()=>{
     x.spawnThread(1,2,entry,0,top-65536,top)
     x.selectThread(1)
@@ -194,6 +218,8 @@ function samplePair(x,mem,put){
     put(sp-8,surface);put(sp-4,0x7569f6)
     put(sp+0x1c,surface);put(sp+0x20,500);put(sp+0x48,0x204000)
     if(x.run(0)!==0x20504)throw Error('Unexpected pixel lookup exit')
+    if(x.last()!==(game==='byte'?0x7bae9d:0x7bae8b) || x.stack()!==top-256)
+      throw Error('Unexpected pixel pair boundary')
     const left=mem.getUint32(sp+0x20,true)
     if(left!==260 || mem.getUint16(0xb2ff78,true)!==0x100)throw Error('Unexpected sample '+left)
     return [left,x.last(),x.stack(),x.retval(),mem.getUint32(surface+12,true)].join(' ')
@@ -419,6 +445,8 @@ const scenarios={
   triples:{prepare:triples,runs:256,label:'coordinate comparison slices'},
   status:{prepare:statusBytes,runs:256,label:'status test slices'},
   tiles:{prepare:tiles,runs:256,label:'tile projection slices'},
+  byte:{prepare:samplePair,runs:256,label:'8-bit pixel pair slices'},
+  varied:{prepare:detach,runs:512,label:'mixed reference slices'},
   pair:{prepare:samplePair,runs:256,label:'pixel pair slices'},
   neighbors:{prepare:neighbors,runs:4096,label:'neighbor scans'},
   types:{prepare:types,runs:256,label:'type scan slices'},
@@ -439,7 +467,7 @@ if(game==='--verify'){
       prepare(file)()
     }
     if(engine==='omega'){
-      for(game of ['handler','mobile'])prepare(file)()
+      for(game of ['handler','mobile','varied','byte','pair'])prepare(file)()
     }
     console.log(engine,'reference scans and sprite checks OK')
   }
