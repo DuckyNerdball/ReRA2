@@ -34,6 +34,7 @@ jobs:
           python -B tests/hot_blocks.py
           python -B tests/yuri-movement.py
           python -B tests/omega-paths.py
+          python -B tests/omega-handlers.py
           python -B tests/omega-regions.py
           python -B tests/omega-pixels.py
           python -B tests/terrain-search.py
@@ -61,6 +62,7 @@ jobs:
           node tools/verify_static.mjs build/engines
           node tests/ra2-batch.mjs build/engines/ra2.wasm
           node tests/omega-dispatch.mjs build/engines/omega.wasm
+          node tests/campaign-kernels.mjs --verify build/engines
       - name: Package and test start.sh
         id: package
         run: |

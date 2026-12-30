@@ -43,7 +43,7 @@ int main(){
     uint32_t x=137;
     for(uint32_t i=0;i<262144;i++){
         uint32_t a=i<65536?i:(x=x*1664525u+1013904223u);
-        uint32_t b=i<65536?i>>8:(i&1?i:0);
+        uint32_t b=i<65536?i>>8:(i&1?i:i&2?~i:0);
         uint32_t expected[32]={},actual[32]={};
         ref(a,b,i^0xa0000000u,expected);
         fast(a,b,i^0xa0000000u,actual);
@@ -51,7 +51,20 @@ int main(){
     }
 }
 '''
-generated = ''
+generated = '''
+    {
+        uint32_t a_=a, b_=b;
+        uint64_t rf_ = (uint64_t)a_ - b_;
+        uint32_t r_ = (uint32_t)rf_ & 0xffffffffu;
+        c->eflags_cf = (uint32_t)((rf_ >> 32) & 1u);
+        c->eflags_of = (uint32_t)(((a_ ^ b_) & (a_ ^ r_)) >> 31) & 1u;
+        c->eflags_af = ((a_ ^ b_ ^ r_) >> 4) & 1u;
+        c->eflags_zf = (r_ == 0);
+        c->eflags_sf = (r_ >> 31) & 1u;
+        c->eflags_pf = parity8(r_);
+        *out++=x86_get_eflags(c);
+    }
+'''
 for bit in (7,15,31):
     generated += f'''
     {{
@@ -63,7 +76,9 @@ for bit in (7,15,31):
         *out++=c->eflags_sf | (c->eflags_pf<<1);
     }}
 '''
-assert deferred_flags(generated).count('c->eflags_sp =')==3
+assert deferred_flags(generated).count('c->eflags_sp =')==4
+assert 'rf_' not in deferred_flags(generated)
+assert 'c->eflags_af = a_ ^ b_ ^ r_;' in deferred_flags(generated)
 with TemporaryDirectory() as tmp:
     d=Path(tmp)
     header=(kit/'x86.h').read_text()

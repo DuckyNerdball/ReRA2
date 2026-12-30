@@ -3,6 +3,7 @@
 // rendering, sleep, sound, map files or disk I/O.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
 function prepare(path){
   const module=new WebAssembly.Module(readFileSync(path))
   const imports={}
@@ -309,7 +310,98 @@ function depth(x,mem,put){
   }
 }
 
+function references(x,mem,put){
+  const ra2=game.endsWith('-ra2')
+  const entry=ra2?0x5de864:0x57ba5c,query=ra2?0x4ce260:0x4e0550
+  const vector=0x100000,data=0x110002,key=0x120000
+  put(vector+4,data);put(key,0xdeadbeef)
+  function start(count){
+    put(vector+16,count)
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,2)
+    put(top-16,vector);put(top-12,query);put(top-4,key)
+  }
+  // Unaligned loads, each lane, the final scalar tail and slice boundaries.
+  for(const count of [1,4,5,9,4095,4096,8193]){
+    for(const index of [-1,0,1,2,3,4,5,6,7,count-1]){
+      if(index>=count)continue
+      if(index>=0)put(data+4*index,0xdeadbeef)
+      start(count)
+      let pc=x.run(0)
+      for(let n=0;n<3 && pc===0x20504;n++)pc=x.run(0)
+      assert.equal(pc,0x20500)
+      assert.equal(x.retval(),index)
+      assert.equal(x.stack(),top)
+      if(index>=0)put(data+4*index,0)
+    }
+  }
+  return ()=>{
+    start(8193)
+    if(x.run(0)!==0x20504)throw Error('Unexpected reference scan exit')
+    return [x.last(),x.stack(),x.retval()].join(' ')
+  }
+}
+
+function handler(x,mem,put){
+  const entry=0x45ec90,words=1700
+  put(0xef0,3)
+  put(0x8192b8+12,42)
+  const stack=new Uint32Array(mem.buffer,mem.byteOffset+top-8-4*words,words)
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,words)
+    stack.fill(entry)
+    if(x.run(0)!==0x20504||x.last()!==0x3115310||x.stack()!==top-8-4*(words-1638)-52)
+      throw Error('Unexpected callback exit')
+    return [x.last(),x.stack(),x.retval()].join(' ')
+  }
+}
+
+function sprite(x,mem,put){
+  const ra2=game.endsWith('-ra2'),shadow=game.startsWith('shadow')
+  const entry=ra2?0x5de864:0x57ba5c
+  const method=shadow?(ra2?0x48a6c0:0x496820):(ra2?0x48b0c0:0x497fd0)
+  const palette=0x100000,table=0x140000,buf=0x200000,vt=0x210000
+  const source=0x220000,z=0x230000,light=0x240000,dst=0x250000,h=0x260000
+  put(ra2?0x839c6c:0x887644,buf);put(ra2?0x8315b4:0x87e8a4,buf)
+  put(buf+28,dst);put(vt+4,shadow?0x7bde:palette);put(vt+8,table)
+  const args=[vt,method,0x20500,dst,source,4096,0,60,z,light,0,0,h]
+  const colors=new Uint16Array(mem.buffer,mem.byteOffset+dst,4096)
+  const depths=new Uint16Array(mem.buffer,mem.byteOffset+z,4096)
+  for(let i=0;i<4096;i++){
+    mem.setUint8(source+i,i%11===3?0:i%11===4?3:1)
+    mem.setInt8(h+i,i%7-3)
+    mem.setUint16(light+2*i,i%16,true)
+    mem.setUint16(table+2*i,(i%16)<<8,true)
+    mem.setUint16(palette+2*i,31*i,true)
+  }
+  let first=true
+  return ()=>{
+    x.spawnThread(1,2,entry,0,top-65536,top)
+    x.selectThread(1)
+    x.enterGuest(entry,args.length-2)
+    for(let i=0;i<args.length;i++)put(x.stack()+i*4,args[i])
+    colors.fill(65535);depths.fill(61)
+    if(x.run(0)!==0x20504)throw Error('Unexpected sprite exit')
+    if(first){
+      first=false
+      assert.equal(colors[3],65535)
+      assert.equal(colors[6],shadow?0x7bde:((6<<8)|1)*31)
+      return [x.last(),x.stack(),x.retval(),colors.join(','),depths.join(',')].join(' ')
+    }
+  }
+}
+
 const scenarios={
+  references:{prepare:references,runs:256,label:'reference scan slices'},
+  'references-ra2':{prepare:references,runs:256,label:'reference scan slices'},
+  handler:{prepare:handler,runs:256,label:'callback slices'},
+  shadow:{prepare:sprite,runs:256,label:'shadow slices'},
+  'shadow-ra2':{prepare:sprite,runs:256,label:'shadow slices'},
+  lit:{prepare:sprite,runs:256,label:'lit sprite slices'},
+  'lit-ra2':{prepare:sprite,runs:256,label:'lit sprite slices'},
   depth:{prepare:depth,runs:256,label:'depth row slices'},
   'depth-ra2':{prepare:depth,runs:256,label:'depth row slices'},
   weapon:{prepare:weapon,runs:256,label:'weapon scoring slices'},
@@ -328,7 +420,22 @@ const scenarios={
   buildings:{prepare:detach,runs:512,label:'building reference slices'},
   detach:{prepare:detach,runs:512,label:'detach slices'}
 }
-const game=process.argv[2]
+let game=process.argv[2]
+if(game==='--verify'){
+  for(const engine of ['ra2','omega','yuri']){
+    const file=join(process.argv[3],engine+'.wasm')
+    for(const task of ['references','lit','shadow']){
+      game=task+(engine==='ra2'?'-ra2':'')
+      prepare(file)()
+    }
+    if(engine==='omega'){
+      game='handler'
+      prepare(file)()
+    }
+    console.log(engine,'reference scans and sprite checks OK')
+  }
+  process.exit(0)
+}
 assert(Object.hasOwn(scenarios,game))
 const {runs,label}=scenarios[game]
 const hosts=process.argv.slice(3).map(prepare)

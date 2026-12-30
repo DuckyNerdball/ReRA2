@@ -213,9 +213,12 @@ def verify(game):
       wr32(sp+0x10,11000);wr16(11004,0x7bde);wr32(sp+0x28,15);
       wr32(0x887644,10500);wr32(10500+28,sprite+80);wr32(10500+32,80);
       for(int i=0;i<128;i++){
-        wr8(actor+i,seed%2 && i%9==2?0:2);wr8(house+i,i%3);
+        wr8(actor+i,seed%2 && i%9==2?0:2);wr8(house+i,i%7-3);
         wr16(sprite+2*i,i%5?30:0);wr16(cell+2*i,65535-i);
       }
+      if(seed==2){wr8(actor,0);wr8(actor+1,128);}
+      if(seed==3)memset(memory+actor,0,128);
+      if(seed==4)a.r[6]=house;
     }else if(head==0x411370){
       a.r[1]=actor;wr32(actor,house);wr32(actor+4,19);wr32(actor+0x10,2);wr32(actor+0x14,cell);
       wr32(house+0x70,seed==1?0x123456:0x4113b0);
@@ -312,11 +315,27 @@ def verify(game):
       wr32(sp+0x10,7150);wr32(7154,table);wr32(sp+0x1c,7220);
       wr32(sp+0x20,127);wr32(sp+0x28,10);
       a.r[0]=z;a.r[1]=h;a.r[3]=src;a.r[5]=dst;a.r[7]=light;
-      if(head==0x48a71e){a.r[1]=src;a.r[3]=h;a.r[5]=127;a.r[6]=dst;}
+      if(head==0x48a71e){
+        a.r[1]=src;a.r[3]=h;a.r[5]=127;a.r[6]=dst;
+        for(unsigned i=0;i<160;i++){wr16(dst+2*i,65535-i);wr8(h+i,i%7-3);}
+        if(seed==2){wr8(src,0);wr8(src+1,128);}
+        if(seed==3)memset(memory+src,0,160);
+        // The depth write reads height again after the destination write.
+        if(seed==4)a.r[6]=h;
+      }
       if(head==0x52d2c4){
         wr32(0xa52f08,src);wr32(0xa52f0c,h);wr32(0xa52f10,table);
         wr32(0xa52f14,z);wr32(0xa52f18,light);wr32(0xa52f1c,dst);
-        wr32(0xa52f20,7220);wr32(0xa52f54,10);
+        wr32(0xa52f20,7220);wr32(0xa52f54,seed==5?0xffff:10);
+        wr32(0xa52f48,0x55a5);
+        for(unsigned i=0;i<160;i++){
+          wr16(light+2*i,i%3);wr16(7220+2*(i%3),4*(i%3));
+        }
+        if(seed==1)wr32(0xa52f18,light+4);
+        if(seed==2)wr32(0xa52f14,z+4);
+        if(seed==3)wr32(0xa52f08,0xa52f0c);
+        if(seed==4)wr32(0xa52f1c,z);
+        if(seed==6)wr32(0xa52f1c,h);
         a.r[0]=light;a.r[1]=z;a.r[6]=127;
       }
     }else if(head==0x6a9e5a){

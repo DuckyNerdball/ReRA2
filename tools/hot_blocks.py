@@ -370,6 +370,21 @@ SCAN_DIGEST = 'f66fcf55aefa6495967c2ae75c3808b0ec68a52effc5eaf412f5f13b39eb45a8'
 
 # Skip only unsuccessful probes, leaving a real CMP for the flags and exit.
 FIND_PREFIX = """
+#if defined(__wasm_simd128__) && defined(RECOMP_BULK_STRINGS)
+        if(cpu.r[0]<cpu.r[2] && cpu.r[2]<=0x7fffffffu && cpu.r[1]>=4096 && cpu.r[1]<=guestCapacity-16){
+            const auto key=wasm_i32x4_splat(cpu.r[6]);
+            unsigned count=cpu.r[2]-cpu.r[0]-1;
+            if(count>unsigned(8191-i)/2)count=(8191-i)/2;
+            if(count>(guestCapacity-cpu.r[1])/4)count=(guestCapacity-cpu.r[1])/4;
+            unsigned n=0;
+            while(n+4<=count){
+                const auto values=wasm_v128_load(RECOMP_GUEST_BASE+cpu.r[1]+4*n);
+                if(wasm_v128_any_true(wasm_i32x4_eq(values,key)))break;
+                n+=4;
+            }
+            cpu.r[0]+=n;cpu.r[1]+=4*n;i+=2*n;
+        }
+#endif
         while(i<=8189 && cpu.r[0]+1u<cpu.r[2] && cpu.r[0]<0x7fffffffu &&
               cpu.r[2]<=0x7fffffffu && rd32(cpu.r[1])!=cpu.r[6]){
             ++cpu.r[0]; cpu.r[1]+=4; i+=2;
@@ -845,11 +860,57 @@ SPRITE_ROWS = {
     }
 """),
 }
-ROW_PCS = frozenset(pc for row in (*DEPTH_ROWS,*SPRITE_ROWS) for pc in row)
+LIT_ROWS = {
+    RA2_PIXEL_LOOPS[5]: (0x839c6c,0x8315b4,'2125320a3baf06d9ee1934799a5be682a6795d0f064cf06350ef6620f8f58449'),
+    PIXEL_LOOPS[2]: (0x887644,0x87e8a4,'0681ac9c998861db43d6473c0deacbbc43a9e85d190e8d35ea8bc42807c9c887'),
+}
+ROW_PCS = frozenset(pc for row in (*DEPTH_ROWS,*SPRITE_ROWS,*LIT_ROWS) for pc in row)
 
 
 def pixel_prefix(loop, guarded):
     source = ''.join(guarded.get(pc,'') for pc in loop)
+    if loop in LIT_ROWS:
+        zbuf, light, digest = LIT_ROWS[loop]
+        if sha256(source.encode()).hexdigest()!=digest:
+            return ''
+        # These two blitters do not write depth. Keep guest stack writes
+        # in order, even when input, output and scratch space overlap.
+        # Five blocks per token plus one for a visible pixel. Both wrap
+        # branches have identical cost. Reserve an entire original iteration.
+        return """
+    const auto sp=local.r[4];
+    auto &count=local.r[0], &height=local.r[1], &depth=local.r[3];
+    auto &dst=local.r[5], &light=local.r[6];
+    while(i<=8192-11-6 && int32_t(count)>1){
+        const auto src=rd32(sp+44);
+        const auto index=rd8(src);
+        unsigned n=1;
+        if(!index){
+            if(src+1==sp+24 || src+1-(sp+44)<4)break;
+            n=rd8(src+1);
+            if(n>=count)break;
+            wr8(sp+24,n);
+            wr32(sp+44,src+2);
+        }else{
+            wr8(sp+24,index);
+            wr32(sp+44,src+1);
+            const auto h=rd32(sp+40)-uint32_t(int8_t(rd8(height)));
+            const auto z=rd16(depth);
+            wr32(sp+28,height+1);
+            if(int32_t(h)<z){
+                const auto shade=rd16(rd32(sp+60)+2*rd16(light));
+                const auto palette=rd32(rd32(sp+16)+4);
+                wr16(dst,rd16(palette+2*(shade|index)));
+                ++i;
+            }
+        }
+        i+=5;
+        count-=n; height+=n; dst+=2*n; depth+=2*n; light+=2*n;
+        const auto zring=rd32(@Z@),lring=rd32(@LIGHT@);
+        if(depth>=rd32(zring+28))depth-=rd32(zring+32);
+        if(light>=rd32(lring+28))light-=rd32(lring+32);
+    }
+""".replace('@Z@',hex(zbuf)).replace('@LIGHT@',hex(light))
     if loop in SPRITE_ROWS:
         digest, prefix = SPRITE_ROWS[loop]
         return prefix if sha256(source.encode()).hexdigest()==digest else ''
@@ -1583,6 +1644,136 @@ static inline unsigned building_prefix(X86 *c,unsigned available){
 """
 
 
+# RA2's depth-writing variant has a different register layout and keeps
+# the counter on the guest stack. A successful Z test costs one more block.
+DEPTH_SPRITE_PREFIX = """
+static inline unsigned depth_sprite_prefix(X86 *c,unsigned budget){
+    const auto sp=c->r[4];
+    auto &depth=c->r[0], &height=c->r[1], &src=c->r[3], &dst=c->r[5], &light=c->r[7];
+    unsigned used=0;
+    while(budget-used>=6){
+        const auto count=rd32(sp+32);
+        if(int32_t(count)<=1 || dst-(sp+31)<5)break;
+        const auto index=rd8(src);
+        unsigned n=1;
+        if(!index){
+            if(src+1==sp+24 || src+1-(sp+44)<4)break;
+            n=rd8(src+1);
+            if(n>=count)break;
+            src+=2;
+            wr8(sp+24,n);
+            wr32(sp+44,src);
+        }else{
+            ++src;
+            wr8(sp+24,index);
+            wr32(sp+44,src);
+            const auto plane=rd32(sp+40);
+            if(int32_t(plane-uint32_t(int8_t(rd8(height))))<rd16(depth)){
+                const auto shade=rd16(rd32(sp+28)+2*rd16(light));
+                const auto palette=rd32(rd32(sp+16)+4);
+                wr16(dst,rd16(palette+2*(shade|index)));
+                wr16(depth,plane-uint32_t(int8_t(rd8(height))));
+                ++used;
+            }
+        }
+        wr32(sp+32,count-n);
+        used+=5;
+        height+=n; dst+=2*n; depth+=2*n; light+=2*n;
+        const auto zring=rd32(0x839c6c),lring=rd32(0x8315b4);
+        if(depth>=rd32(zring+28))depth-=rd32(zring+32);
+        if(light>=rd32(lring+28))light-=rd32(lring+32);
+    }
+    return used;
+}
+"""
+
+
+# In RA2 the terrain blitter stores five moving pointers in globals.
+# Only defer those stores if the row and both tables miss the globals.
+# Each iteration executes the comparison and exactly one of two tails.
+TILE_PREFIX = """
+extern "C" uint32_t guestCapacity();
+static inline unsigned tile_prefix(X86 *c,unsigned available){
+    const auto count=c->r[6],capacity=guestCapacity();
+    if(count<5 || count>4096 || available<8)return 0;
+    const auto depth=c->r[1],light=c->r[0],dst=rd32(0xa52f1c);
+    const auto src=rd32(0xa52f08),heights=rd32(0xa52f0c);
+    const auto palette=rd32(0xa52f10),shades=rd32(0xa52f20);
+    auto safe=[=](uint32_t p,unsigned size){
+        return p>=4096 && p<=capacity-size && (p+size<=0xa52f08 || p>=0xa52f58);
+    };
+    if(depth!=rd32(0xa52f14) || light!=rd32(0xa52f18) ||
+       !safe(depth,2*count) || !safe(light,2*count) || !safe(dst,2*count) ||
+       !safe(src,count) || !safe(heights,count) || !safe(palette,131072) ||
+       !safe(shades,131072))return 0;
+    const auto n=available/2<count?available/2:count-1;
+    const auto plane=rd32(0xa52f54);
+    for(unsigned i=0;i<n;i++){
+        const uint16_t z=plane+rd8(heights+i);
+        if(rd16(depth+2*i)<z)continue;
+        wr16(depth+2*i,z);
+        const auto shade=rd16(shades+2*rd16(light+2*i));
+        wr16(dst+2*i,rd16(palette+2*(shade|rd8(src+i))));
+        c->r[3]=rd32(0xa52f48);
+    }
+    c->r[6]-=n;c->r[0]+=2*n;c->r[1]+=2*n;
+    wr32(0xa52f08,src+n);wr32(0xa52f0c,heights+n);wr32(0xa52f1c,dst+2*n);
+    wr32(0xa52f14,c->r[1]);wr32(0xa52f18,c->r[0]);
+    return n*2;
+}
+"""
+
+
+# Both shadow blitters read a run length or test a signed height against
+# a circular depth buffer. RA2 also writes the new depth. Preserve the
+# order of guest accesses, including a second height read after painting.
+SHADOW_PREFIX = """
+template<bool ra2>
+static inline unsigned shadow_prefix(X86 *c,unsigned budget){
+    const auto sp=c->r[4];
+    auto &src=c->r[ra2?1:5], &height=c->r[ra2?3:1], &count=c->r[ra2?5:3];
+    auto &depth=c->r[ra2?0:2], &dst=c->r[6];
+    unsigned used=0;
+    // Leave the final token to the original blocks for flags, scratch
+    // registers and last PC. A wrap replaces the last block.
+    while(budget-used>=(ra2?5:4) && int32_t(count)>1){
+        unsigned n=1;
+        if(!rd8(src)){
+            n=rd8(src+1);
+            if(n>=count)break;
+            wr8(sp+32,n);
+            src+=2;
+        }else{
+            ++src;
+            const auto h=rd32(sp+40)-uint32_t(int8_t(rd8(height)));
+            if(int32_t(h)<rd16(depth)){
+                const auto pixel=rd16(dst);
+                const auto mask=rd16(rd32(sp+16)+4);
+                const auto plane=ra2?rd32(sp+40):0;
+                wr16(dst,(pixel>>1)&mask);
+                if(ra2)wr16(depth,plane-uint32_t(int8_t(rd8(height))));
+                if(ra2)++used;
+            }
+        }
+        used+=4;
+        height+=n; dst+=2*n; depth+=2*n; count-=n;
+        const auto ring=rd32(ra2?0x839c6c:0x887644);
+        if(depth>=rd32(ring+28))depth-=rd32(ring+32);
+    }
+    return used;
+}
+"""
+
+
+# Two-block probes only. Reserve the final iteration for the translated
+# comparison, flags and exit. All three loops are read-only.
+PROBE_PREFIX = {
+    0x4ec083: ('local.r[0]', 'local.r[2]', 'rd32(local.r[1]+4*n)==local.r[6]', 'local.r[1]+=4*n;'),
+    0x451b5e: ('local.r[0]', '21u', 'rd32(local.r[1]+4*n)==local.r[2]', 'local.r[1]+=4*n;'),
+    0x66154d: ('local.r[1]', 'local.r[7]', 'rd8(local.r[1]+local.r[2]+n+1)!=0', ''),
+}
+
+
 def forward_region(text, pcs, bodies, digest=None):
     if digest is not None and (not set(pcs) <= bodies.keys() or
             sha256(''.join(bodies[p] for p in pcs).encode()).hexdigest()!=digest):
@@ -1604,6 +1795,40 @@ def forward_region(text, pcs, bodies, digest=None):
     if pcs==TERRAIN_SCAN and digest==RA2_DRAW_DIGESTS[0x6a9e5a]:
         steps.append(TERRAIN_PREFIX)
         lines.append(f'used+=terrain_prefix(&local,moBudget+1-used-{len(pcs)});')
+    if head==0x52d2c4 and digest==RA2_DRAW_DIGESTS[head]:
+        steps.append(TILE_PREFIX)
+        lines.insert(-1,f'used=tile_prefix(&local,moBudget+1-{len(pcs)});')
+    if head==0x48bf3d and digest==RA2_DRAW_DIGESTS[head]:
+        steps.append(DEPTH_SPRITE_PREFIX)
+        lines.insert(-1,f'used=depth_sprite_prefix(&local,moBudget+1-{len(pcs)});')
+    if head in PROBE_PREFIX and digest==LOOP_DIGESTS[head]:
+        index,limit,match,advance = PROBE_PREFIX[head]
+        lines.insert(-1,f"""
+        if({index}<{limit} && {limit}<=0x7fffffffu){{
+            unsigned count={limit}-{index}-1;
+            if(count>(moBudget-1)/2)count=(moBudget-1)/2;
+            unsigned n=0;
+            while(n<count && !({match}))++n;
+            {index}+=n; {advance} used=2*n;
+        }}""")
+    if head==0x4914d5 and digest==LOOP_DIGESTS[head]:
+        # Transparent pixels leave EBX and the upper bytes of EAX intact.
+        lines.insert(-1,"""
+        while(moBudget-used>=4 && local.r[7]>1){
+            const auto index=rd8(local.r[6]++);
+            wr8(local.r[4]+24,index);
+            if(index){
+                local.r[3]=rd32(local.r[1]+4);
+                local.r[0]=rd8(local.r[3]+index);
+                wr8(local.r[2],local.r[0]);
+            }
+            ++local.r[2]; --local.r[7]; used+=2;
+        }""")
+    if ((head==0x48a71e and digest==RA2_DRAW_DIGESTS[head]) or
+            (head==0x496880 and digest==LOOP_DIGESTS[head])):
+        steps.append(SHADOW_PREFIX)
+        ra2 = 'true' if head==0x48a71e else 'false'
+        lines.append(f'used+=shadow_prefix<{ra2}>(&local,moBudget+1-used-{len(pcs)});')
     if 0x20520 in pcs:
         # The extension bridge also reads and restores DF and miscellaneous flags.
         if head not in FULL_CONTEXT:
@@ -2025,6 +2250,74 @@ static inline unsigned detach_prefix(X86 *c,unsigned available){
 """.replace('@SHORT@',str(len(BUILDING_OTHER)+2)).replace('@FULL@',str(len(BUILDING_MISS)+2))
 
 
+SHORT_HANDLERS = (
+    (0x3115310,0x3115320,0x3115332),
+    (0x31152d0,0x31152e1,0x31152f3,0x31152fc,0x31152fd,0x3115307),
+    (0x315ce70,),
+    (0x315d300,0x315d312,0x315d31c),
+    (0x314a910,0x314a921,0x314a92a,0x314a932,0x314a93b),
+)
+
+
+def short_handlers(src, parts, targets):
+    bridge = (src/'extension.cpp').read_text()
+    if sha256(bridge.encode()).hexdigest()!=OMEGA_BRIDGE_DIGEST:
+        return {}
+    paths, bodies = path_bodies(src,parts,targets,SHORT_HANDLERS)
+    # Only acyclic guest handlers with direct internal jumps and returns.
+    # Use their actual translated instructions, including register edits
+    # through the snapshot pointer. No assumptions about the returned PC.
+    result = {}
+    for entry,path in paths.items():
+        lines = ['unsigned used=0;']
+        for i,pc in enumerate(path):
+            body = bodies[pc]
+            exits = chained_targets(body,pc,False)
+            if not exits.issubset(path[i+1:]) or any(t in body for t in ('recomp_call(', 'recomp_shim_call(', 'setjmp')):
+                break
+            lines.append(f'handler_{pc:x}: [&]() {body}(); ++used;')
+            for dest in sorted(exits):
+                lines.append(f'if(c->eip=={dest}u)goto handler_{dest:x};')
+            lines.append(f'moBudget-=used; moLast={pc}u; goto restore;')
+        else:
+            result[entry] = (len(path),'\n'.join(lines))
+    return result
+
+
+def inline_handlers(text, bridge, handlers):
+    """Insert after chain_transfers so handler jumps stay local."""
+    if not handlers or 'omegaEnter(c,' not in text:
+        return text
+    bindings = re.findall(r'^\{(\d+),(\d+)\},',bridge,re.M)
+    start = bridge.index('struct OmegaBinding')
+    stop = bridge.index('const OmegaBinding omegaBindings[]={')
+    helpers = bridge[start:stop].replace('void omegaEnter(X86 *c, unsigned index)',
+        'static inline __attribute__((always_inline)) void local_enter(X86 *c, unsigned index, unsigned site, unsigned entry)')
+    helpers = helpers.replace('omegaBindings[index].site','site').replace('omegaBindings[index].entry','entry')
+    helpers = helpers.replace('void fn_00020520(', 'static inline __attribute__((always_inline)) void local_restore(')
+    def fold(m):
+        site,index = int(m['site'],16),int(m['index'])
+        bound,entry = map(int,bindings[index])
+        if site!=bound or entry not in handlers:
+            return m[0]
+        length,body = handlers[entry]
+        return m['signature']+f"""
+    if(moDepth<12 && moBudget>={length+1}u){{
+        local_enter(c,{index},{site}u,{entry}u);
+        {body}
+        restore:
+        if(c->eip!=0x20520)return;
+        --moBudget; moLast=0x20520; local_restore(c);
+    }}else{{{m['fallback']}
+    }}"""
+    pattern = (r'(?P<signature>void fn_(?P<site>[0-9a-f]{8})\(X86 \*c\) \{)'
+               r'(?P<fallback>\n    omegaEnter\(c,(?P<index>\d+)\);[^}]*?fn_00020520\(c\);)')
+    updated = re.sub(pattern,fold,text)
+    if updated==text:
+        return text
+    return replace_once(updated,'void omegaEnter(X86*,unsigned);','void omegaEnter(X86*,unsigned);\n'+helpers)
+
+
 def chain_hooks(text, targets, bindings):
     """Follow a verified hook and its normal return within the guest budget."""
     def hook(match):
@@ -2291,6 +2584,18 @@ def deferred_flags(text):
     cleared SF and PF. For instructions restoring explicit flags, synthesize
     an equivalent result. ZF stays independent (e.g. BSF and SAHF).
     """
+    # Keep AF in bit 4 of the unmasked carry vector until PUSHFD/LAHF.
+    text = text.replace('c->eflags_af = ((a_ ^ b_ ^ r_) >> 4) & 1u;',
+                        'c->eflags_af = a_ ^ b_ ^ r_;')
+    # A plain 32-bit subtraction borrows iff a < b. Signed less-than
+    # equals SF xor OF, allowing JL/JGE to reuse the comparison directly.
+    text = text.replace('''uint64_t rf_ = (uint64_t)a_ - b_;
+        uint32_t r_ = (uint32_t)rf_ & 0xffffffffu;
+        c->eflags_cf = (uint32_t)((rf_ >> 32) & 1u);
+        c->eflags_of = (uint32_t)(((a_ ^ b_) & (a_ ^ r_)) >> 31) & 1u;''',
+                        '''uint32_t r_ = a_ - b_;
+        c->eflags_cf = a_ < b_;
+        c->eflags_of = (int32_t(a_) < int32_t(b_)) ^ (r_ >> 31);''')
     if 'eflags_sf' not in text and 'eflags_pf' not in text:
         return text
     for bit, cast in ((31,''),(15,'(int16_t)'),(7,'(int8_t)')):
@@ -2315,10 +2620,13 @@ def deferred_flags(text):
 
 
 def deferred_header(header):
+    header = replace_once(header,'(c->eflags_af << 4)', '(c->eflags_af & 16u)')
+    header = header.replace('c->eflags_af = ((a ^ b ^ r) >> 4) & 1u;', 'c->eflags_af = a ^ b ^ r;')
     header = replace_once(header,'eflags_sf, eflags_of, eflags_pf,','eflags_sp, eflags_of,')
     header = header.replace('c->eflags_sf = (uint32_t)(r >> (BITS - 1)) & 1u;', 'c->eflags_sp = (int##BITS##_t)r;')
     header = header.replace('c->eflags_pf = parity8((uint32_t)r);','')
     for reg in ('v','ah'):
+        header = replace_once(header, f'c->eflags_af = ({reg} >> 4) & 1u;', f'c->eflags_af = {reg};')
         header = replace_once(header, f'c->eflags_pf = ({reg} >> 2) & 1u;',
                               f'c->eflags_sp = (uint32_t({reg} & 128u)<<24) | ((~{reg} >> 2) & 1u);')
         header = replace_once(header, f'c->eflags_sf = ({reg} >> 7) & 1u;', '')
@@ -2405,10 +2713,13 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 paths.update(movement)
                 bodies.update(steps)
     bindings = []
+    handlers = {}
     miss = ''
     if yuri and 'extension.cpp' in parts:
         miss = building_miss(src, parts, chains)
-        bindings = [int(n) for n in re.findall(r'^\{\d+,(\d+)\},', (src/'extension.cpp').read_text(), re.M)]
+        bridge = (src/'extension.cpp').read_text()
+        bindings = [int(n) for n in re.findall(r'^\{\d+,(\d+)\},', bridge, re.M)]
+        handlers = short_handlers(src,parts,chains)
     regions = {}
     digests = RA2_DRAW_DIGESTS
     if yuri and chains is not None:
@@ -2435,6 +2746,8 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
                 groups = branch_regions(unit, pcs, chains, seeds)
                 unit = widen_branches(unit, groups)
             unit = chain_transfers(unit, chains, calls)
+            if handlers:
+                unit = inline_handlers(unit,bridge,handlers)
             if paths:
                 unit = add_paths(unit, pcs, paths, bodies)
             if yuri and search:
@@ -2513,7 +2826,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
             continue
         # SOV04DMD did not sustain an improvement with the row shortcuts.
         # Keep the retail Yuri pixel dispatcher and share weapon scoring.
-        use_prefix = chains is not None and (not yuri or (pixels and bindings))
+        use_prefix = chains is not None and (not yuri or (pixels and (bindings or loop in LIT_ROWS)))
         prefix = pixel_prefix(loop,guarded) if use_prefix else ''
         if prefix or (pixels and loop in pixel_loops):
             function, cases[index] = pixel_function(loop, outgoing, prefix)
@@ -2533,8 +2846,10 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
         edges = dict(outgoing)
         edges[0x54fae3] = {0x427767}
         cases.insert(cases.index(f'case {head}: L{head}:')+1, region_cases(NEIGHBOR, edges))
-    if scans:
+    if scans or (chains is not None and not yuri):
         for pc, prefix in reference_scans(guarded).items():
+            if not scans and pc!=0x4ce273:
+                continue
             cases.insert(cases.index(f'case {pc}: L{pc}:')+1, prefix)
     guards = [(DETACH_MISS, detach_miss)]
     if path_queries:
@@ -2601,6 +2916,7 @@ def specialize(src, parts, main, kit, work, hot=HOT, path_queries=False, scans=F
     if chains is not None:
         # The scheduler variables are private to this Wasm instance and
         # never addressed by guest memory. Keep them in mutable globals.
+        main = '#ifdef __wasm_simd128__\n#include <wasm_simd128.h>\n#endif\n' + main
         main = replace_once(main, 'unsigned moBudget,moLast;',
                             'unsigned __attribute__((address_space(1))) moBudget,moLast,moDepth;')
         main = replace_once(main, 'static Entry direct[0x400000];', 'auto &direct=omegaIndex;')

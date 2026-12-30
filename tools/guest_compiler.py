@@ -90,7 +90,10 @@ def compile_guest(src, dest, jobs, optimize, render_probe=False, fast_ra2=False,
     with TemporaryDirectory(dir=dest) as tmp, ThreadPoolExecutor(jobs) as pool:
         def compile_one(path):
             obj = Path(tmp)/(path.stem+'.o')
-            features=['-msimd128'] if path.name=='expand565.cpp' else []
+            # The main dispatcher can search four guest references at once
+            # on builds which already require SIMD for the RGB565 surface.
+            simd_scan = path.name=='main.cpp' and simd_display and (fast_army or fast_yuri)
+            features=['-msimd128'] if simd_scan or path.name=='expand565.cpp' else []
             subprocess.run([*flags,*features,'-c',path,'-o',obj],check=True)
             return obj
         main = src/'main.cpp'

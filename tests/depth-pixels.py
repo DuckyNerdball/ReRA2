@@ -10,13 +10,15 @@ sys.path.insert(0,str(root/'tools'))
 from hot_blocks import DEPTH_ROWS, PIXEL_LOOPS, RA2_PIXEL_LOOPS, chained_targets, pixel_prefix, pixel_function
 
 
-def verify(game, transparent=False):
+def verify(game, transparent=False, lit=False):
     src = root/'generated/src'/game/'main'
     parts = json.loads((src/'manifest.json').read_bytes())
     loop = RA2_PIXEL_LOOPS[0] if game=='ra2' else PIXEL_LOOPS[1]
     z,light,_ = DEPTH_ROWS[loop]
     if transparent:
         loop = RA2_PIXEL_LOOPS[3]
+    if lit:
+        loop = RA2_PIXEL_LOOPS[5] if game=='ra2' else PIXEL_LOOPS[2]
     bodies = {}
     for name,pcs in parts.items():
         if not set(loop).intersection(pcs):
@@ -81,6 +83,19 @@ int main(){
             wr32(0x79dad0,mask==1?255:0);
             start.r[1]=24;start.r[6]=src;
         }
+        if(@HEAD@==0x48b184 || @HEAD@==0x498094){
+            start.r[0]=24;start.r[1]=src+128;start.r[3]=depth;start.r[5]=dst;
+            wr32(sp+16,vt);wr32(sp+40,mask==6?-1:2);wr32(sp+60,shades);
+            wr32(sp+44,src);wr32(vt+4,palette);
+            if(mask==3){wr32(sp+44,sp+23);wr8(sp+23,0);wr8(sp+24,3);}
+            if(mask==4){wr32(sp+44,sp+43);wr8(sp+43,0);}
+            for(unsigned j=0;j<48;j++){
+                wr8(src+j,(j%5==1 && (mask&1))?0:(j%5==2?3:j+1));
+                wr8(src+128+j,(mask+j)%15-7);
+            }
+            if(mask==7)wr8(src+1,0),wr8(src+2,250);
+            if(mask==9)memset(memory+src,0,48);
+        }
         uint8_t initial[256],after[256];
         memcpy(initial,memory+sp,256);
         for(int i=8064;i<8192;i++){
@@ -112,3 +127,4 @@ int main(){
 verify('ra2',transparent=True)
 for game in ('ra2','omega','yuri'):
     verify(game)
+    verify(game,lit=True)
